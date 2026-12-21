@@ -1,0 +1,35 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "damask"
+version = "0.1.0"
+description = "Lattice-residual statistical tests for sparse (gapped) k-mers on unanchored sequence corpora"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = ["numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+parquet = ["pyarrow"]
+plot = ["matplotlib"]
+test = ["pytest>=7"]
+dev = ["cmake>=3.26", "ninja", "nanobind>=2.0", "scikit-build-core>=0.10", "pytest>=7", "pyarrow", "matplotlib"]
+
+[tool.scikit-build]
+minimum-version = "0.10"
+build-dir = "build-wheel/{wheel_tag}"
+wheel.packages = ["src/damask"]
+cmake.build-type = "Release"
+
+[tool.scikit-build.cmake.define]
+DAMASK_NATIVE = "ON"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+markers = [
+    "slow: long-running test, excluded with -m 'not slow'",
+    "bench: micro-benchmark / throughput check",
+]

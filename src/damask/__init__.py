@@ -1,0 +1,110 @@
+"""Damask: lattice-residual statistical tests for sparse (gapped) k-mers."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from damask import masks, types
+from damask.masks import (
+    build_canonical_mask_map,
+    build_rc_word_perm,
+    enumerate_masks,
+    family_size,
+    format_sparse_word,
+    palindromic_sym_df,
+    str_to_word_code,
+    tuple_to_word_code,
+    word_code_to_str,
+    word_code_to_tuple,
+)
+from damask.types import (
+    ALPHABET_SIZE,
+    BASE_A,
+    BASE_C,
+    BASE_CHARS,
+    BASE_G,
+    BASE_INVALID,
+    BASE_T,
+    BlockCountTables,
+    CanonicalMaskMap,
+    ContrastResult,
+    ContrastScanTable,
+    Corpus,
+    IPFResult,
+    Mask,
+    MaskCountTable,
+    MaskTestResult,
+    MaxTAccumulator,
+    MultiplicitySummary,
+    NullSpaceFisher,
+    ScanConfig,
+    WordScanTable,
+    WordTestResult,
+)
+
+try:
+    from damask import _core as _core  # type: ignore[attr-defined]
+except ImportError:  # pragma: no cover - pure-Python fallback before build.sh
+    _core = None
+
+__version__ = "0.1.0"
+
+
+def core_available() -> bool:
+    """Return True if the compiled C++20/OpenMP extension ``damask._core`` is loaded."""
+    return _core is not None
+
+
+def core_info() -> dict[str, Any]:
+    """Return CPU ISA / OpenMP metadata for ``damask._core``."""
+    if _core is None:
+        return {
+            "openmp": False,
+            "max_threads": 1,
+            "bmi2": False,
+            "avx2": False,
+            "avx512f": False,
+            "version": __version__,
+        }
+    return dict(_core.core_info())
+
+
+__all__ = [
+    "__version__",
+    "ALPHABET_SIZE",
+    "BASE_A",
+    "BASE_C",
+    "BASE_G",
+    "BASE_T",
+    "BASE_INVALID",
+    "BASE_CHARS",
+    "BlockCountTables",
+    "CanonicalMaskMap",
+    "ContrastResult",
+    "ContrastScanTable",
+    "Corpus",
+    "IPFResult",
+    "Mask",
+    "MaskCountTable",
+    "MaskTestResult",
+    "MaxTAccumulator",
+    "MultiplicitySummary",
+    "NullSpaceFisher",
+    "ScanConfig",
+    "WordScanTable",
+    "WordTestResult",
+    "build_canonical_mask_map",
+    "build_rc_word_perm",
+    "core_available",
+    "core_info",
+    "enumerate_masks",
+    "family_size",
+    "format_sparse_word",
+    "masks",
+    "palindromic_sym_df",
+    "str_to_word_code",
+    "tuple_to_word_code",
+    "types",
+    "word_code_to_str",
+    "word_code_to_tuple",
+]
