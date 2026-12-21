@@ -1030,9 +1030,14 @@ class TestPalindromicDoubleStrandInvolution:
         _, peel_scan, _ = scan_mask_with_peeling(tbl3_two, peel_alpha=1e-3, t2a_screen_z=2.5)
         peeled_codes = set(peel_scan.word_code[peel_scan.peel_step > 0].tolist())
         assert peeled_codes == {min(acg, cgt), min(ccc, ggg)}
-        # Unpeeled Hamming neighbours should have ~0 residual after peeling
+        # Unpeeled unaliased Hamming neighbours should have ~0 residual after peeling;
+        # centre-palindromic 2-vs-2 pairs (AAT/ACT etc.) are flagged T2b_aliased with NaN (P3-C2).
         unpeeled = peel_scan.peel_step == 0
-        assert float(np.max(np.abs(peel_scan.z_score[unpeeled]))) < 1e-6
+        unpeeled_unaliased = unpeeled & (peel_scan.alias_group < 0)
+        unpeeled_aliased = unpeeled & (peel_scan.alias_group >= 0)
+        assert float(np.max(np.abs(peel_scan.z_score[unpeeled_unaliased]))) < 1e-6
+        assert np.all(np.isnan(peel_scan.z_score[unpeeled_aliased]))
+        assert np.all(peel_scan.test_kind[unpeeled_aliased] == "T2b_aliased")
 
 
 # ===========================================================================
@@ -1317,9 +1322,13 @@ np.savez(
 """
         out1 = tmp_path / "omp1.npz"
         out4 = tmp_path / "omp4.npz"
+        import damask as _dmk
+        src_root = os.path.dirname(os.path.dirname(os.path.abspath(_dmk.__file__)))
         for n_threads, out_path in (("1", out1), ("4", out4)):
             env = os.environ.copy()
             env["OMP_NUM_THREADS"] = n_threads
+            existing_pp = env.get("PYTHONPATH", "")
+            env["PYTHONPATH"] = f"{src_root}:{existing_pp}" if existing_pp else src_root
             subprocess.run(
                 [sys.executable, "-c", worker_code, str(out_path)],
                 env=env,

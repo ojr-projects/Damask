@@ -870,18 +870,19 @@ def score_words_t2b(
 
     identifiable = pos_exp & (diag_var_all > 0.0) & (lev_all > _LEVERAGE_GUARD)
 
-    # T2b Haberman score z_a
-    z_all = np.zeros(n_cells, dtype=np.float64)
+    # T2b Haberman score z_a (non-identifiable rows emit NaN so multiplicity
+    # controllers exclude them from family_size instead of treating them as p=1).
+    z_all = np.full(n_cells, np.nan, dtype=np.float64)
     z_all[identifiable] = (obs_flat[identifiable] - exp_flat[identifiable]) / np.sqrt(
         diag_var_all[identifiable]
     )
-    p_all = np.ones(n_cells, dtype=np.float64)
+    p_all = np.full(n_cells, np.nan, dtype=np.float64)
     p_all[identifiable] = _norm_two_sided_p(z_all[identifiable])
 
     # 1-step Fisher-scoring effect size & M_0 standard error so delta_hat / se_delta == z_a.
     # For self-conjugate palindromic words, score = 0.5*(n-m) and I = 0.25*diag_var => scale = 2.
     score_scale = np.where(is_pal_both & is_self_conj_all, 2.0, 1.0)
-    delta_all = np.zeros(n_cells, dtype=np.float64)
+    delta_all = np.full(n_cells, np.nan, dtype=np.float64)
     se_all = np.full(n_cells, np.nan, dtype=np.float64)
     delta_all[identifiable] = (
         score_scale[identifiable]
@@ -910,6 +911,8 @@ def score_words_t2b(
     n_rows = int(sel.size)
     word_dtype = np.uint16 if r <= 8 else np.uint32
 
+    test_kind_arr = np.full(n_rows, "T2b", dtype=object)
+    test_kind_arr[~identifiable[sel]] = "non_identifiable"
     return WordScanTable(
         mask_idx=np.full(n_rows, int(mask_idx), dtype=np.int32),
         order=np.full(n_rows, r, dtype=np.uint8),
@@ -928,7 +931,8 @@ def score_words_t2b(
         p_min_tarone=np.full(n_rows, np.nan, dtype=np.float64),
         peel_step=np.zeros(n_rows, dtype=np.int16),
         is_self_conjugate=is_self_conj_all[sel].copy(),
-        test_kind=np.full(n_rows, "T2b", dtype=object),
+        test_kind=test_kind_arr,
+        alias_group=np.full(n_rows, -1, dtype=np.int32),
     )
 
 
@@ -1169,6 +1173,90 @@ def _evaluate_t2a_candidates(
 
 
 # ---------------------------------------------------------------------------
+# Exact algebraic alias-class detection for peeling & residual inference
+# ---------------------------------------------------------------------------
+def _find_collinear_alias_groups(
+    fisher: NullSpaceFisher,
+    sel: np.ndarray,
+    *,
+    cos_tol: float = 1e-6,
+    identifiable_mask: np.ndarray | None = None,
+) -> dict[int, list[int]]:
+    """Find connected components of algebraically collinear active canonical orbits.
+
+    Two active identifiable canonical orbits ``i, j`` are exact algebraic aliases
+    under the current margin/blanking constraints iff their whitened residual score
+    directions ``u_i = z_i / ||z_i||`` (where ``Z = L^{-1} B_+^T``) satisfy
+    ``|u_i . u_j| >= 1 - cos_tol``.
+
+    Returns a mapping ``row_index -> sorted list of row indices in its alias class``
+    for every row belonging to a class of size ``>= 2``.
+    """
+    n_rows = int(sel.size)
+    if n_rows < 2 or fisher.effective_df <= 0 or not np.any(fisher.active_mask):
+        return {}
+
+    n_cells = int(fisher.active_mask.size)
+    z_pos = la.solve_triangular(
+        fisher.chol_inv_fisher,
+        fisher.eff_basis.T,
+        lower=True,
+        check_finite=False,
+    )
+    z_full = np.zeros((fisher.effective_df, n_cells), dtype=np.float64)
+    z_full[:, fisher.active_mask] = z_pos
+
+    if fisher.is_palindromic_both_strand:
+        r = int(round(math.log(n_cells, ALPHABET_SIZE)))
+        rc_perm = build_rc_word_perm(r).astype(np.intp)
+        z_sel = z_full[:, sel] + z_full[:, rc_perm[sel]]
+    else:
+        z_sel = z_full[:, sel]
+
+    norms = np.linalg.norm(z_sel, axis=0)
+    ok = fisher.active_mask[sel] & (norms > 0.0)
+    if identifiable_mask is not None:
+        ok = ok & identifiable_mask
+    ok_idx = np.flatnonzero(ok)
+    if ok_idx.size < 2:
+        return {}
+
+    u_mat = z_sel[:, ok_idx] / norms[ok_idx][None, :]
+    abs_cos = np.abs(u_mat.T @ u_mat)
+    np.fill_diagonal(abs_cos, 0.0)
+    thresh = 1.0 - float(cos_tol)
+    edges_a, edges_b = np.nonzero(abs_cos >= thresh)
+    if edges_a.size == 0:
+        return {}
+
+    parent = list(range(int(ok_idx.size)))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in zip(edges_a.tolist(), edges_b.tolist()):
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    comps: dict[int, list[int]] = {}
+    for pos in range(int(ok_idx.size)):
+        root = _find(pos)
+        comps.setdefault(root, []).append(int(ok_idx[pos]))
+
+    out: dict[int, list[int]] = {}
+    for members in comps.values():
+        if len(members) >= 2:
+            members.sort()
+            for r_i in members:
+                out[r_i] = members
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Full mask scan with sequential orbit peeling
 # ---------------------------------------------------------------------------
 def scan_mask_with_peeling(
@@ -1177,8 +1265,8 @@ def scan_mask_with_peeling(
     prior: np.ndarray | None = None,
     mask_idx: int = 0,
     t2a_screen_z: float = 2.5,
-    peel_alpha: float = 1e-3,
-    max_peel: int = 16,
+    peel_alpha: float = 1e-4,
+    max_peel: int = 8,
     tol: float = 1e-10,
     max_iter: int = 2000,
     ipf_fn: Callable[..., IPFResult] | None = None,
@@ -1252,6 +1340,7 @@ def scan_mask_with_peeling(
     cur_fisher = fisher_initial
 
     peeled_records: dict[int, dict[str, Any]] = {}
+    next_alias_id = 0
     # Cache M_1 fits from the final peeling check (without SE) so step 5 never
     # reruns IPF for unpeeled words that pass t2a_screen_z.
     final_t2a_cache: dict[
@@ -1327,13 +1416,17 @@ def scan_mask_with_peeling(
         best_p: float = 1.0
         best_g2_abs: float = -1.0
         best_z_abs: float = -1.0
+        best_delta: float = -np.inf
+        best_code_tie: int = 1 << 62
 
         for row in cand_rows:
             row_i = int(row)
-            signed_g2_1 = step_cache[row_i][0]
+            signed_g2_1, dh_cand = step_cache[row_i][0], step_cache[row_i][1]
             g2_abs = abs(signed_g2_1)
             p_t2a = _chi2_1df_sf(g2_abs)
             z_abs = float(abs_z[row_i])
+            dh_val = float(dh_cand) if math.isfinite(dh_cand) else 0.0
+            code_val = int(sel[row_i])
 
             is_better = False
             if best_row < 0:
@@ -1344,20 +1437,120 @@ def scan_mask_with_peeling(
                 is_better = True
             elif p_t2a == best_p and g2_abs == best_g2_abs and z_abs > best_z_abs:
                 is_better = True
+            elif (
+                p_t2a == best_p
+                and g2_abs == best_g2_abs
+                and z_abs == best_z_abs
+                and (dh_val > 0.0) > (best_delta > 0.0)
+            ):
+                is_better = True
+            elif (
+                p_t2a == best_p
+                and g2_abs == best_g2_abs
+                and z_abs == best_z_abs
+                and (dh_val > 0.0) == (best_delta > 0.0)
+                and code_val < best_code_tie
+            ):
+                is_better = True
 
             if is_better:
                 best_row = row_i
                 best_p = p_t2a
                 best_g2_abs = g2_abs
                 best_z_abs = z_abs
+                best_delta = dh_val
+                best_code_tie = code_val
 
         if best_row < 0 or best_p >= peel_alpha:
             final_t2a_cache = step_cache
             final_scan_cached = cur_scan
             break
 
-        # Compute exact M_1 se_delta for the winning peeled word only.
+        # Detect exact/near algebraic alias classes (e.g. C*AG {CAAG, CTAG} tie or
+        # 2-vs-2 palindromic fibre symmetry like {AAT/ATT, ACT/AGT}) BEFORE
+        # attributing a sign or p-value to a single arbitrarily chosen word (P3-C2).
+        alias_map = _find_collinear_alias_groups(
+            cur_fisher,
+            sel,
+            cos_tol=1e-6,
+            identifiable_mask=identifiable_rows,
+        )
+        alias_members: set[int] = set(alias_map.get(best_row, [best_row]))
+
+        # Also catch near-tied |G^2_1| candidates whose augmented M_1 fit agrees
+        # with best_row on the active intersection.
         _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
+        g2_tie_tol = max(1e-5 * best_g2_abs, 1e-5)
+        best_exp_m1 = np.asarray(best_m1_res.expected, dtype=np.float64)
+        for row in cand_rows:
+            row_i = int(row)
+            if row_i in alias_members:
+                continue
+            cand_g2_abs = abs(step_cache[row_i][0])
+            if abs(cand_g2_abs - best_g2_abs) <= g2_tie_tol:
+                cand_m1_res = step_cache[row_i][4]
+                cand_m1_mask = step_cache[row_i][5]
+                both_active = best_m1_mask & cand_m1_mask
+                if np.any(both_active):
+                    cand_exp_m1 = np.asarray(cand_m1_res.expected, dtype=np.float64)
+                    diff_max = float(np.max(np.abs(best_exp_m1[both_active] - cand_exp_m1[both_active])))
+                    scale_ref = max(1.0, float(np.max(np.abs(best_exp_m1[both_active]))))
+                    if diff_max <= 1e-4 * scale_ref:
+                        alias_members.add(row_i)
+
+        if len(alias_members) >= 2:
+            aid = next_alias_id
+            next_alias_id += 1
+            blank_mask_flat = blank_mask.ravel()
+            for m_row in sorted(alias_members):
+                m_code = int(sel[m_row])
+                peeled_records[m_row] = {
+                    "obs": float(cur_scan.obs[m_row]),
+                    "exp": float(cur_scan.exp[m_row]),
+                    "delta_hat": np.nan,
+                    "delta_is_boundary": True,
+                    "se_delta": np.nan,
+                    "z_score": np.nan,
+                    "g2_1": np.nan,
+                    "deviance_bound": float(cur_scan.deviance_bound[m_row]),
+                    "leverage_1_minus_h": float(cur_scan.leverage_1_minus_h[m_row]),
+                    "p_value": np.nan,
+                    "peel_step": int(step),
+                    "test_kind": "T2a_aliased",
+                    "alias_group": int(aid),
+                }
+                blank_mask_flat[m_code] = False
+                if is_pal_both:
+                    blank_mask_flat[int(rc_perm[m_code])] = False
+
+            cur_m0 = _call_ipf_solver(
+                solver,
+                obs,
+                prior=prior,
+                mask=blank_mask,
+                init=cur_m0.expected,
+                tol=tol,
+                max_iter=max_iter,
+                fast=True,
+            )
+            active_total = float(np.sum(obs[blank_mask])) if np.any(blank_mask) else 0.0
+            zero_tol_cur = (
+                1e-11 * active_total / max(1, int(np.count_nonzero(blank_mask)))
+                if (cur_m0.has_boundary_zeros and active_total > 0.0)
+                else 0.0
+            )
+            cur_fisher = build_null_space_fisher(
+                cur_m0.expected,
+                active_mask=blank_mask,
+                is_palindromic_both_strand=is_pal_both,
+                rc_word_perm=rc_perm,
+                zero_tol=zero_tol_cur,
+            )
+            final_t2a_cache = {}
+            final_scan_cached = None
+            continue
+
+        # Compute exact M_1 se_delta for the unique winning peeled word.
         best_code = int(sel[best_row])
         g2_m0_cur = _g2_masked(obs, cur_m0.expected, blank_mask)
         signed_g2_1, delta_hat, se_delta, delta_is_boundary, best_m1_res = _finalize_t2a_stats(
@@ -1388,6 +1581,7 @@ def scan_mask_with_peeling(
             "p_value": float(best_p),
             "peel_step": int(step),
             "test_kind": "T2a",
+            "alias_group": -1,
         }
 
         # Blank the full conjugate orbit O(best_code) and reuse best_m1_res as new M_0.
@@ -1426,10 +1620,44 @@ def scan_mask_with_peeling(
             _kirkwood_sel=kirkwood_sel,
         )
 
-    # Upgrade unpeeled active identifiable words passing |z_a| >= t2a_screen_z to exact T2a.
+    # Mark any remaining collinear unpeeled alias groups on the final residual fit.
+    if final_scan.alias_group is None:
+        final_scan.alias_group = np.full(len(final_scan), -1, dtype=np.int32)
     if cur_fisher.effective_df > 0:
-        unpeeled_identifiable = cur_fisher.active_mask[sel] & (
+        unpeeled_ident = cur_fisher.active_mask[sel] & (
             final_scan.leverage_1_minus_h > _LEVERAGE_GUARD
+        )
+        rem_alias_map = _find_collinear_alias_groups(
+            cur_fisher,
+            sel,
+            cos_tol=1e-6,
+            identifiable_mask=unpeeled_ident,
+        )
+        seen_roots: set[tuple[int, ...]] = set()
+        for members in rem_alias_map.values():
+            key = tuple(members)
+            if key in seen_roots:
+                continue
+            seen_roots.add(key)
+            aid = next_alias_id
+            next_alias_id += 1
+            for m_row in members:
+                if m_row not in peeled_records:
+                    final_scan.alias_group[m_row] = aid
+                    final_scan.z_score[m_row] = np.nan
+                    final_scan.p_value[m_row] = np.nan
+                    final_scan.delta_hat[m_row] = np.nan
+                    final_scan.se_delta[m_row] = np.nan
+                    final_scan.g2_1[m_row] = np.nan
+                    final_scan.delta_is_boundary[m_row] = True
+                    final_scan.test_kind[m_row] = "T2b_aliased"
+
+    # Upgrade unpeeled, unaliased, active identifiable words passing |z_a| >= t2a_screen_z to exact T2a.
+    if cur_fisher.effective_df > 0:
+        unpeeled_identifiable = (
+            cur_fisher.active_mask[sel]
+            & (final_scan.leverage_1_minus_h > _LEVERAGE_GUARD)
+            & (final_scan.alias_group < 0)
         )
         upgrade_rows = np.flatnonzero(
             unpeeled_identifiable & (np.abs(final_scan.z_score) >= t2a_screen_z)
@@ -1492,7 +1720,38 @@ def scan_mask_with_peeling(
                 final_scan.p_value[row_i] = _chi2_1df_sf(abs(signed_g2_1))
                 final_scan.test_kind[row_i] = "T2a"
 
-    # Overlay recorded pre-blank statistics for all peeled words.
+    # Joint delta_hat re-estimation (P3-W6): when >= 2 unaliased words were
+    # peeled, re-fit once with init=None (full prior support) so extrapolated_expected
+    # is populated on ALL jointly blanked orbits, eliminating the warm-start-zero
+    # skip and the ~-0.3 bias left on step-1 words in dual d_H=1 pairs.
+    unaliased_peeled = [r_i for r_i, rec in peeled_records.items() if rec["alias_group"] < 0]
+    if len(unaliased_peeled) >= 2:
+        joint_m0 = _call_ipf_solver(
+            solver,
+            obs,
+            prior=prior,
+            mask=blank_mask,
+            init=None,
+            tol=tol,
+            max_iter=max_iter,
+            fast=True,
+        )
+        if joint_m0.extrapolated_expected is not None:
+            extrap_flat = np.asarray(joint_m0.extrapolated_expected, dtype=np.float64).ravel()
+            obs_flat = obs.ravel()
+            for r_i in unaliased_peeled:
+                c_idx = int(sel[r_i])
+                ex_v = float(extrap_flat[c_idx])
+                ob_v = float(obs_flat[c_idx])
+                if math.isfinite(ex_v) and ex_v > 0.0:
+                    if ob_v > 0.0:
+                        peeled_records[r_i]["delta_hat"] = float(math.log(ob_v / ex_v))
+                        peeled_records[r_i]["delta_is_boundary"] = False
+                    else:
+                        peeled_records[r_i]["delta_hat"] = float(math.log((ob_v + 0.5) / (ex_v + 0.5)))
+                        peeled_records[r_i]["delta_is_boundary"] = True
+
+    # Overlay recorded pre-blank statistics (and joint delta_hat / alias tags) for all peeled words.
     for row_i, rec in peeled_records.items():
         final_scan.obs[row_i] = rec["obs"]
         final_scan.exp[row_i] = rec["exp"]
@@ -1506,5 +1765,6 @@ def scan_mask_with_peeling(
         final_scan.p_value[row_i] = rec["p_value"]
         final_scan.peel_step[row_i] = rec["peel_step"]
         final_scan.test_kind[row_i] = rec["test_kind"]
+        final_scan.alias_group[row_i] = rec["alias_group"]
 
     return mask_res, final_scan, fisher_initial

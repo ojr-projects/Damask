@@ -377,6 +377,7 @@ class WordTestResult:
     peel_step: int
     is_self_conjugate: bool
     test_kind: str
+    alias_group: int = -1
 
 
 @dataclass(frozen=True)
@@ -420,13 +421,14 @@ class WordScanTable:
     peel_step: np.ndarray             # int16
     is_self_conjugate: np.ndarray     # bool
     test_kind: np.ndarray             # object/str array
+    alias_group: np.ndarray | None = None  # int32 (-1 unaliased, >=0 alias class ID)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
 
     def to_dict(self) -> dict[str, np.ndarray]:
         """Zero-copy dict view suitable for pyarrow.table(...) export."""
-        return {
+        d = {
             "mask_idx": self.mask_idx,
             "order": self.order,
             "word_code": self.word_code,
@@ -446,6 +448,9 @@ class WordScanTable:
             "is_self_conjugate": self.is_self_conjugate,
             "test_kind": self.test_kind,
         }
+        if self.alias_group is not None:
+            d["alias_group"] = self.alias_group
+        return d
 
     def row(self, i: int, mask: Mask) -> WordTestResult:
         """Materialise scalar WordTestResult for row i given its Mask."""
@@ -473,6 +478,7 @@ class WordScanTable:
             peel_step=int(self.peel_step[i]),
             is_self_conjugate=bool(self.is_self_conjugate[i]),
             test_kind=str(self.test_kind[i]),
+            alias_group=-1 if self.alias_group is None else int(self.alias_group[i]),
         )
 
 
@@ -612,8 +618,10 @@ class ScanConfig:
     block_size: int = 50_000
     ipf_tol: float = 1e-10
     ipf_max_iter: int = 2000
-    peel_alpha: float = 1e-3
+    peel_alpha: float = 1e-4
     min_effect_delta0: float = 0.0
+    min_expected_cell: float = 5.0
+    sparse_policy: Literal["none", "mask_nan", "exact_e1"] = "mask_nan"
     seed: int = 0
 
     def __post_init__(self) -> None:
@@ -645,6 +653,7 @@ class ScanConfig:
             ("ipf_tol", self.ipf_tol),
             ("peel_alpha", self.peel_alpha),
             ("min_effect_delta0", self.min_effect_delta0),
+            ("min_expected_cell", self.min_expected_cell),
         ):
             if not math.isfinite(val):
                 raise ValueError(f"{name} must be finite, got {val}")
@@ -666,3 +675,9 @@ class ScanConfig:
             raise ValueError("peel_alpha must lie in (0, 1)")
         if self.min_effect_delta0 < 0.0:
             raise ValueError("min_effect_delta0 must be >= 0")
+        if self.min_expected_cell < 0.0:
+            raise ValueError("min_expected_cell must be >= 0")
+        if self.sparse_policy not in ("none", "mask_nan", "exact_e1"):
+            raise ValueError(
+                f"Invalid sparse_policy={self.sparse_policy!r}; expected 'none', 'mask_nan', or 'exact_e1'"
+            )

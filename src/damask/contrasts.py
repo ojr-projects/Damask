@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import functools
 import math
+import warnings
 from collections.abc import Sequence
 from typing import Literal
 
@@ -1306,6 +1307,15 @@ def _draw_binary_permutations(
     n_seqs = int(labels.size)
     labels_u8 = labels.astype(np.uint8, copy=False)
     rng = np.random.default_rng(seed)
+
+    if stratified and strata is None:
+        warnings.warn(
+            "stratified=True was requested in permutation_max_t_c1, but corpus.strata is None; "
+            "falling back to unstratified permutation (pass corpus.strata or use "
+            "pipeline.run_contrast_scan which auto-bins GC strata).",
+            UserWarning,
+            stacklevel=3,
+        )
 
     if stratified and strata is not None:
         perm_fg = np.empty((n_seqs, n_perm), dtype=np.uint8)

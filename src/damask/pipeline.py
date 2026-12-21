@@ -203,6 +203,7 @@ def _empty_word_scan_table() -> WordScanTable:
         peel_step=np.empty(0, dtype=np.int16),
         is_self_conjugate=np.empty(0, dtype=bool),
         test_kind=np.empty(0, dtype=object),
+        alias_group=np.empty(0, dtype=np.int32),
     )
 
 
@@ -211,6 +212,10 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         return _empty_word_scan_table()
     if len(tables) == 1:
         return tables[0]
+    alias_parts = [
+        t.alias_group if t.alias_group is not None else np.full(len(t), -1, dtype=np.int32)
+        for t in tables
+    ]
     return WordScanTable(
         mask_idx=np.concatenate([t.mask_idx for t in tables]),
         order=np.concatenate([t.order for t in tables]),
@@ -230,6 +235,7 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         peel_step=np.concatenate([t.peel_step for t in tables]),
         is_self_conjugate=np.concatenate([t.is_self_conjugate for t in tables]),
         test_kind=np.concatenate([t.test_kind for t in tables]),
+        alias_group=np.concatenate(alias_parts),
     )
 
 
@@ -378,14 +384,25 @@ def _apply_block_jackknife_to_word_table(
     word_tbl: WordScanTable,
     bvar: calibration.BlockVarianceResult,
 ) -> None:
-    """Update ``se_delta``, ``z_score``, and ``p_value`` in-place via block-jackknife design effect."""
+    """Update ``se_delta``, ``z_score``, and ``p_value`` in-place via block-jackknife design effect.
+
+    Uses finite-sample Student-t reference ``t_{df_t}`` (``df_t = max(B_eff - 1, 1)``)
+    for both unpeeled and peeled rows (``P3-C1``) and preserves ``NaN`` on
+    non-identifiable and aliased rows (``P3-C2``).
+    """
     n_rows = len(word_tbl)
     if n_rows == 0:
         return
     no_peels = not bool(np.any(word_tbl.peel_step > 0))
     codes = word_tbl.word_code.astype(np.intp)
+    df_t = float(bvar.df_t) if bvar.df_t is not None else max(float(bvar.effective_blocks) - 1.0, 1.0)
 
     for i in range(n_rows):
+        kind_i = str(word_tbl.test_kind[i])
+        if kind_i in ("non_identifiable", "T2a_aliased", "T2b_aliased"):
+            continue
+        if word_tbl.alias_group is not None and int(word_tbl.alias_group[i]) >= 0:
+            continue
         c = int(codes[i])
         v_nom = float(bvar.var_nom[c])
         if v_nom <= 0.0:
@@ -394,8 +411,8 @@ def _apply_block_jackknife_to_word_table(
         if v_emp <= 0.0:
             if int(word_tbl.peel_step[i]) == 0:
                 word_tbl.se_delta[i] = np.nan
-                word_tbl.z_score[i] = 0.0
-                word_tbl.p_value[i] = 1.0
+                word_tbl.z_score[i] = np.nan
+                word_tbl.p_value[i] = np.nan
             continue
 
         deff = float(bvar.design_effect[c])
@@ -406,19 +423,19 @@ def _apply_block_jackknife_to_word_table(
         if no_peels:
             z_cal = float(bvar.z_calibrated[c])
             word_tbl.z_score[i] = z_cal
-            if str(word_tbl.test_kind[i]) == "T2a" and np.isfinite(word_tbl.g2_1[i]):
-                g2_cal = abs(float(word_tbl.g2_1[i])) / deff
-                word_tbl.p_value[i] = float(special.erfc(math.sqrt(0.5 * g2_cal)))
+            if kind_i == "T2a" and np.isfinite(word_tbl.g2_1[i]):
+                t_cal = math.sqrt(abs(float(word_tbl.g2_1[i])) / deff)
+                word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(t_cal, df=df_t))
             else:
                 word_tbl.p_value[i] = float(bvar.p_calibrated[c])
         else:
             z_cal = float(word_tbl.z_score[i]) / sqrt_deff
             word_tbl.z_score[i] = z_cal
-            if str(word_tbl.test_kind[i]) == "T2a" and np.isfinite(word_tbl.g2_1[i]):
-                g2_cal = abs(float(word_tbl.g2_1[i])) / deff
-                word_tbl.p_value[i] = float(special.erfc(math.sqrt(0.5 * g2_cal)))
-            else:
-                word_tbl.p_value[i] = float(special.erfc(abs(z_cal) * _INV_SQRT2))
+            if kind_i == "T2a" and np.isfinite(word_tbl.g2_1[i]):
+                t_cal = math.sqrt(abs(float(word_tbl.g2_1[i])) / deff)
+                word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(t_cal, df=df_t))
+            elif math.isfinite(z_cal):
+                word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(abs(z_cal), df=df_t))
 
 
 def _apply_background_multiplicity(
@@ -591,8 +608,9 @@ def run_background_scan(
     alpha: float = 0.05,
     rao_scott: bool = False,
     compute_exact_fibre: bool = False,
-    max_peel: int = 16,
+    max_peel: int = 8,
     n_strata: int = 8,
+    gc_window_bp: int | None = 5_000,
 ) -> BackgroundScanResult:
     """Run a full Damask background scan across canonical masks and orders.
 
@@ -630,9 +648,9 @@ def run_background_scan(
     a = _validate_alpha(alpha)
     max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
 
-    if calibration_mode == "gc_cmh" and cfg.explainer not in ("E2", "E3"):
+    if calibration_mode == "gc_cmh" and cfg.explainer not in ("E2", "E3", "E4"):
         raise ValueError(
-            f"calibration_mode='gc_cmh' supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
+            f"calibration_mode='gc_cmh' supports explainer 'E2', 'E3', or 'E4', got {cfg.explainer!r}"
         )
     if calibration_mode == "block_jackknife" and cfg.explainer not in ("E2", "E3"):
         raise ValueError(
@@ -686,9 +704,10 @@ def run_background_scan(
     # Batch-count all masks once (used across E1, E2, E3, and mask-level T1 for E4/gc_cmh).
     count_tables = counting.count_masks(work_corpus, resolved_masks)
 
-    # Pre-count needed contiguous (m + 1)-mers once for E3.
+    # Pre-count needed contiguous single-strand (m + 1)-mers once for mixture-aware E3 (P3-M2).
     kmer_counts_by_k: dict[int, np.ndarray] = {}
     if cfg.explainer == "E3":
+        single_corpus = _corpus_with_strand(work_corpus, "single")
         needed_ks = sorted(
             {
                 priors.markov_order_for_mask(m) + 1
@@ -697,7 +716,7 @@ def run_background_scan(
             }
         )
         for k in needed_ks:
-            kmer_counts_by_k[k] = counting.count_contiguous_kmers(work_corpus, k)
+            kmer_counts_by_k[k] = counting.count_contiguous_kmers(single_corpus, k)
 
     need_pmin_non_e1 = (cfg.explainer != "E1") and (
         compute_exact_fibre or multiplicity_mode == "tarone"
@@ -706,6 +725,8 @@ def run_background_scan(
     mask_results_list: list[MaskTestResult] = []
     word_tables_list: list[WordScanTable] = []
     e1_pal_both_warned = False
+    sparse_warned = False
+    n_sparse_masked_total = 0
 
     for idx, (m, tbl) in enumerate(zip(resolved_masks, count_tables)):
         is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
@@ -735,6 +756,8 @@ def run_background_scan(
                 work_corpus,
                 m,
                 e4_max_span=cfg.e4_max_span,
+                gc_strata_n=n_strata if calibration_mode == "gc_cmh" else None,
+                gc_window_bp=gc_window_bp if calibration_mode == "gc_cmh" else None,
                 mask_idx=idx,
             )
             m0_res = ipf.ipf(
@@ -751,6 +774,7 @@ def run_background_scan(
                 work_corpus,
                 m,
                 n_strata=n_strata,
+                gc_window_bp=gc_window_bp,
                 prior_mode=cfg.explainer,
                 pseudocount=cfg.prior_pseudocount,
                 mask_idx=idx,
@@ -758,7 +782,7 @@ def run_background_scan(
             if cfg.explainer == "E3":
                 m_ord = priors.markov_order_for_mask(m)
                 k_arr = None if m_ord == 0 else kmer_counts_by_k[m_ord + 1]
-                q_prior: np.ndarray | None = priors.markov_prior_for_mask(
+                q_prior: np.ndarray | None = priors.markov_mixture_prior_for_mask(
                     m,
                     k_arr,
                     pseudocount=cfg.prior_pseudocount,
@@ -776,11 +800,11 @@ def run_background_scan(
             )
             m_res = stats.test_mask_t1(tbl, m0_res)
         else:
-            # E2 or E3 primary scan with orbit peeling.
+            # E2 or E3 primary scan with orbit peeling (mixture-aware E3 for both-strand).
             if cfg.explainer == "E3":
                 m_ord = priors.markov_order_for_mask(m)
                 k_arr = None if m_ord == 0 else kmer_counts_by_k[m_ord + 1]
-                q_prior = priors.markov_prior_for_mask(
+                q_prior = priors.markov_mixture_prior_for_mask(
                     m,
                     k_arr,
                     pseudocount=cfg.prior_pseudocount,
@@ -800,8 +824,8 @@ def run_background_scan(
                 )
 
             if calibration_mode == "block_jackknife" and block_tbl is not None:
-                # Gate peeling on jackknife-calibrated M_0 variance so overdispersed
-                # nulls never trigger spurious pre-calibration orbit peeling (Pass 4 fix).
+                # Gate peeling on jackknife-calibrated M_0 variance (t_{df_t} reference,
+                # P3-C1) so overdispersed nulls never trigger spurious orbit peeling.
                 m_res0, w_tbl0, fisher0 = stats.scan_mask_with_peeling(
                     tbl,
                     prior=q_prior,
@@ -815,6 +839,11 @@ def run_background_scan(
                 bvar = calibration.block_jackknife_variance(
                     tbl, block_tbl, m_res0.ipf, fisher0
                 )
+                df_t_b = (
+                    float(bvar.df_t)
+                    if bvar.df_t is not None
+                    else max(float(bvar.effective_blocks) - 1.0, 1.0)
+                )
                 valid_p = bvar.p_calibrated[np.isfinite(bvar.p_calibrated)]
                 has_cal_peel = bool(
                     max_peel_i > 0 and valid_p.size > 0 and np.any(valid_p < cfg.peel_alpha)
@@ -826,9 +855,9 @@ def run_background_scan(
                     deff_scale = (
                         max(1.0, float(np.median(valid_deff))) if valid_deff.size > 0 else 1.0
                     )
-                    z_peel_crit = math.sqrt(float(scipy_stats.chi2.isf(cfg.peel_alpha, 1)))
+                    t_peel_crit = float(scipy_stats.t.isf(0.5 * cfg.peel_alpha, df=df_t_b))
                     peel_alpha_cal = float(
-                        special.erfc(z_peel_crit * math.sqrt(deff_scale) * _INV_SQRT2)
+                        special.erfc(t_peel_crit * math.sqrt(deff_scale) * _INV_SQRT2)
                     )
                     peel_alpha_cal = min(cfg.peel_alpha, max(peel_alpha_cal, 1e-300))
                     m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
@@ -859,6 +888,42 @@ def run_background_scan(
             if rao_scott and block_tbl is not None:
                 m_res = calibration.rao_scott_scale_t1(m_res, tbl, block_tbl, fisher0)
 
+        # Sparse-cell guard for asymptotic E2/E3 scans (P3-C3).
+        # If the whole mask violates Cochran's mean-cell-count floor (n_windows / 4^r
+        # < min_expected_cell), guard ALL rows of the mask to prevent selection bias
+        # where large obs pulls exp just above the threshold on a sparse table.
+        if (
+            cfg.explainer in ("E2", "E3")
+            and cfg.min_expected_cell > 0.0
+            and cfg.sparse_policy != "none"
+            and len(w_tbl) > 0
+        ):
+            n_cells_m = ALPHABET_SIZE ** m.order
+            mask_is_sparse = (float(tbl.n_windows) / float(n_cells_m)) < float(cfg.min_expected_cell)
+            if mask_is_sparse:
+                sparse_rows = np.flatnonzero(np.isfinite(w_tbl.p_value))
+            else:
+                sparse_rows = np.flatnonzero(
+                    np.isfinite(w_tbl.p_value) & (w_tbl.exp < float(cfg.min_expected_cell))
+                )
+            if sparse_rows.size > 0:
+                if cfg.sparse_policy == "exact_e1" and not is_pal_both:
+                    p_ex, p_min_ex = fibre.exact_fibre_batch(
+                        tbl.counts,
+                        word_codes=w_tbl.word_code[sparse_rows],
+                        compute_tarone_pmin=need_pmin_non_e1,
+                    )
+                    w_tbl.p_value[sparse_rows] = p_ex
+                    if need_pmin_non_e1:
+                        w_tbl.p_min_tarone[sparse_rows] = p_min_ex
+                    w_tbl.test_kind[sparse_rows] = "E1_sparse_fallback"
+                else:
+                    w_tbl.z_score[sparse_rows] = np.nan
+                    w_tbl.p_value[sparse_rows] = np.nan
+                    w_tbl.test_kind[sparse_rows] = "sparse_untested"
+                    n_sparse_masked_total += int(sparse_rows.size)
+                    sparse_warned = True
+
         # Optional exact 1D fibre Tarone p_min population on single-strand / asymmetric masks.
         if need_pmin_non_e1 and not is_pal_both and len(w_tbl) > 0:
             _, p_min = fibre.exact_fibre_batch(
@@ -871,16 +936,31 @@ def run_background_scan(
         mask_results_list.append(m_res)
         word_tables_list.append(w_tbl)
 
+    if sparse_warned:
+        warnings.warn(
+            f"Masked {n_sparse_masked_total} sparse word test(s) with expected count "
+            f"< min_expected_cell={cfg.min_expected_cell} under explainer={cfg.explainer!r} "
+            "(excluded from multiplicity family). Use explainer='E1' or "
+            "sparse_policy='exact_e1' for exact sparse inference, or min_expected_cell=0.0 "
+            "to disable.",
+            UserWarning,
+            stacklevel=2,
+        )
+
     words = _concat_word_scan_tables(word_tables_list)
 
-    # Optional minimum-effect null H_0: |delta| <= delta0.
+    # Optional minimum-effect null H_0: |delta| <= delta0 (preserving NaN on
+    # non-identifiable / aliased / sparse-untested rows).
     if cfg.min_effect_delta0 > 0.0 and len(words) > 0:
+        keep_nan = np.isnan(words.p_value) | np.isnan(words.delta_hat)
         z_me, p_me = calibration.minimum_effect_test(
             words.delta_hat,
             words.se_delta,
             cfg.min_effect_delta0,
             delta_is_boundary=words.delta_is_boundary,
         )
+        z_me[keep_nan] = np.nan
+        p_me[keep_nan] = np.nan
         words.z_score = z_me
         words.p_value = p_me
 
@@ -923,12 +1003,13 @@ def run_contrast_scan(
     *,
     masks: Sequence[Mask] | None = None,
     mode: ContrastMode = "C1",
-    multiplicity_mode: ContrastMultiplicityMode = "holm",
+    multiplicity_mode: ContrastMultiplicityMode | None = None,
     alpha: float = 0.05,
     compute_rungs: bool = True,
     n_perm: int = 0,
     stratified_perm: bool = True,
-    max_peel: int = 16,
+    n_strata: int = 8,
+    max_peel: int = 8,
 ) -> ContrastScanResult | BackgroundScanResult:
     """Run a full Damask contrast scan (``C1`` extra-coordinate or ``C2`` reference prior).
 
@@ -957,11 +1038,6 @@ def run_contrast_scan(
 
     if mode not in ("C1", "C2"):
         raise ValueError(f"Invalid contrast mode={mode!r}; expected 'C1' or 'C2'")
-    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "max_t"):
-        raise ValueError(
-            f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
-            "'holm', 'order_holm', 'bh', 'tarone', 'max_t'"
-        )
     a = _validate_alpha(alpha)
     n_perm_i = _validate_nonneg_int(n_perm, "n_perm")
     max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
@@ -981,6 +1057,22 @@ def run_contrast_scan(
             f"run_contrast_scan requires >= 2 distinct labels in corpus.labels, got {unique_labels.tolist()}"
         )
     is_binary_01 = bool(np.array_equal(unique_labels, np.array([0, 1], dtype=unique_labels.dtype)))
+
+    # Default binary C1 to GC-stratified permutation max-T (P3-C3) so real
+    # repeat-rich/GC-mismatched corpora are calibrated out of the box.
+    if multiplicity_mode is None:
+        if mode == "C1" and is_binary_01:
+            multiplicity_mode = "max_t"
+            if n_perm_i == 0:
+                n_perm_i = 500
+        else:
+            multiplicity_mode = "holm"
+
+    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "max_t"):
+        raise ValueError(
+            f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
+            "'holm', 'order_holm', 'bh', 'tarone', 'max_t'"
+        )
 
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
     resolved_masks = _resolve_masks(cfg, masks)
@@ -1021,6 +1113,14 @@ def run_contrast_scan(
 
         bg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 0))
         fg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 1))
+        if bg_corpus.n_seqs < 10 * fg_corpus.n_seqs:
+            warnings.warn(
+                f"C2 reference-prior mode has n_bg={bg_corpus.n_seqs} < 10 * n_fg={fg_corpus.n_seqs}; "
+                "C2 treats bg as fixed and inflates variance by roughly (1 + n_fg/n_bg) "
+                "(DMK-S10-5). Prefer mode='C1' unless bg >> fg.",
+                UserWarning,
+                stacklevel=2,
+            )
         bg_tables = counting.count_masks(bg_corpus, resolved_masks)
         fg_tables = counting.count_masks(fg_corpus, resolved_masks)
 
@@ -1232,9 +1332,24 @@ def run_contrast_scan(
             mode="asymptotic",
         )
     else:
-        # multiplicity_mode == "max_t"
+        # multiplicity_mode == "max_t": auto-bin GC strata if stratified_perm=True
+        # and corpus.strata is None (DMK-S10-10).
+        perm_corpus = work_corpus
+        if stratified_perm and perm_corpus.strata is None and perm_corpus.n_seqs > 0:
+            eff_strata = min(int(n_strata), max(1, perm_corpus.n_seqs // 20))
+            gc_vals = calibration._sequence_gc_fractions(perm_corpus)
+            auto_strata = calibration._equal_width_gc_bins(gc_vals, eff_strata)
+            perm_corpus = Corpus(
+                concat_bases=perm_corpus.concat_bases,
+                offsets=perm_corpus.offsets,
+                seq_ids=perm_corpus.seq_ids,
+                strand_mode=perm_corpus.strand_mode,
+                labels=perm_corpus.labels,
+                covariates=perm_corpus.covariates,
+                strata=auto_strata,
+            )
         acc = contrasts.permutation_max_t_c1(
-            work_corpus,
+            perm_corpus,
             resolved_masks,
             n_perm=n_perm_i,
             seed=cfg.seed,

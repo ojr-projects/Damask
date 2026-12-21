@@ -267,6 +267,67 @@ def markov_prior_for_mask(
     return q_s
 
 
+def markov_mixture_prior_for_mask(
+    mask: Mask,
+    kmer_counts_single: np.ndarray | None,
+    pseudocount: float = 0.5,
+    strand_mode: StrandMode = "both",
+    use_stationary: bool = True,
+) -> np.ndarray:
+    """Compute strand-mixture-aware ``E3`` Markov prior from single-strand ``(m+1)``-mers.
+
+    Under ``strand_mode == "both"``, a double-stranded sequence corpus is an equal
+    50/50 mixture of a forward Markov-``m`` chain and its reverse complement. Fitting
+    a single Markov chain to *pooled* both-strand ``k``-mers yields a misspecified
+    prior whenever the chain is not strand-symmetric (``P3-M2``). Instead, this
+    helper fits the forward chain on ``kmer_counts_single`` and computes:
+
+        ``q_S^both(x) = 0.5 * (q_S^fwd(x) + q_{mirror(S)}^fwd(rc(x)))``
+
+    When ``strand_mode == "single"``, this reduces directly to
+    ``markov_prior_for_mask(mask, kmer_counts_single, ..., strand_mode="single")``.
+    On strand-symmetric chains, ``q_S^both`` matches the pooled prior identically.
+    """
+    if strand_mode not in ("single", "both"):
+        raise ValueError(f"Invalid strand_mode: {strand_mode}")
+
+    m = markov_order_for_mask(mask)
+    if m == 0:
+        return uniform_prior(mask.order, ALPHABET_SIZE)
+
+    if strand_mode == "single":
+        return markov_prior_for_mask(
+            mask,
+            kmer_counts_single,
+            pseudocount=pseudocount,
+            strand_mode="single",
+            use_stationary=use_stationary,
+        )
+
+    q_fwd = markov_prior_for_mask(
+        mask,
+        kmer_counts_single,
+        pseudocount=pseudocount,
+        strand_mode="single",
+        use_stationary=use_stationary,
+    )
+    mirror_mask = mask.mirror()
+    q_mir_fwd = markov_prior_for_mask(
+        mirror_mask,
+        kmer_counts_single,
+        pseudocount=pseudocount,
+        strand_mode="single",
+        use_stationary=use_stationary,
+    )
+    rc_perm = build_rc_word_perm(mask.order)
+    q_mix = 0.5 * (q_fwd.ravel() + q_mir_fwd.ravel()[rc_perm])
+    total = float(q_mix.sum())
+    if total <= 0.0 or not math.isfinite(total):
+        raise RuntimeError(f"Degenerate mixture Markov prior total={total} for mask {mask.positions}")
+    q_mix /= total
+    return np.ascontiguousarray(q_mix.reshape(q_fwd.shape), dtype=np.float64)
+
+
 def reference_corpus_prior(
     ref_counts: np.ndarray,
     pseudocount: float = 0.5,

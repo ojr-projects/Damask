@@ -217,8 +217,8 @@ class TestBlockJackknifeVariance:
         assert bv.var_emp[0] == 0.0
         assert bv.var_nom[0] == 0.0
         assert bv.design_effect[0] == 1.0
-        assert bv.z_calibrated[0] == 0.0
-        assert bv.p_calibrated[0] == 1.0
+        assert np.isnan(bv.z_calibrated[0])
+        assert np.isnan(bv.p_calibrated[0])
         assert np.all(bv.var_emp[1:] > 0.0)
 
 
@@ -445,12 +445,13 @@ class TestStratifiedCmhScan:
         assert all(k == "CMH_E3" for k in cmh_e3.test_kind)
         assert float(np.max(np.abs(cmh_e3.z_score))) < 4.5
 
-        # Threshold larger than corpus -> all strata skipped cleanly with zero NaNs.
+        # Threshold larger than corpus -> all strata skipped cleanly (non-identifiable -> NaN).
         cmh_skip = calibration.stratified_cmh_scan(
             corpus, mask, n_strata=2, min_stratum_windows=10_000_000
         )
-        assert np.all(cmh_skip.z_score == 0.0)
-        assert np.all(cmh_skip.p_value == 1.0)
+        assert np.all(np.isnan(cmh_skip.z_score))
+        assert np.all(np.isnan(cmh_skip.p_value))
+        assert np.all(cmh_skip.test_kind == "non_identifiable")
 
 
 # ---------------------------------------------------------------------------

@@ -1417,9 +1417,11 @@ def generate_equal_freq_contrast(
        stationary renewal process at rate corresponding to ``interaction_delta``.
        This injects a genuine top-order log-linear interaction ``u_S(log p_fg) != 0``
        concentrated on ``word_code`` (effective cell-indicator shift ``~interaction_delta``).
-    2. **Exact foreground marginal frequency ``p*``** is computed analytically
-       (including exact finite-length and up-to-2-site self-overlap renewal
-       contributions) so there is zero Monte Carlo mismatch.
+    2. **Approximate foreground marginal frequency ``p*``** is computed analytically
+       from the renewal planting rate (including finite-length and up-to-2-site
+       self-overlap contributions). Note: for depletion (``interaction_delta < 0``)
+       or strong enrichment, the analytic ``p*`` approximation can differ slightly
+       (up to ~5–6%) from the realised empirical foreground frequency (``DMK-S9-7``).
     3. **Background (``label = 0``)** is drawn from a stationary sequence law
        with **identically zero top-order interaction** ``u_S(log p_bg) == 0``
        whose exact unanchored marginal frequency of ``(mask, word_code)`` equals

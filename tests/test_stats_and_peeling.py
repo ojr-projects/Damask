@@ -733,15 +733,15 @@ def test_peeling_removes_hamming_neighbour_false_positives() -> None:
 
 
 def test_peeling_palindromic_both_strand_two_planted_orbits() -> None:
-    """Sequential peeling on palindromic both-strand table removes two distinct spikes & shadows."""
+    """Sequential peeling on palindromic both-strand table removes two unaliased spikes & shadows."""
     mask = Mask((0, 1, 2))
     rc = build_rc_word_perm(3)
-    aat = str_to_word_code("AAT")  # canonical rep of {AAT, ATT}
-    acg = str_to_word_code("ACG")  # canonical rep of {ACG, CGT}
-    assert aat < rc[aat] and acg < rc[acg]
+    aaa = str_to_word_code("AAA")  # canonical rep of {AAA, TTT} (unaliased)
+    acg = str_to_word_code("ACG")  # canonical rep of {ACG, CGT} (unaliased)
+    assert aaa < rc[aaa] and acg < rc[acg]
 
     p_fwd = np.ones(64, dtype=np.float64)
-    for c, lam in ((aat, 1.2), (acg, 0.8)):
+    for c, lam in ((aaa, 1.2), (acg, 0.8)):
         p_fwd[c] *= math.exp(lam)
         p_fwd[rc[c]] *= math.exp(lam)
     p_fwd /= p_fwd.sum()
@@ -750,25 +750,53 @@ def test_peeling_palindromic_both_strand_two_planted_orbits() -> None:
     tbl = MaskCountTable(mask=mask, counts=n_both, n_windows=2 * n_loci, n_loci=n_loci, strand_mode="both")
 
     mask_res, scan, fisher0 = scan_mask_with_peeling(
-        tbl, t2a_screen_z=2.5, peel_alpha=1e-3, max_peel=16, ipf_fn=_ref_ipf
+        tbl, t2a_screen_z=2.5, peel_alpha=1e-3, max_peel=8, ipf_fn=_ref_ipf
     )
     assert mask_res.df == 12
     assert fisher0.effective_df == 12
     assert len(scan) == 32
 
-    row_aat = int(np.flatnonzero(scan.word_code == aat)[0])
+    row_aaa = int(np.flatnonzero(scan.word_code == aaa)[0])
     row_acg = int(np.flatnonzero(scan.word_code == acg)[0])
-    assert scan.peel_step[row_aat] == 1
+    assert scan.peel_step[row_aaa] == 1
     assert scan.peel_step[row_acg] == 2
-    # Step 1 records AAT's pre-blank delta_hat (while ACG is still unpeeled, giving a positive
-    # Hamming-2 shadow); once AAT is blanked, step 2 recovers ACG's exact delta_hat = 0.8000.
-    assert scan.delta_hat[row_aat] > 1.2
+    # Joint delta_hat re-estimation (P3-W6) recovers BOTH exact planted lambdas.
+    assert abs(scan.delta_hat[row_aaa] - 1.2) < 1e-5
     assert abs(scan.delta_hat[row_acg] - 0.8) < 1e-5
 
     other = np.ones(len(scan), dtype=bool)
-    other[[row_aat, row_acg]] = False
-    assert np.all(scan.peel_step[other] == 0)
-    assert np.max(np.abs(scan.z_score[other])) < 1e-5
+    other[[row_aaa, row_acg]] = False
+    other_unaliased = other & (scan.alias_group < 0)
+    assert np.all(scan.peel_step[other_unaliased] == 0)
+    assert np.max(np.abs(scan.z_score[other_unaliased])) < 1e-5
+
+
+def test_peeling_palindromic_aat_act_alias_class_no_false_sign_flip() -> None:
+    """P3-C2: r=3 both-strand AAT/ATT vs ACT/AGT 2-vs-2 fibre tie emits T2a_aliased NaN."""
+    mask = Mask((0, 1, 2))
+    rc = build_rc_word_perm(3)
+    aat = str_to_word_code("AAT")
+    act = str_to_word_code("ACT")
+    p_fwd = np.ones(64, dtype=np.float64)
+    p_fwd[aat] *= math.exp(1.0)
+    p_fwd[rc[aat]] *= math.exp(1.0)
+    p_fwd /= p_fwd.sum()
+    n_loci = 80_000
+    n_both = (n_loci * (p_fwd + p_fwd[rc])).reshape(4, 4, 4)
+    tbl = MaskCountTable(mask=mask, counts=n_both, n_windows=2 * n_loci, n_loci=n_loci, strand_mode="both")
+
+    _, scan, _ = scan_mask_with_peeling(tbl, t2a_screen_z=2.5, peel_alpha=1e-4, max_peel=8)
+    r_aat = int(np.flatnonzero(scan.word_code == aat)[0])
+    r_act = int(np.flatnonzero(scan.word_code == act)[0])
+    assert scan.test_kind[r_aat] == "T2a_aliased"
+    assert scan.test_kind[r_act] == "T2a_aliased"
+    assert scan.alias_group is not None
+    assert scan.alias_group[r_aat] >= 0
+    assert scan.alias_group[r_aat] == scan.alias_group[r_act]
+    assert np.isnan(scan.p_value[r_aat]) and np.isnan(scan.p_value[r_act])
+    assert np.isnan(scan.delta_hat[r_aat]) and np.isnan(scan.delta_hat[r_act])
+    unaliased_rest = (scan.alias_group < 0) & (scan.peel_step == 0)
+    assert float(np.max(np.abs(scan.z_score[unaliased_rest]))) < 1e-5
 
 
 def test_t2a_screen_z_zero_vs_default_and_empty_table() -> None:
@@ -794,13 +822,14 @@ def test_t2a_screen_z_zero_vs_default_and_empty_table() -> None:
     row0 = scan_screened.row(0, mask)
     assert row0.mask == mask
 
-    # Empty all-zero table: no crash, no NaN p-values
+    # Empty all-zero table: no crash, non-identifiable rows emit NaN (excluded from family_size)
     tbl_empty = MaskCountTable(mask=mask, counts=np.zeros((4, 4)), n_windows=0, n_loci=0, strand_mode="single")
     m_res_e, scan_e, fisher_e = scan_mask_with_peeling(tbl_empty, ipf_fn=_ref_ipf)
     assert m_res_e.df == 0 and m_res_e.g2 == 0.0 and m_res_e.p_value == 1.0
     assert fisher_e.effective_df == 0
-    assert np.all(scan_e.p_value == 1.0)
-    assert np.all(scan_e.z_score == 0.0)
+    assert np.all(np.isnan(scan_e.p_value))
+    assert np.all(np.isnan(scan_e.z_score))
+    assert np.all(scan_e.test_kind == "non_identifiable")
 
 
 # ---------------------------------------------------------------------------

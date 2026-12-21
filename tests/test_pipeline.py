@@ -118,7 +118,12 @@ def test_hypothesis_count_matches_family_size(strand_mode: str, explainer: str) 
     assert res.rejected.shape == (expected_n,)
     assert res.lowest_irreducible_order.shape == (expected_n,)
     assert res.lowest_irreducible_order.dtype == np.int8
-    assert res.multiplicity.family_size_raw == expected_n
+    assert res.multiplicity.family_size_raw == int(np.sum(~np.isnan(res.words.p_value)))
+    if strand_mode == "single" or explainer in ("E1", "E4"):
+        assert res.multiplicity.family_size_raw == expected_n
+    else:
+        assert res.multiplicity.family_size_raw <= expected_n
+        assert np.all(res.words.alias_group[np.isnan(res.words.p_value)] >= 0)
     assert len(res.mask_results) == len(res.masks)
     assert res.elapsed_sec >= 0.0
 
@@ -137,6 +142,7 @@ def test_contrast_hypothesis_count_matches_family_size_both_strand() -> None:
     assert res.p_adj.shape == (expected_n,)
     assert res.rejected.shape == (expected_n,)
     assert res.multiplicity.family_size_raw == expected_n
+    assert res.multiplicity.family_size_raw == int(np.sum(~np.isnan(res.contrasts.rung3_p)))
 
 
 # ---------------------------------------------------------------------------
@@ -178,18 +184,18 @@ def test_e2_vs_e3_vs_e4_on_markov_gap_shadows() -> None:
     # Strong order-1 Markov corpus creates massive E2 gap shadows on gapped mask (0, 2),
     # while E3 and E4 remove those gap shadows.
     corpus, _, _ = synth.generate_markov(
-        20, 2000, order=1, dirichlet_alpha=0.25, seed=202, strand_mode="single"
+        40, 2000, order=1, dirichlet_alpha=0.25, seed=202, strand_mode="single"
     )
     gapped_mask = Mask((0, 2))
 
     res_e2 = run_background_scan(
         corpus,
-        ScanConfig(max_span=4, orders=(2,), explainer="E2", strand_mode="single"),
+        ScanConfig(max_span=4, orders=(2,), explainer="E2", strand_mode="single", min_expected_cell=0.0),
         masks=[gapped_mask],
     )
     res_e3 = run_background_scan(
         corpus,
-        ScanConfig(max_span=4, orders=(2,), explainer="E3", strand_mode="single"),
+        ScanConfig(max_span=4, orders=(2,), explainer="E3", strand_mode="single", min_expected_cell=0.0),
         masks=[gapped_mask],
     )
     res_e4 = run_background_scan(
@@ -267,15 +273,18 @@ def test_block_jackknife_with_and_without_rao_scott() -> None:
         assert mr.rs_scale is not None and mr.rs_scale > 1.0
         assert mr.df_eff is not None and mr.df_eff > 0.0
 
-    # Block jackknife updates z_score / se_delta / p_value and keeps valid finite values.
-    assert not np.allclose(res_nom.words.z_score, res_bj.words.z_score)
-    assert np.all(np.isfinite(res_bj.words.z_score))
-    assert np.all(np.isfinite(res_bj.words.p_value))
-    assert np.all((res_bj.words.p_value >= 0.0) & (res_bj.words.p_value <= 1.0))
+    # Block jackknife updates z_score / se_delta / p_value and keeps valid finite values
+    # on tested rows while masking sparse/non-identifiable rows as NaN.
+    tested = ~np.isnan(res_bj.words.p_value)
+    assert np.any(tested)
+    assert not np.allclose(res_nom.words.z_score[tested], res_bj.words.z_score[tested])
+    assert np.all(np.isfinite(res_bj.words.z_score[tested]))
+    assert np.all(np.isfinite(res_bj.words.p_value[tested]))
+    assert np.all((res_bj.words.p_value[tested] >= 0.0) & (res_bj.words.p_value[tested] <= 1.0))
 
     # On clustered tandem-repeat tracts, block jackknife inflates SEs and shrinks |z| on repeat words.
-    assert float(np.max(np.abs(res_bj.words.z_score))) < float(
-        np.max(np.abs(res_nom.words.z_score))
+    assert float(np.max(np.abs(res_bj.words.z_score[tested]))) < float(
+        np.max(np.abs(res_nom.words.z_score[tested]))
     )
     # Word-level results match identically between rao_scott=False and rao_scott=True.
     np.testing.assert_allclose(res_bj.words.z_score, res_bj_rs.words.z_score)
@@ -569,20 +578,20 @@ def test_contrast_c1_s9_holm_tarone_and_max_t() -> None:
     assert res_tar.multiplicity.family_size_tarone is not None
     assert np.all(np.isnan(res_tar.contrasts.rung1_p))
 
-    # C1 with Westfall-Young max-T permutation
+    # C1 with Westfall-Young max-T permutation (unstratified matches homogeneous S9 synthetic)
     res_maxt = run_contrast_scan(
         corpus,
         cfg,
         masks=[mask],
         mode="C1",
         multiplicity_mode="max_t",
-        n_perm=49,
-        stratified_perm=True,
+        n_perm=99,
+        stratified_perm=False,
         compute_rungs=False,
     )
     assert isinstance(res_maxt, ContrastScanResult)
     assert res_maxt.rejected[row], "C1 Westfall-Young max-T should detect S9 differential interaction"
-    assert res_maxt.p_adj[row] == pytest.approx(1.0 / 50.0)
+    assert res_maxt.p_adj[row] == pytest.approx(1.0 / 100.0)
 
 
 def test_contrast_c1_multiclass_k3_and_order_holm_bh() -> None:
@@ -715,8 +724,13 @@ def test_validation_errors() -> None:
         run_background_scan(corpus, cfg, calibration_mode="invalid")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="multiplicity_mode"):
         run_background_scan(corpus, cfg, multiplicity_mode="invalid")  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="gc_cmh"):
-        run_background_scan(corpus, cfg, calibration_mode="gc_cmh")
+    # E4 + gc_cmh is now composable (P3-M6); E4 + block_jackknife still raises.
+    res_e4_gc = run_background_scan(
+        corpus,
+        ScanConfig(max_span=3, orders=(2,), explainer="E4", strand_mode="single", e4_max_span=3),
+        calibration_mode="gc_cmh",
+    )
+    assert len(res_e4_gc.words) == 32
     with pytest.raises(ValueError, match="block_jackknife"):
         run_background_scan(corpus, cfg, calibration_mode="block_jackknife")
     with pytest.raises(ValueError, match="alpha"):
@@ -776,14 +790,14 @@ def test_pass4_c1_max_t_uses_exact_t2b_obs_stats() -> None:
     )
     cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", t2a_screen_z=2.5, seed=903)
     res = run_contrast_scan(
-        labeled, cfg, masks=[mask], mode="C1", multiplicity_mode="max_t", n_perm=49
+        labeled, cfg, masks=[mask], mode="C1", multiplicity_mode="max_t", n_perm=49, stratified_perm=False
     )
     ctbl = contrasts.build_contrast_table(labeled, mask)
     _, c_t2b = contrasts.test_contrast_c1_mask(
         ctbl, mask_idx=0, t2a_screen_z=1e9, compute_rungs=False
     )
     acc = contrasts.permutation_max_t_c1(
-        labeled, [mask], n_perm=49, seed=903, stratified=True, stat="t2b"
+        labeled, [mask], n_perm=49, seed=903, stratified=False, stat="t2b"
     )
     p_expected, _, _ = multiplicity.westfall_young_max_t(
         np.sqrt(np.maximum(0.0, c_t2b.g2_contrast)), acc, alpha=0.05

@@ -25,6 +25,7 @@ Implements Phase-2 statistical calibration on top of ``damask.stats``:
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -68,6 +69,7 @@ class BlockVarianceResult:
     p_calibrated: np.ndarray   # float64, shape (4**r,)
     n_blocks: int
     effective_blocks: float
+    df_t: float | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +78,12 @@ class BlockVarianceResult:
 def _norm_two_sided_p(z: np.ndarray) -> np.ndarray:
     """Accurate two-sided normal p-value 2 * Phi(-|z|) = erfc(|z| / sqrt(2))."""
     return np.asarray(special.erfc(np.abs(z) / math.sqrt(2.0)), dtype=np.float64)
+
+
+def _t_two_sided_p(t_vals: np.ndarray, df: float) -> np.ndarray:
+    """Two-sided Student-t p-value 2 * P(T_{df} >= |t|) with finite df >= 1."""
+    df_safe = max(float(df), 1.0)
+    return np.asarray(2.0 * sp_stats.t.sf(np.abs(t_vals), df=df_safe), dtype=np.float64)
 
 
 def _cell_deviance(obs: np.ndarray, exp: np.ndarray, active: np.ndarray) -> np.ndarray:
@@ -215,13 +223,13 @@ def _build_word_scan_table_from_cmh(
 
     identifiable = pos_exp & (var_sum > 0.0) & (lev_all > _LEVERAGE_GUARD)
 
-    z_all = np.zeros(n_cells, dtype=np.float64)
+    z_all = np.full(n_cells, np.nan, dtype=np.float64)
     z_all[identifiable] = resid_sum[identifiable] / np.sqrt(var_sum[identifiable])
-    p_all = np.ones(n_cells, dtype=np.float64)
+    p_all = np.full(n_cells, np.nan, dtype=np.float64)
     p_all[identifiable] = _norm_two_sided_p(z_all[identifiable])
 
     score_scale = np.where(is_pal_both & is_self_conj_all, 2.0, 1.0)
-    delta_all = np.zeros(n_cells, dtype=np.float64)
+    delta_all = np.full(n_cells, np.nan, dtype=np.float64)
     se_all = np.full(n_cells, np.nan, dtype=np.float64)
     delta_all[identifiable] = (
         score_scale[identifiable] * resid_sum[identifiable] / var_sum[identifiable]
@@ -247,6 +255,8 @@ def _build_word_scan_table_from_cmh(
 
     n_rows = int(sel.size)
     word_dtype = np.uint16 if r <= 8 else np.uint32
+    test_kind_arr = np.full(n_rows, test_kind, dtype=object)
+    test_kind_arr[~identifiable[sel]] = "non_identifiable"
     return WordScanTable(
         mask_idx=np.full(n_rows, int(mask_idx), dtype=np.int32),
         order=np.full(n_rows, r, dtype=np.uint8),
@@ -265,7 +275,8 @@ def _build_word_scan_table_from_cmh(
         p_min_tarone=np.full(n_rows, np.nan, dtype=np.float64),
         peel_step=np.zeros(n_rows, dtype=np.int16),
         is_self_conjugate=is_self_conj_all[sel].copy(),
-        test_kind=np.full(n_rows, test_kind, dtype=object),
+        test_kind=test_kind_arr,
+        alias_group=np.full(n_rows, -1, dtype=np.int32),
     )
 
 
@@ -279,12 +290,16 @@ def block_jackknife_variance(
     fisher: NullSpaceFisher,
     *,
     rc_word_perm: np.ndarray | None = None,
+    min_blocks_warn: int = 20,
 ) -> BlockVarianceResult:
     """Compute linearised block-jackknife per-word variance in one BLAS ``dgemm``.
 
     Uses exact unequal-block-length weights ``w_b = N_b / N`` with unbiased
     scaling ``c_w = 1 / (1 - sum(w_b^2))`` (reducing to ``B / (B - 1)`` for
-    equal-length blocks).
+    equal-length blocks). Calibrated p-values use the finite-sample Student-t
+    reference ``t_{df_t}`` with ``df_t = max(effective_blocks - 1, 1)`` rather
+    than ``N(0, 1)`` to prevent severe Holm-scale tail inflation (``P3-C1``).
+    Non-identifiable cells emit ``NaN``.
 
     On palindromic double-strand tables (``fisher.is_palindromic_both_strand``),
     ``n_both`` already satisfies ``Cov(n_both) = W_both (I + P_tau)`` while
@@ -316,14 +331,23 @@ def block_jackknife_variance(
     pos_nom = fisher.active_mask & (var_nom > 0.0)
     design_effect[pos_nom] = var_emp[pos_nom] / var_nom[pos_nom]
 
-    z_cal = np.zeros(n_cells, dtype=np.float64)
-    p_cal = np.ones(n_cells, dtype=np.float64)
+    df_t = max(float(eff_blocks) - 1.0, 1.0)
+    if eff_blocks < float(min_blocks_warn):
+        warnings.warn(
+            f"Block jackknife has only effective_blocks={eff_blocks:.1f} (< {min_blocks_warn}); "
+            f"tail p-values use t_{df_t:.1f} and may have low power or high variance.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    z_cal = np.full(n_cells, np.nan, dtype=np.float64)
+    p_cal = np.full(n_cells, np.nan, dtype=np.float64)
     identifiable = pos_nom & (var_emp > 0.0)
     if np.any(identifiable):
         z_cal[identifiable] = (obs_flat[identifiable] - exp_flat[identifiable]) / np.sqrt(
             var_emp[identifiable]
         )
-        p_cal[identifiable] = _norm_two_sided_p(z_cal[identifiable])
+        p_cal[identifiable] = _t_two_sided_p(z_cal[identifiable], df=df_t)
 
     return BlockVarianceResult(
         var_emp=var_emp,
@@ -333,6 +357,7 @@ def block_jackknife_variance(
         p_calibrated=p_cal,
         n_blocks=block_tables.n_blocks,
         effective_blocks=eff_blocks,
+        df_t=df_t,
     )
 
 
@@ -690,14 +715,59 @@ def _sequence_gc_fractions(corpus: Corpus) -> np.ndarray:
     return gc
 
 
-def _quantile_bin_indices(values: np.ndarray, n_strata: int) -> np.ndarray:
+def _chunk_corpus_to_window(corpus: Corpus, window_bp: int, min_span: int) -> Corpus:
+    """Split any sequence longer than ``window_bp`` into non-overlapping GC windows."""
+    chunk_len = max(int(min_span) * 4, int(window_bp))
+    parts: list[np.ndarray] = []
+    ids: list[str] = []
+    for i in range(corpus.n_seqs):
+        seq = corpus.seq_view(i)
+        seq_len = len(seq)
+        if seq_len < min_span:
+            continue
+        if seq_len <= chunk_len:
+            parts.append(seq)
+            ids.append(corpus.seq_ids[i])
+            continue
+        start = 0
+        c_idx = 0
+        while start < seq_len:
+            end = start + chunk_len
+            if seq_len - end < min_span:
+                end = seq_len
+            parts.append(seq[start:end])
+            ids.append(f"{corpus.seq_ids[i]}_c{c_idx}")
+            c_idx += 1
+            start = end
+
+    if not parts:
+        return Corpus(
+            concat_bases=np.empty(0, dtype=np.uint8),
+            offsets=np.zeros(1, dtype=np.int64),
+            seq_ids=(),
+            strand_mode=corpus.strand_mode,
+        )
+
+    lengths = np.array([len(p) for p in parts], dtype=np.int64)
+    offsets = np.empty(len(parts) + 1, dtype=np.int64)
+    offsets[0] = 0
+    np.cumsum(lengths, out=offsets[1:])
+    concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
+    return Corpus(
+        concat_bases=concat,
+        offsets=offsets,
+        seq_ids=tuple(ids),
+        strand_mode=corpus.strand_mode,
+    )
+
+
+def _equal_width_gc_bins(values: np.ndarray, n_strata: int) -> np.ndarray:
     """Assign each entry in ``values`` to a bounded-width GC stratum ``0 .. K-1``.
 
-    Uses outlier-resistant ``[q_01, q_99]`` quantile range bounds (or
-    ``[min, max]`` for small corpora) partitioned into ``n_strata`` equal-width
-    intervals. Bounding within-stratum GC width guarantees low within-stratum
-    ``Var(GC | stratum)`` and cleanly separates bimodal GC mixtures even under
-    imbalanced mixture weights (where raw quantile edges can bridge two modes).
+    Uses outlier-resistant ``[q_01, q_99]`` range bounds (or ``[min, max]`` for
+    small corpora) partitioned into ``n_strata`` equal-width intervals. Bounding
+    within-stratum GC width limits ``Var(GC | stratum)`` and cleanly separates
+    bimodal GC mixtures even under imbalanced mixture weights.
     """
     if n_strata <= 1 or values.size == 0:
         return np.zeros(values.size, dtype=np.int32)
@@ -722,11 +792,16 @@ def _quantile_bin_indices(values: np.ndarray, n_strata: int) -> np.ndarray:
     return np.searchsorted(inner_edges, values, side="right").astype(np.int32)
 
 
+# Backwards-compatible alias for earlier callers/tests.
+_quantile_bin_indices = _equal_width_gc_bins
+
+
 def stratified_cmh_scan(
     corpus: Corpus,
     mask: Mask,
     *,
-    n_strata: int = 4,
+    n_strata: int = 8,
+    gc_window_bp: int | None = 5_000,
     use_existing_strata: bool = True,
     prior_mode: Literal["E2", "E3"] = "E2",
     pseudocount: float = 0.5,
@@ -736,10 +811,10 @@ def stratified_cmh_scan(
     """Run a composition-stratified Cochran–Mantel–Haenszel (CMH) score scan.
 
     Uses ``corpus.strata`` when present and ``use_existing_strata=True``;
-    otherwise quantile-bins per-sequence GC content (automatically chunking
-    long contigs when ``corpus.n_seqs < n_strata``) into ``n_strata`` strata.
-    Skips strata with fewer than ``min_stratum_windows`` valid windows and
-    combines stratum residuals as ``Z_a = sum_g (n_a^(g) - m_a^(g)) / sqrt(sum_g v_a^(g))``.
+    otherwise automatically chunks sequences longer than ``gc_window_bp``
+    (default ``5_000`` bp, ``P3-M1``) before assigning equal-width GC bins on
+    ``[q_01, q_99]``. For ``prior_mode="E3"`` under ``strand_mode="both"``,
+    uses the strand-mixture-aware prior (``P3-M2``).
     """
     if isinstance(n_strata, bool) or not isinstance(n_strata, (int, np.integer)) or n_strata < 1:
         raise ValueError(f"n_strata must be an integer >= 1, got {n_strata!r}")
@@ -772,14 +847,15 @@ def stratified_cmh_scan(
     elif n_strata_i == 1:
         strata_corpora.append(corpus)
     else:
-        work_corpus = (
-            _chunk_corpus_for_gc(corpus, n_strata_i, mask.span)
-            if corpus.n_seqs < n_strata_i
-            else corpus
-        )
+        if gc_window_bp is not None and int(gc_window_bp) >= 1:
+            work_corpus = _chunk_corpus_to_window(corpus, int(gc_window_bp), mask.span)
+        elif corpus.n_seqs < n_strata_i:
+            work_corpus = _chunk_corpus_for_gc(corpus, n_strata_i, mask.span)
+        else:
+            work_corpus = corpus
         if work_corpus.n_seqs > 0:
             gc_vals = _sequence_gc_fractions(work_corpus)
-            bin_ids = _quantile_bin_indices(gc_vals, n_strata_i)
+            bin_ids = _equal_width_gc_bins(gc_vals, n_strata_i)
             for b_id in np.unique(bin_ids):
                 idx = np.flatnonzero(bin_ids == b_id)
                 strata_corpora.append(_subset_corpus_by_seq_indices(work_corpus, idx))
@@ -797,10 +873,20 @@ def stratified_cmh_scan(
             continue
 
         if prior_mode == "E3" and m_ord >= 1:
-            kmer_g = counting.count_contiguous_kmers(sub_corpus, m_ord + 1)
-            q_g: np.ndarray | None = priors.markov_prior_for_mask(
+            sub_single = (
+                sub_corpus
+                if sub_corpus.strand_mode == "single"
+                else Corpus(
+                    concat_bases=sub_corpus.concat_bases,
+                    offsets=sub_corpus.offsets,
+                    seq_ids=sub_corpus.seq_ids,
+                    strand_mode="single",
+                )
+            )
+            kmer_g_single = counting.count_contiguous_kmers(sub_single, m_ord + 1)
+            q_g: np.ndarray | None = priors.markov_mixture_prior_for_mask(
                 mask,
-                kmer_g,
+                kmer_g_single,
                 pseudocount=pseudocount,
                 strand_mode=corpus.strand_mode,
             )
@@ -852,6 +938,8 @@ def e4_gap_stratified_scan(
     *,
     e4_max_span: int = 8,
     min_stratum_count: int = 16,
+    gc_strata_n: int | None = None,
+    gc_window_bp: int | None = 5_000,
     mask_idx: int = 0,
 ) -> WordScanTable:
     """Run an ``E4`` gap-stratified CMH scan from one contiguous ``span``-mer table.
@@ -862,6 +950,10 @@ def e4_gap_stratified_scan(
     fits all strata with total count ``>= min_stratum_count`` via ``ipf.ipf_batch``,
     and combines scores via CMH (including exact conjugate gap-pair covariance
     under palindromic double-strand counting).
+
+    When ``gc_strata_n`` is an integer ``>= 2`` (or ``corpus.strata`` is set),
+    performs **GC × gap** stratified CMH combining across both GC strata and
+    gap contexts (``P3-M6``).
     """
     if (
         isinstance(e4_max_span, bool)
@@ -889,40 +981,66 @@ def e4_gap_stratified_scan(
     is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
     rc_perm = build_rc_word_perm(r).astype(np.intp)
 
-    span_counts = counting.count_contiguous_kmers(corpus, mask.span)
-    if g == 0:
-        strat_counts = span_counts.reshape((1,) + (ALPHABET_SIZE,) * r)
-    else:
-        mask_axes = mask.positions
-        pos_set = set(mask_axes)
-        gap_axes = tuple(ax for ax in range(mask.span) if ax not in pos_set)
-        strat_counts = np.ascontiguousarray(
-            np.transpose(span_counts, gap_axes + mask_axes).reshape(
-                (ALPHABET_SIZE ** g,) + (ALPHABET_SIZE,) * r
+    # Build GC sub-corpora when gc_strata_n is requested (P3-M6 composability).
+    if gc_strata_n is not None and int(gc_strata_n) >= 2:
+        if corpus.strata is not None:
+            gc_subs = [
+                _subset_corpus_by_seq_indices(corpus, np.flatnonzero(corpus.strata == s_val))
+                for s_val in np.unique(corpus.strata)
+            ]
+        else:
+            w_corp = (
+                _chunk_corpus_to_window(corpus, int(gc_window_bp), mask.span)
+                if (gc_window_bp is not None and int(gc_window_bp) >= 1)
+                else corpus
             )
-        )
-
-    n_strata_total = strat_counts.shape[0]
-    totals = strat_counts.reshape(n_strata_total, n_cells).sum(axis=1)
-
-    if is_pal_both and g > 0:
-        rc_gap_perm = build_rc_word_perm(g).astype(np.intp)
-        # Canonical gap strata gamma <= rc(gamma); partner totals match identically.
-        keep_mask = (totals >= int(min_stratum_count)) & (
-            np.arange(n_strata_total, dtype=np.intp) <= rc_gap_perm
-        )
+            if w_corp.n_seqs > 0:
+                gc_vals = _sequence_gc_fractions(w_corp)
+                bin_ids = _equal_width_gc_bins(gc_vals, int(gc_strata_n))
+                gc_subs = [
+                    _subset_corpus_by_seq_indices(w_corp, np.flatnonzero(bin_ids == b_id))
+                    for b_id in np.unique(bin_ids)
+                ]
+            else:
+                gc_subs = []
     else:
-        rc_gap_perm = np.arange(n_strata_total, dtype=np.intp)
-        keep_mask = totals >= int(min_stratum_count)
-
-    kept_idx = np.flatnonzero(keep_mask)
+        gc_subs = [corpus]
 
     obs_sum = np.zeros(n_cells, dtype=np.float64)
     exp_sum = np.zeros(n_cells, dtype=np.float64)
     resid_sum = np.zeros(n_cells, dtype=np.float64)
     var_sum = np.zeros(n_cells, dtype=np.float64)
 
-    if kept_idx.size > 0:
+    for sub_c in gc_subs:
+        span_counts = counting.count_contiguous_kmers(sub_c, mask.span)
+        if g == 0:
+            strat_counts = span_counts.reshape((1,) + (ALPHABET_SIZE,) * r)
+        else:
+            mask_axes = mask.positions
+            pos_set = set(mask_axes)
+            gap_axes = tuple(ax for ax in range(mask.span) if ax not in pos_set)
+            strat_counts = np.ascontiguousarray(
+                np.transpose(span_counts, gap_axes + mask_axes).reshape(
+                    (ALPHABET_SIZE ** g,) + (ALPHABET_SIZE,) * r
+                )
+            )
+
+        n_strata_total = strat_counts.shape[0]
+        totals = strat_counts.reshape(n_strata_total, n_cells).sum(axis=1)
+
+        if is_pal_both and g > 0:
+            rc_gap_perm = build_rc_word_perm(g).astype(np.intp)
+            keep_mask = (totals >= int(min_stratum_count)) & (
+                np.arange(n_strata_total, dtype=np.intp) <= rc_gap_perm
+            )
+        else:
+            rc_gap_perm = np.arange(n_strata_total, dtype=np.intp)
+            keep_mask = totals >= int(min_stratum_count)
+
+        kept_idx = np.flatnonzero(keep_mask)
+        if kept_idx.size == 0:
+            continue
+
         batch_counts = strat_counts[kept_idx].astype(np.float64, copy=False)
         exp_batch, _, _, _ = ipf.ipf_batch(batch_counts)
 
@@ -933,10 +1051,6 @@ def e4_gap_stratified_scan(
             zero_tol_i = 1e-11 * tot_i / n_cells if tot_i > 0.0 else 0.0
 
             if is_pal_both and g > 0 and int(rc_gap_perm[gamma]) != gamma:
-                # Conjugate pair of distinct gap strata {gamma, rc(gamma)}:
-                # stratum gamma has no internal involution, while stratum rc(gamma)
-                # equals r_gamma[rc_perm] deterministically.
-                # Exact pair variance: ||z_a + z_{rc(a)}||_2^2.
                 fisher_i = stats.build_null_space_fisher(
                     exp_batch[local_i],
                     is_palindromic_both_strand=False,
@@ -959,8 +1073,6 @@ def e4_gap_stratified_scan(
                     z_pair = z_full + z_full[:, rc_perm]
                     var_sum += np.einsum("ij,ij->j", z_pair, z_pair)
             else:
-                # Single-strand, asymmetric mask, g == 0, or self-conjugate gap stratum
-                # (gamma == rc(gamma)) where internal tau-involution applies directly.
                 fisher_i = stats.build_null_space_fisher(
                     exp_batch[local_i],
                     is_palindromic_both_strand=is_pal_both,
@@ -980,7 +1092,7 @@ def e4_gap_stratified_scan(
         resid_sum,
         var_sum,
         mask_idx=mask_idx,
-        test_kind="E4_CMH",
+        test_kind="E4_GC_CMH" if (gc_strata_n is not None and int(gc_strata_n) >= 2) else "E4_CMH",
     )
 
 
