@@ -1250,8 +1250,8 @@ def test_contrast_c2_prior(
     pseudocount: float = 0.5,
     mask_idx: int = 0,
     t2a_screen_z: float = 2.5,
-    peel_alpha: float = 1e-3,
-    max_peel: int = 16,
+    peel_alpha: float = 1e-4,
+    max_peel: int = 8,
     tol: float = 1e-10,
     max_iter: int = 2000,
 ) -> tuple[MaskTestResult, WordScanTable, NullSpaceFisher]:

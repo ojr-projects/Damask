@@ -1478,21 +1478,41 @@ def scan_mask_with_peeling(
         alias_members: set[int] = set(alias_map.get(best_row, [best_row]))
 
         # Also catch:
-        # (a) exact likelihood-ratio symmetry ties (e.g. equal ACGT+ACGA inducing
-        #     identically tied |G^2_1| on ACGC vs ACGG with mirrored M_1 fits), and
+        # (a) exact likelihood-ratio symmetry ties between (r-1)-margin-adjacent
+        #     orbits (min orbit Hamming distance == 1, e.g. equal ACGT+ACGA inducing
+        #     identically tied |G^2_1| on ACGC vs ACGG with mirrored M_1 fits) so
+        #     independent equal-strength motifs at d_H >= 2 (e.g. AAAA + CCCC) still
+        #     peel sequentially, and
         # (b) looser near-tied |G^2_1| candidates whose augmented M_1 fit agrees
         #     with best_row on the active intersection.
         _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
         g2_exact_tie_tol = max(1e-9 * best_g2_abs, 1e-8)
         g2_tie_tol = max(1e-5 * best_g2_abs, 1e-5)
         best_exp_m1 = np.asarray(best_m1_res.expected, dtype=np.float64)
+
+        def _is_margin_adjacent_orbit(orbit_a: tuple[int, ...], orbit_b: tuple[int, ...]) -> bool:
+            for ua in orbit_a:
+                for ub in orbit_b:
+                    xor_val = int(ua) ^ int(ub)
+                    d_h = 0
+                    for shift in range(0, 2 * r, 2):
+                        if (xor_val >> shift) & 3:
+                            d_h += 1
+                            if d_h > 1:
+                                break
+                    if d_h == 1:
+                        return True
+            return False
+
         for row in cand_rows:
             row_i = int(row)
             if row_i in alias_members:
                 continue
             cand_g2_abs = abs(step_cache[row_i][0])
             dg2 = abs(cand_g2_abs - best_g2_abs)
-            if dg2 <= g2_exact_tie_tol:
+            if dg2 <= g2_exact_tie_tol and _is_margin_adjacent_orbit(
+                best_orbit, step_cache[row_i][6]
+            ):
                 alias_members.add(row_i)
             elif dg2 <= g2_tie_tol:
                 cand_m1_res = step_cache[row_i][4]

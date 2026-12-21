@@ -335,7 +335,7 @@ def block_jackknife_variance(
     design_effect[pos_nom] = var_emp[pos_nom] / var_nom[pos_nom]
 
     df_t = max(float(eff_blocks) - 1.0, 1.0)
-    if eff_blocks < float(min_blocks_warn):
+    if eff_blocks < float(min_blocks_warn) - 1e-9:
         warnings.warn(
             f"Block jackknife has only effective_blocks={eff_blocks:.1f} (< {min_blocks_warn}); "
             f"tail p-values use t_{df_t:.1f} and may have low power or high variance.",

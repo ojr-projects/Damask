@@ -211,11 +211,42 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
     if not tables:
         return _empty_word_scan_table()
     if len(tables) == 1:
-        return tables[0]
-    alias_parts = [
-        t.alias_group if t.alias_group is not None else np.full(len(t), -1, dtype=np.int32)
-        for t in tables
-    ]
+        t0 = tables[0]
+        if t0.alias_group is None:
+            return WordScanTable(
+                mask_idx=t0.mask_idx,
+                order=t0.order,
+                word_code=t0.word_code,
+                obs=t0.obs,
+                exp=t0.exp,
+                delta_hat=t0.delta_hat,
+                delta_is_boundary=t0.delta_is_boundary,
+                se_delta=t0.se_delta,
+                kirkwood_log_ratio=t0.kirkwood_log_ratio,
+                z_score=t0.z_score,
+                g2_1=t0.g2_1,
+                deviance_bound=t0.deviance_bound,
+                leverage_1_minus_h=t0.leverage_1_minus_h,
+                p_value=t0.p_value,
+                p_min_tarone=t0.p_min_tarone,
+                peel_step=t0.peel_step,
+                is_self_conjugate=t0.is_self_conjugate,
+                test_kind=t0.test_kind,
+                alias_group=np.full(len(t0), -1, dtype=np.int32),
+            )
+        return t0
+    alias_parts: list[np.ndarray] = []
+    next_alias_offset = 0
+    for t in tables:
+        if t.alias_group is None:
+            alias_parts.append(np.full(len(t), -1, dtype=np.int32))
+        else:
+            ag = np.asarray(t.alias_group, dtype=np.int32).copy()
+            pos = ag >= 0
+            if np.any(pos):
+                ag[pos] += next_alias_offset
+                next_alias_offset = int(np.max(ag[pos])) + 1
+            alias_parts.append(ag)
     return WordScanTable(
         mask_idx=np.concatenate([t.mask_idx for t in tables]),
         order=np.concatenate([t.order for t in tables]),
@@ -376,6 +407,7 @@ def _scan_e1_mask(
         peel_step=np.zeros(n_rows, dtype=np.int16),
         is_self_conjugate=is_self_conj_all[sel].copy(),
         test_kind=np.full(n_rows, kind_label, dtype=object),
+        alias_group=np.full(n_rows, -1, dtype=np.int32),
     )
     return mask_res, word_tbl, is_pal_both
 
@@ -409,10 +441,9 @@ def _apply_block_jackknife_to_word_table(
             continue
         v_emp = float(bvar.var_emp[c])
         if v_emp <= 0.0:
-            if int(word_tbl.peel_step[i]) == 0:
-                word_tbl.se_delta[i] = np.nan
-                word_tbl.z_score[i] = np.nan
-                word_tbl.p_value[i] = np.nan
+            word_tbl.se_delta[i] = np.nan
+            word_tbl.z_score[i] = np.nan
+            word_tbl.p_value[i] = np.nan
             continue
 
         deff = float(bvar.design_effect[c])
@@ -1126,6 +1157,8 @@ def run_contrast_scan(
 
         mask_results_list: list[MaskTestResult] = []
         word_tables_list: list[WordScanTable] = []
+        sparse_warned_c2 = False
+        n_sparse_masked_c2 = 0
 
         for idx, (m, fg_tbl, bg_tbl) in enumerate(zip(resolved_masks, fg_tables, bg_tables)):
             m_res, w_tbl, _ = contrasts.test_contrast_c2_prior(
@@ -1140,7 +1173,40 @@ def run_contrast_scan(
                 max_iter=cfg.ipf_max_iter,
             )
             is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
-            if multiplicity_mode == "tarone" and not is_pal_both and len(w_tbl) > 0:
+            need_pmin_c2 = multiplicity_mode == "tarone" and not is_pal_both and len(w_tbl) > 0
+            if (
+                cfg.min_expected_cell > 0.0
+                and cfg.sparse_policy != "none"
+                and len(w_tbl) > 0
+            ):
+                n_cells_m = ALPHABET_SIZE ** m.order
+                mask_is_sparse = (float(fg_tbl.n_windows) / float(n_cells_m)) < float(
+                    cfg.min_expected_cell
+                )
+                if mask_is_sparse:
+                    sparse_rows = np.flatnonzero(np.isfinite(w_tbl.p_value))
+                else:
+                    sparse_rows = np.flatnonzero(
+                        np.isfinite(w_tbl.p_value) & (w_tbl.exp < float(cfg.min_expected_cell))
+                    )
+                if sparse_rows.size > 0:
+                    if cfg.sparse_policy == "exact_e1" and not is_pal_both:
+                        p_ex, p_min_ex = fibre.exact_fibre_batch(
+                            fg_tbl.counts,
+                            word_codes=w_tbl.word_code[sparse_rows],
+                            compute_tarone_pmin=need_pmin_c2,
+                        )
+                        w_tbl.p_value[sparse_rows] = p_ex
+                        if need_pmin_c2:
+                            w_tbl.p_min_tarone[sparse_rows] = p_min_ex
+                        w_tbl.test_kind[sparse_rows] = "E1_sparse_fallback"
+                    else:
+                        w_tbl.z_score[sparse_rows] = np.nan
+                        w_tbl.p_value[sparse_rows] = np.nan
+                        w_tbl.test_kind[sparse_rows] = "sparse_untested"
+                        n_sparse_masked_c2 += int(sparse_rows.size)
+                        sparse_warned_c2 = True
+            if need_pmin_c2:
                 _, p_min = fibre.exact_fibre_batch(
                     fg_tbl.counts,
                     word_codes=w_tbl.word_code,
@@ -1150,14 +1216,28 @@ def run_contrast_scan(
             mask_results_list.append(m_res)
             word_tables_list.append(w_tbl)
 
+        if sparse_warned_c2:
+            warnings.warn(
+                f"Masked {n_sparse_masked_c2} sparse foreground word test(s) with expected count "
+                f"< min_expected_cell={cfg.min_expected_cell} under mode='C2' "
+                "(excluded from multiplicity family). Use mode='C1' or "
+                "sparse_policy='exact_e1' for exact sparse inference, or min_expected_cell=0.0 "
+                "to disable.",
+                UserWarning,
+                stacklevel=2,
+            )
+
         words = _concat_word_scan_tables(word_tables_list)
         if cfg.min_effect_delta0 > 0.0 and len(words) > 0:
+            keep_nan = np.isnan(words.p_value) | np.isnan(words.delta_hat)
             z_me, p_me = calibration.minimum_effect_test(
                 words.delta_hat,
                 words.se_delta,
                 cfg.min_effect_delta0,
                 delta_is_boundary=words.delta_is_boundary,
             )
+            z_me[keep_nan] = np.nan
+            p_me[keep_nan] = np.nan
             words.z_score = z_me
             words.p_value = p_me
 
