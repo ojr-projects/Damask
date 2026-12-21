@@ -278,6 +278,17 @@ def _compute_effective_df(
         b_zero = _row_subset_basis(shape, zero_flat, uncovered_subsets)
         if n_zero == 1:
             rank_zero = 1 if float(np.linalg.norm(b_zero)) > 1e-10 else 0
+        elif n_zero == 2:
+            n0_sq = float(np.dot(b_zero[0], b_zero[0]))
+            n1_sq = float(np.dot(b_zero[1], b_zero[1]))
+            if n0_sq <= 1e-20 and n1_sq <= 1e-20:
+                rank_zero = 0
+            elif n0_sq <= 1e-20 or n1_sq <= 1e-20:
+                rank_zero = 1
+            else:
+                dot01 = float(np.dot(b_zero[0], b_zero[1]))
+                det = n0_sq * n1_sq - dot01 * dot01
+                rank_zero = 2 if det > 1e-20 * n0_sq * n1_sq else 1
         else:
             rank_zero = int(np.linalg.matrix_rank(b_zero, tol=1e-10))
         return max(0, df_full - rank_zero)
@@ -408,6 +419,7 @@ def ipf(
     zero_tol_factor: float = 1e-11,
     return_log_potentials: bool = True,
     use_cpp: bool = True,
+    compute_diagnostics: bool = True,
 ) -> IPFResult:
     """Fit a prior-initialised hierarchical log-linear model by IPF.
 
@@ -445,6 +457,11 @@ def ipf(
     use_cpp:
         If True and ``damask._core`` exposes the compiled IPF kernel, use the
         C++20/OpenMP implementation; otherwise use the pure-NumPy oracle.
+    compute_diagnostics:
+        If True (default), run disconnected-table union-find detection and
+        ``top_u_diff`` verification. Set to False on hot candidate refits
+        (e.g., warm-started ``T2a`` screening) to skip those checks (returning
+        ``disconnected=False, top_u_diff=None``).
     """
     if tol <= 0.0 or not math.isfinite(tol):
         raise ValueError(f"tol must be positive and finite, got {tol}")
@@ -543,19 +560,24 @@ def ipf(
     active_init = mask_arr & (q_ref > 0.0)
     has_boundary_zeros = bool(np.any(active_init & (expected <= zero_tol)))
     positive_mask = mask_arr & (expected > zero_tol)
-
-    disconnected = _is_disconnected(positive_mask, norm_margins)
     effective_df = _compute_effective_df(shape, norm_margins, positive_mask)
 
-    top_u_diff: float | None = None
-    if (
-        prior_arr is not None
-        and np.all(expected > 0.0)
-        and np.all(prior_arr > 0.0)
-    ):
-        top_u_diff = float(
-            np.max(np.abs(top_interaction(np.log(expected)) - top_interaction(np.log(prior_arr))))
-        )
+    if compute_diagnostics:
+        disconnected = _is_disconnected(positive_mask, norm_margins)
+        top_u_diff: float | None = None
+        if (
+            prior_arr is not None
+            and np.all(expected > 0.0)
+            and np.all(prior_arr > 0.0)
+        ):
+            top_u_diff = float(
+                np.max(
+                    np.abs(top_interaction(np.log(expected)) - top_interaction(np.log(prior_arr)))
+                )
+            )
+    else:
+        disconnected = False
+        top_u_diff = None
 
     return IPFResult(
         expected=expected,

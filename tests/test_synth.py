@@ -587,9 +587,13 @@ def test_generate_with_repeats_tandem_and_interspersed() -> None:
         # Case 2: order-1 Markov bg (all 4 bases balanced -> AM-GM blocks i.i.d.!)
         (Mask((0, 1, 2, 3)), "ACGT", 0.7, "single"),
         (Mask((0, 2, 4, 6)), "ACGT", 0.7, "single"),
-        # Both-strand mode check
+        # Both-strand mode checks (positive & negative delta, incl. self-conjugate & d_H=1)
         (Mask((0, 1, 2)), "ACG", 0.6, "both"),
         (Mask((0, 1, 2, 3)), "ACGT", 0.7, "both"),
+        (Mask((0, 1, 2, 3)), "ACGT", -0.8, "both"),
+        (Mask((0, 2, 4, 6)), "ACGT", -0.8, "both"),
+        (Mask((0, 1, 2)), "AAT", -0.8, "both"),
+        (Mask((0, 1, 2)), "ACG", -0.8, "single"),
     ],
 )
 def test_generate_equal_freq_contrast_s9(
@@ -637,22 +641,27 @@ def test_generate_equal_freq_contrast_s9(
         f"strand={strand_mode}: p_bg={p_bg_w:.6f}, p_fg={p_fg_w:.6f}, z={z_rung1:.2f}"
     )
 
-    # 2. Top-order log-linear interaction: bg ≈ 0, fg strongly positive, u_S(fg) - u_S(bg) >> 0!
+    # 2. Top-order log-linear interaction: bg ≈ 0, fg matches sign of delta, |u_S(fg) - u_S(bg)| >> 0!
     u_bg = _top_interaction(np.log(tab_bg.astype(np.float64) + 0.5))
     u_fg = _top_interaction(np.log(tab_fg.astype(np.float64) + 0.5))
 
     # Expected top-order interaction in fg is roughly delta * (3/4)^r (halved for non-self-conj in both-strand)
     u_diff = float(u_fg[w_tup] - u_bg[w_tup])
     assert abs(float(u_bg[w_tup])) < 0.05, f"bg top interaction should be ~0, got {u_bg[w_tup]:.4f}"
-    assert u_diff > 0.06, f"Expected strong u_S(fg)-u_S(bg) > 0.06, got {u_diff:.4f}"
+    signed_u_diff = u_diff if delta >= 0.0 else -u_diff
+    assert signed_u_diff > 0.06, f"Expected strong signed u_S(fg)-u_S(bg) > 0.06, got {u_diff:.4f}"
 
     # 3. Verify Damask-style C1 joint blanked-fibre contrast G2 >> Rung-1 z^2!
     joint_tab = np.stack([tab_bg, tab_fg], axis=-1).astype(np.float64)
     m0 = _simple_ipf(joint_tab, iters=300)
     blank = np.ones_like(joint_tab, dtype=bool)
     blank[w_tup + (slice(None),)] = False
+    if both and mask.is_palindromic:
+        rc_code = int(build_rc_word_perm(mask.order)[w_code])
+        if rc_code != w_code:
+            blank[word_code_to_tuple(rc_code, mask.order) + (slice(None),)] = False
     m1 = _simple_ipf(joint_tab, iters=300, mask=blank)
-    m1[w_tup + (slice(None),)] = joint_tab[w_tup + (slice(None),)]
+    m1[~blank] = joint_tab[~blank]
     g2_c1 = _g2(joint_tab, m0) - _g2(joint_tab, m1)
     if both:
         g2_c1 *= 0.5

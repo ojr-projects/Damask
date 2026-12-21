@@ -1480,10 +1480,30 @@ def generate_equal_freq_contrast(
     elif interaction_delta == 0.0:
         p_star = p0
     else:
-        # Depletion: exact survival prob on uniform background.
-        p_star = p0 * math.exp(interaction_delta)
+        # Depletion: each forward match survives with probability exp(interaction_delta).
+        survive = math.exp(interaction_delta)
+        p_fwd = p0 * survive
         if strand_mode == "both":
-            p_star = 0.5 * (p_star + p0)
+            rc_perm = build_rc_word_perm(mask.order)
+            rc_code = int(rc_perm[word_code])
+            if mask.is_palindromic and rc_code == word_code:
+                # Self-conjugate word on a palindromic mask: mutating one base at a
+                # locus destroys BOTH forward- and reverse-strand matches simultaneously.
+                p_rev = p_fwd
+            elif mask.is_palindromic:
+                rc_word = word_code_to_tuple(rc_code, mask.order)
+                hamming = sum(a != b for a, b in zip(word, rc_word))
+                if hamming == 1:
+                    # Single-base mutation of a forward match converts into rc(word)
+                    # with prob (1 - survive) / (3 * order).
+                    p_rev = p0 + p0 * (1.0 - survive) / (3.0 * mask.order)
+                else:
+                    p_rev = p0
+            else:
+                p_rev = p0
+            p_star = 0.5 * (p_fwd + p_rev)
+        else:
+            p_star = p_fwd
 
     # 3. Background: exact zero top-order interaction matching p*.
     bg_kind, bg_param = _solve_bg_generator_equal_freq(mask, word, p_star, strand_mode)

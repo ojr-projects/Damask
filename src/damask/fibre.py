@@ -296,6 +296,18 @@ def _stirling_rem(x: float) -> float:
     )
 
 
+def _lgamma_neg_diff_stirling(b: float, d: float) -> float:
+    """Cancellation-free lgamma(b) - lgamma(b + d) for min(b, b + d) >= 30."""
+    a = b + d
+    u = d / b
+    return -(
+        d * math.log(b)
+        + b * _log1p_minus_x(u)
+        + (d - 0.5) * math.log1p(u)
+        + (_stirling_rem(a) - _stirling_rem(b))
+    )
+
+
 def _clamp01(x: float) -> float:
     if x <= 0.0:
         return 0.0
@@ -327,9 +339,11 @@ def _exact_fibre_1d_py(
         else:
             neg.append(val)
 
+    pos.sort()
+    neg.sort()
     half = len(pos)
-    t_min = -min(pos)
-    t_max = min(neg)
+    t_min = -pos[0]
+    t_max = neg[0]
 
     # Degenerate 1-point fibre.
     if t_min == t_max:
@@ -448,15 +462,11 @@ def _exact_fibre_1d_py(
         dt_i = t_val - t_ref
         if dt_i == 0:
             return 0.0
-        min_arg = min(
-            min(pos[k] + t_ref + 1, pos[k] + t_val + 1, neg[k] - t_ref + 1, neg[k] - t_val + 1)
-            for k in range(half)
-        )
         max_arg = max(
             max(pos[k] + t_ref + 1, pos[k] + t_val + 1, neg[k] - t_ref + 1, neg[k] - t_val + 1)
             for k in range(half)
         )
-        if max_arg <= 500 or min_arg < 30:
+        if max_arg <= 500:
             s = 0.0
             for k in range(half):
                 s += (
@@ -468,27 +478,42 @@ def _exact_fibre_1d_py(
                 )
             return s
         dt = float(dt_i)
-        lin = 0.0
-        rest = 0.0
+        s = 0.0
         for k in range(half):
-            bp = float(pos[k] + t_ref + 1)
-            bn = float(neg[k] - t_ref + 1)
-            ap = bp + dt
-            an = bn - dt
-            lin += math.log(bn / bp)
-            up = dt / bp
-            un = -dt / bn
-            rest -= (
-                bp * _log1p_minus_x(up)
-                + (dt - 0.5) * math.log1p(up)
-                + (_stirling_rem(ap) - _stirling_rem(bp))
-            )
-            rest -= (
-                bn * _log1p_minus_x(un)
-                + (-dt - 0.5) * math.log1p(un)
-                + (_stirling_rem(an) - _stirling_rem(bn))
-            )
-        return dt * lin + rest
+            bp_i = pos[k] + t_ref + 1
+            ap_i = pos[k] + t_val + 1
+            bn_i = neg[k] - t_ref + 1
+            an_i = neg[k] - t_val + 1
+            pos_stirling = min(bp_i, ap_i) >= 30
+            neg_stirling = min(bn_i, an_i) >= 30
+            if pos_stirling and neg_stirling:
+                bp = float(bp_i)
+                bn = float(bn_i)
+                ap = float(ap_i)
+                an = float(an_i)
+                up = dt / bp
+                un = -dt / bn
+                s += dt * math.log(bn / bp)
+                s -= (
+                    bp * _log1p_minus_x(up)
+                    + (dt - 0.5) * math.log1p(up)
+                    + (_stirling_rem(ap) - _stirling_rem(bp))
+                )
+                s -= (
+                    bn * _log1p_minus_x(un)
+                    + (-dt - 0.5) * math.log1p(un)
+                    + (_stirling_rem(an) - _stirling_rem(bn))
+                )
+            else:
+                if pos_stirling:
+                    s += _lgamma_neg_diff_stirling(float(bp_i), dt)
+                else:
+                    s += math.lgamma(float(bp_i)) - math.lgamma(float(ap_i))
+                if neg_stirling:
+                    s += _lgamma_neg_diff_stirling(float(bn_i), -dt)
+                else:
+                    s += math.lgamma(float(bn_i)) - math.lgamma(float(an_i))
+        return s
 
     def delta_lw(t_val: int) -> float:
         if t_val == t_mode:

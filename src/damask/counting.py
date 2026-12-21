@@ -634,6 +634,9 @@ def count_contiguous_kmer_blocks(
     if both and n_blocks > 0:
         block_counts_64 = block_counts_64 + block_counts_64[:, rc_perm]
 
+    if n_blocks > 0 and int(block_counts_64.max()) > np.iinfo(np.int32).max:
+        raise OverflowError("Block count exceeded int32 maximum")
+
     return block_counts_64.astype(np.int32).reshape((n_blocks,) + (ALPHABET_SIZE,) * ki)
 
 

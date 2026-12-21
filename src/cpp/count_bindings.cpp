@@ -36,7 +36,20 @@ std::size_t validate_csr_corpus(const U8Arr1D& concat_bases, const I64Arr1D& off
     if (static_cast<std::size_t>(off[n_seqs]) != concat_bases.shape(0)) {
         throw std::invalid_argument("offsets[-1] must equal len(concat_bases)");
     }
+    for (std::size_t i = 0; i < n_seqs; ++i) {
+        if (off[i + 1] < off[i]) {
+            throw std::invalid_argument("offsets must be non-decreasing");
+        }
+    }
     return n_seqs;
+}
+
+void validate_rc_perm(const std::uint32_t* rc_ptr, std::size_t n_words) {
+    for (std::size_t i = 0; i < n_words; ++i) {
+        if (static_cast<std::size_t>(rc_ptr[i]) >= n_words) {
+            throw std::invalid_argument("rc_perm entry out of range [0, 4**order)");
+        }
+    }
 }
 
 void validate_mask_order_span(std::uint32_t order, std::uint32_t span) {
@@ -82,6 +95,7 @@ void bind_count_kernels(nb::module_& m) {
             if (rc_perm.shape(0) != n_words) {
                 throw std::invalid_argument("rc_perm length must equal 4**order");
             }
+            validate_rc_perm(rc_perm.data(), n_words);
             if (out_counts.shape(0) != n_words) {
                 throw std::invalid_argument("out_counts length must equal 4**order");
             }
@@ -158,6 +172,7 @@ void bind_count_kernels(nb::module_& m) {
             const std::size_t out_len = out_counts.shape(0);
             const std::size_t rc_len = rc_perms_concat.shape(0);
             const std::size_t rc_off_len = rc_perm_offsets.shape(0);
+            std::vector<bool> validated_orders(rc_off_len, false);
             for (std::size_t i = 0; i < n_masks; ++i) {
                 const std::uint32_t ord = orders.data()[i];
                 const std::uint32_t sp = spans.data()[i];
@@ -173,6 +188,10 @@ void bind_count_kernels(nb::module_& m) {
                 const std::int64_t r_off = rc_perm_offsets.data()[ord];
                 if (r_off < 0 || static_cast<std::size_t>(r_off) + n_words > rc_len) {
                     throw std::invalid_argument("rc_perm_offsets exceeds rc_perms_concat buffer");
+                }
+                if (!validated_orders[ord]) {
+                    validate_rc_perm(rc_perms_concat.data() + r_off, n_words);
+                    validated_orders[ord] = true;
                 }
                 specs[i] = damask::MaskSpec{
                     bitmasks_2bit.data()[i],
@@ -257,6 +276,7 @@ void bind_count_kernels(nb::module_& m) {
             if (rc_perm.shape(0) != n_words) {
                 throw std::invalid_argument("rc_perm length must equal 4**order");
             }
+            validate_rc_perm(rc_perm.data(), n_words);
             if (seq_chunk_offsets.shape(0) != n_seqs + 1) {
                 throw std::invalid_argument("seq_chunk_offsets length must equal n_seqs + 1");
             }
@@ -344,6 +364,7 @@ void bind_count_kernels(nb::module_& m) {
             if (rc_perm.shape(0) != n_words) {
                 throw std::invalid_argument("rc_perm length must equal 4**k");
             }
+            validate_rc_perm(rc_perm.data(), n_words);
             if (out_counts.shape(0) != n_words) {
                 throw std::invalid_argument("out_counts length must equal 4**k");
             }
@@ -387,6 +408,7 @@ void bind_count_kernels(nb::module_& m) {
             if (rc_perm.shape(0) != n_words) {
                 throw std::invalid_argument("rc_perm length must equal 4**k");
             }
+            validate_rc_perm(rc_perm.data(), n_words);
             if (seq_chunk_offsets.shape(0) != n_seqs + 1) {
                 throw std::invalid_argument("seq_chunk_offsets length must equal n_seqs + 1");
             }
@@ -454,6 +476,7 @@ void bind_count_kernels(nb::module_& m) {
             if (rc_perm.shape(0) != n_words) {
                 throw std::invalid_argument("rc_perm length must equal 4**order");
             }
+            validate_rc_perm(rc_perm.data(), n_words);
 
             const damask::MaskSpec spec{
                 bitmask_2bit,

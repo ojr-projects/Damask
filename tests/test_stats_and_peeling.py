@@ -837,3 +837,106 @@ def test_optional_integration_with_damask_ipf() -> None:
     assert not is_bdry
     assert sg21 > 0.0 and se > 0.0
     assert abs(dh - 0.4) < 1e-6
+
+    # 3) Batched C++/OpenMP ipf_batch path inside scan_mask_with_peeling matches standalone _ref_ipf
+    rng = np.random.default_rng(101)
+    counts4 = rng.poisson(30.0, size=(4, 4, 4, 4)).astype(np.float64)
+    counts4[0, 1, 2, 3] += 40.0
+    mask4 = Mask((0, 1, 3, 5))
+    tbl4 = MaskCountTable(
+        mask=mask4,
+        counts=counts4,
+        n_windows=int(counts4.sum()),
+        n_loci=int(counts4.sum()),
+        strand_mode="single",
+    )
+    m_cpp, s_cpp, _ = scan_mask_with_peeling(tbl4, t2a_screen_z=2.0, peel_alpha=1e-3, max_peel=4)
+    m_ref, s_ref, _ = scan_mask_with_peeling(
+        tbl4, t2a_screen_z=2.0, peel_alpha=1e-3, max_peel=4, ipf_fn=_ref_ipf
+    )
+    assert abs(m_cpp.g2 - m_ref.g2) < 1e-8
+    assert np.array_equal(s_cpp.peel_step, s_ref.peel_step)
+    assert np.array_equal(s_cpp.test_kind, s_ref.test_kind)
+    assert np.max(np.abs(s_cpp.delta_hat - s_ref.delta_hat)) < 1e-8
+    finite_se = ~np.isnan(s_cpp.se_delta)
+    assert np.array_equal(finite_se, ~np.isnan(s_ref.se_delta))
+    assert np.max(np.abs(s_cpp.se_delta[finite_se] - s_ref.se_delta[finite_se])) < 1e-8
+
+
+def test_pcg_single_word_se_delta_matches_full_fisher_at_r4_and_r5() -> None:
+    """Verify PCG single-word M_1 variance matches full build_null_space_fisher to < 1e-11."""
+    rng = np.random.default_rng(2027)
+    for r, is_pal in ((4, False), (4, True), (5, False), (5, True)):
+        mask = Mask(tuple(range(r)) if is_pal else (0, 1, 3, 4, 6)[:r])
+        strand = "both" if is_pal else "single"
+        rc = build_rc_word_perm(r)
+        raw = rng.poisson(40.0, size=4**r).astype(np.float64)
+        # Plant a strong spike to stress-test PCG away from M_0
+        raw[5] += 120.0
+        if is_pal:
+            raw = raw + raw[rc]
+        counts = raw.reshape((4,) * r)
+        tbl = MaskCountTable(
+            mask=mask,
+            counts=counts,
+            n_windows=int(counts.sum()),
+            n_loci=int(counts.sum()) // (2 if is_pal else 1),
+            strand_mode=strand,
+        )
+        m0 = _ref_ipf(counts)
+        fisher_m0 = build_null_space_fisher(m0.expected, is_palindromic_both_strand=is_pal)
+
+        # With fisher_m0 (triggers PCG path since d_eff > 32 for r=4,5)
+        sg1, dh1, se_pcg, b1, m1 = test_word_t2a(
+            tbl, 5, m0, ipf_fn=_ref_ipf, compute_se=True, fisher_m0=fisher_m0
+        )
+        # Without fisher_m0 (triggers exact single-RHS dsyrk + Cholesky)
+        sg2, dh2, se_chol, b2, _ = test_word_t2a(
+            tbl, 5, m0, ipf_fn=_ref_ipf, compute_se=True, fisher_m0=None
+        )
+        # Compute_se=False skips SE but matches G^2_1 and delta_hat identically
+        sg3, dh3, se_none, b3, _ = test_word_t2a(
+            tbl, 5, m0, ipf_fn=_ref_ipf, compute_se=False, fisher_m0=fisher_m0
+        )
+        # Independent full build_null_space_fisher reference
+        m_full = m1.expected.copy()
+        m_full.ravel()[5] = counts.ravel()[5]
+        if is_pal:
+            m_full.ravel()[rc[5]] = counts.ravel()[rc[5]]
+        f_ref = build_null_space_fisher(m_full, is_palindromic_both_strand=is_pal)
+        scale = 2.0 if (is_pal and rc[5] == 5) else 1.0
+        se_full = scale / math.sqrt(float(f_ref.diag_var[5]))
+
+        assert not (b1 or b2 or b3)
+        assert abs(sg1 - sg2) < 1e-12 and abs(sg1 - sg3) < 1e-12
+        assert abs(dh1 - dh2) < 1e-12 and abs(dh1 - dh3) < 1e-12
+        assert math.isnan(se_none)
+        assert abs(se_pcg - se_full) / se_full < 1e-11
+        assert abs(se_chol - se_full) / se_full < 1e-11
+
+
+def test_loose_peel_alpha_does_not_miss_candidates() -> None:
+    """Regression for [MINOR-1]: peel_alpha=0.05 (z_crit=1.96 < 2.0) peels a |z|~2.15 spike."""
+    mask = Mask((0, 1))
+    # Plant a mild spike yielding |z| ~ 2.15 (p ~ 0.032 < 0.05, yet |z| < t2a_screen_z=2.5)
+    p = np.ones((4, 4), dtype=np.float64)
+    p[0, 0] *= math.exp(0.18)
+    p /= p.sum()
+    n = (16 * 250.0) * p
+    tbl = MaskCountTable(
+        mask=mask,
+        counts=n,
+        n_windows=int(round(n.sum())),
+        n_loci=int(round(n.sum())),
+        strand_mode="single",
+    )
+    m0 = _ref_ipf(n)
+    f0 = build_null_space_fisher(m0.expected)
+    s0 = score_words_t2b(tbl, m0, f0)
+    assert 1.96 < abs(s0.z_score[0]) < 2.4
+
+    _, scan, _ = scan_mask_with_peeling(
+        tbl, t2a_screen_z=2.5, peel_alpha=0.05, max_peel=4, ipf_fn=_ref_ipf
+    )
+    assert scan.peel_step[0] == 1
+    assert scan.p_value[0] < 0.05

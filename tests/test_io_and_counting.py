@@ -551,3 +551,18 @@ def test_cpp_vs_numpy_exact_parity_all_kernels(strand_mode: str) -> None:
         kbc = count_contiguous_kmer_blocks(corpus, k, block_size=15_000, max_blocks=12, use_cpp=True)
         kbp = count_contiguous_kmer_blocks(corpus, k, block_size=15_000, max_blocks=12, use_cpp=False)
         assert np.array_equal(kbc, kbp)
+
+
+def test_contiguous_kmer_blocks_int32_overflow_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify NumPy fallback rejects int32 overflow identically to C++."""
+    corpus = corpus_from_sequences(["AAAA"], strand_mode="single")
+    real_bincount = np.bincount
+
+    def _huge_bincount(x: np.ndarray, *args: object, **kwargs: object) -> np.ndarray:
+        out = real_bincount(x, *args, **kwargs)
+        out[0] = np.iinfo(np.int32).max + 1
+        return out
+
+    monkeypatch.setattr(counting.np, "bincount", _huge_bincount)
+    with pytest.raises(OverflowError):
+        count_contiguous_kmer_blocks(corpus, 1, block_size=10, use_cpp=False)

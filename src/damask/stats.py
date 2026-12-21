@@ -17,16 +17,19 @@ I-projection (``IPFResult``):
   (halved orbit sum on palindromic double-strand tables).
 - ``T2a`` warm-started orbit-blanked likelihood-ratio test with exact
   ``delta_hat`` from ``IPFResult.extrapolated_expected``, exact M1 Fisher
-  standard error ``se_delta``, and Haldane-Anscombe boundary fallback.
+  standard error ``se_delta`` (single-word PCG/Cholesky solve), and
+  Haldane-Anscombe boundary fallback.
 - Descriptive Kirkwood log-ratio (Mobius alternating sum of log marginal
   frequencies; not the MLE for ``r >= 3``).
-- Sequential orbit peeling with ``1 - h_a > 1e-10`` identifiability guard and
-  configurable ``T2b -> T2a`` screening (``t2a_screen_z``).
+- Sequential orbit peeling with ``1 - h_a > 1e-10`` identifiability guard,
+  batched OpenMP IPF candidate evaluation, and configurable ``T2b -> T2a``
+  screening (``t2a_screen_z``).
 """
 
 from __future__ import annotations
 
 import functools
+import inspect
 import itertools
 import math
 from typing import Any, Callable
@@ -48,6 +51,9 @@ from damask.types import (
 _LEVERAGE_GUARD: float = 1e-10
 _SVD_RANK_TOL: float = 1e-10
 _EXTRAP_ZERO_TOL: float = 1e-15
+_PCG_MIN_DF: int = 32
+_PCG_MAX_ITER: int = 16
+_PCG_ENERGY_TOL: float = 1e-20
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +194,42 @@ def _chol_lower_psd_safe(gram: np.ndarray) -> np.ndarray:
         raise
 
 
+def _build_effective_basis(
+    table_shape: tuple[int, ...],
+    effective_active: np.ndarray,
+    is_palindromic_both_strand: bool,
+    rc_word_perm: np.ndarray | None,
+) -> np.ndarray:
+    """Compute orthonormal active-support basis ``B[S_+, :] @ N_0`` with ``N_0 = ker(B[S_0, :])``."""
+    n_pos = int(np.count_nonzero(effective_active))
+    if n_pos == 0:
+        return np.empty((0, 0), dtype=np.float64)
+
+    if is_palindromic_both_strand:
+        rc_full = _resolve_rc_perm_for_shape(table_shape, rc_word_perm)
+        default_rc = _default_rc_perm_for_shape(table_shape)
+        if default_rc is not None and np.array_equal(rc_full, default_rc):
+            b_base = _cached_default_symmetric_basis(table_shape)
+        else:
+            b_base = _compute_tau_symmetric_basis(contrast_basis_shape(table_shape), rc_full)
+    else:
+        b_base = contrast_basis_shape(table_shape)
+
+    zero_set = ~effective_active
+    if not np.any(zero_set):
+        return np.array(b_base, dtype=np.float64, copy=True)
+
+    b_zero = b_base[zero_set, :]
+    _, s_vals, vt = la.svd(b_zero, full_matrices=True, check_finite=False)
+    s_max = float(s_vals[0]) if s_vals.size > 0 else 0.0
+    rank_tol = _SVD_RANK_TOL * max(1.0, s_max)
+    rank = int(np.sum(s_vals > rank_tol))
+    n_0 = vt[rank:, :].T
+    if n_0.shape[1] == 0:
+        return np.empty((n_pos, 0), dtype=np.float64)
+    return np.ascontiguousarray(b_base[effective_active, :] @ n_0, dtype=np.float64)
+
+
 def build_null_space_fisher(
     expected: np.ndarray,
     active_mask: np.ndarray | None = None,
@@ -230,7 +272,6 @@ def build_null_space_fisher(
         act = act_arr.ravel()
 
     effective_active = np.ascontiguousarray(act & (m_flat > zero_tol), dtype=bool)
-    zero_set = ~effective_active
     n_pos = int(np.count_nonzero(effective_active))
 
     if n_pos == 0:
@@ -243,29 +284,9 @@ def build_null_space_fisher(
             is_palindromic_both_strand=bool(is_palindromic_both_strand),
         )
 
-    if is_palindromic_both_strand:
-        rc_full = _resolve_rc_perm_for_shape(table_shape, rc_word_perm)
-        default_rc = _default_rc_perm_for_shape(table_shape)
-        if default_rc is not None and np.array_equal(rc_full, default_rc):
-            b_base = _cached_default_symmetric_basis(table_shape)
-        else:
-            b_base = _compute_tau_symmetric_basis(contrast_basis_shape(table_shape), rc_full)
-    else:
-        b_base = contrast_basis_shape(table_shape)
-
-    if not np.any(zero_set):
-        eff_basis = np.array(b_base, dtype=np.float64, copy=True)
-    else:
-        b_zero = b_base[zero_set, :]
-        _, s_vals, vt = la.svd(b_zero, full_matrices=True, check_finite=False)
-        s_max = float(s_vals[0]) if s_vals.size > 0 else 0.0
-        rank_tol = _SVD_RANK_TOL * max(1.0, s_max)
-        rank = int(np.sum(s_vals > rank_tol))
-        n_0 = vt[rank:, :].T
-        if n_0.shape[1] == 0:
-            eff_basis = np.empty((n_pos, 0), dtype=np.float64)
-        else:
-            eff_basis = np.ascontiguousarray(b_base[effective_active, :] @ n_0, dtype=np.float64)
+    eff_basis = _build_effective_basis(
+        table_shape, effective_active, bool(is_palindromic_both_strand), rc_word_perm
+    )
 
     effective_df = int(eff_basis.shape[1])
     if effective_df == 0:
@@ -307,6 +328,105 @@ def build_null_space_fisher(
     )
 
 
+def _compute_m1_word_var(
+    m_full: np.ndarray,
+    word_code: int,
+    base_mask: np.ndarray,
+    is_pal_both: bool,
+    rc_perm: np.ndarray | None,
+    fisher_m0: NullSpaceFisher | None = None,
+) -> float:
+    """Compute exact single-word M_1 Fisher diagonal variance ``(Sigma_1)_{a,a}``.
+
+    Avoids the full ``|S_+|``-RHS triangular solve of ``build_null_space_fisher``:
+    - Reuses ``fisher_m0.eff_basis`` when active support matches ``fisher_m0.active_mask``.
+    - For ``effective_df > 32`` with a matching ``fisher_m0``, solves ``F_1 x = b_a`` to
+      ``< 1e-12`` relative residual via Cholesky-preconditioned CG (typically 1-4 iterations,
+      ``O(n * d)`` vs ``O(n * d^2 + d^3)``), falling back to exact single-RHS Cholesky if needed.
+    """
+    m_full_flat = np.asarray(m_full, dtype=np.float64).ravel()
+    active_m1 = base_mask.ravel() & (m_full_flat > 0.0)
+    if not active_m1[word_code]:
+        return 0.0
+
+    same_support = (
+        fisher_m0 is not None
+        and fisher_m0.is_palindromic_both_strand == is_pal_both
+        and fisher_m0.active_mask.shape == active_m1.shape
+        and bool(np.array_equal(active_m1, fisher_m0.active_mask))
+    )
+
+    if same_support and fisher_m0 is not None:
+        eff_basis = fisher_m0.eff_basis
+    else:
+        eff_basis = _build_effective_basis(
+            tuple(int(s) for s in m_full.shape), active_m1, is_pal_both, rc_perm
+        )
+
+    effective_df = int(eff_basis.shape[1])
+    if effective_df == 0:
+        return 0.0
+
+    pos_idx = int(np.count_nonzero(active_m1[:word_code]))
+    b_vec = eff_basis[pos_idx]
+    m_pos = m_full_flat[active_m1]
+
+    # Fast exact PCG path for large df (r >= 4) preconditioned by F_0 = L_0 L_0^T.
+    # Because r^T F_0^{-1} r approximates the energy-norm error |b^T x* - b^T x|,
+    # stopping on rz <= _PCG_ENERGY_TOL * (b^T x) is scale-invariant across any count magnitude.
+    if same_support and fisher_m0 is not None and effective_df > _PCG_MIN_DF:
+        l_0 = fisher_m0.chol_inv_fisher
+        dpotrs = la.lapack.dpotrs
+        w_inv = 1.0 / m_pos
+
+        x, info = dpotrs(l_0, b_vec, lower=1)
+        if info == 0:
+            r_vec = b_vec - eff_basis.T @ (w_inv * (eff_basis @ x))
+            z_vec, info = dpotrs(l_0, r_vec, lower=1)
+            if info == 0:
+                rz = float(np.dot(r_vec, z_vec))
+                bx = float(np.dot(b_vec, x))
+                if rz <= _PCG_ENERGY_TOL * max(abs(bx), 1e-30):
+                    var_a = max(0.0, bx)
+                    return 2.0 * var_a if is_pal_both else var_a
+
+                p_vec = z_vec.copy()
+                converged_pcg = False
+                for _ in range(_PCG_MAX_ITER):
+                    ap = eff_basis.T @ (w_inv * (eff_basis @ p_vec))
+                    p_ap = float(np.dot(p_vec, ap))
+                    if p_ap <= 0.0 or not math.isfinite(p_ap):
+                        break
+                    alpha = rz / p_ap
+                    x = x + alpha * p_vec
+                    r_vec = r_vec - alpha * ap
+                    z_vec, info = dpotrs(l_0, r_vec, lower=1)
+                    if info != 0:
+                        break
+                    rz_new = float(np.dot(r_vec, z_vec))
+                    bx = float(np.dot(b_vec, x))
+                    if rz_new <= _PCG_ENERGY_TOL * max(abs(bx), 1e-30):
+                        converged_pcg = True
+                        break
+                    if rz <= 0.0 or not math.isfinite(rz_new):
+                        break
+                    p_vec = z_vec + (rz_new / rz) * p_vec
+                    rz = rz_new
+
+                if converged_pcg:
+                    var_a = max(0.0, float(np.dot(b_vec, x)))
+                    return 2.0 * var_a if is_pal_both else var_a
+
+    # Exact single-RHS dsyrk + Cholesky fallback.
+    inv_sqrt_m = 1.0 / np.sqrt(m_pos)
+    weighted_basis = np.ascontiguousarray(eff_basis * inv_sqrt_m[:, None], dtype=np.float64)
+    fisher_mat = la.blas.dsyrk(1.0, weighted_basis.T, trans=0, lower=1)
+    chol_l = _chol_lower_psd_safe(fisher_mat)
+    z_sol = la.solve_triangular(chol_l, b_vec, lower=True, check_finite=False)
+    var_a = float(np.dot(z_sol, z_sol))
+    return 2.0 * var_a if is_pal_both else var_a
+
+
 # ---------------------------------------------------------------------------
 # Internal G^2 / deviance and IPF dispatch helpers
 # ---------------------------------------------------------------------------
@@ -317,6 +437,62 @@ def _resolve_ipf_fn(ipf_fn: Callable[..., IPFResult] | None) -> Callable[..., IP
     from damask.ipf import ipf as default_ipf
 
     return default_ipf
+
+
+def _resolve_default_ipf_batch(
+    ipf_fn: Callable[..., IPFResult] | None,
+) -> Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] | None:
+    """Return ``damask.ipf.ipf_batch`` when using the default IPF solver, else ``None``."""
+    try:
+        from damask import ipf as ipf_mod
+    except ImportError:
+        return None
+    if ipf_fn is None or ipf_fn is ipf_mod.ipf:
+        return getattr(ipf_mod, "ipf_batch", None)
+    return None
+
+
+@functools.lru_cache(maxsize=32)
+def _solver_kwarg_caps(solver: Callable[..., Any]) -> tuple[bool, bool]:
+    """Inspect once whether ``solver`` accepts ``compute_diagnostics`` / ``return_log_potentials``."""
+    try:
+        params = inspect.signature(solver).parameters
+    except (TypeError, ValueError):
+        return False, False
+    has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return (
+        has_varkw or ("compute_diagnostics" in params),
+        has_varkw or ("return_log_potentials" in params),
+    )
+
+
+def _call_ipf_solver(
+    solver: Callable[..., IPFResult],
+    obs: np.ndarray,
+    *,
+    prior: np.ndarray | None,
+    mask: np.ndarray | None,
+    init: np.ndarray | None,
+    tol: float,
+    max_iter: int,
+    fast: bool = False,
+) -> IPFResult:
+    """Invoke ``solver`` forwarding fast-path flags only when supported."""
+    kwargs: dict[str, Any] = {
+        "prior": prior,
+        "mask": mask,
+        "tol": tol,
+        "max_iter": max_iter,
+    }
+    if init is not None:
+        kwargs["init"] = init
+    if fast:
+        has_diag, has_pots = _solver_kwarg_caps(solver)
+        if has_diag:
+            kwargs["compute_diagnostics"] = False
+        if has_pots:
+            kwargs["return_log_potentials"] = False
+    return solver(obs, **kwargs)
 
 
 def _g2_masked(
@@ -400,6 +576,110 @@ def _has_zero_submargin_after_blanking(
     return False
 
 
+def _finalize_t2a_stats(
+    obs: np.ndarray,
+    m0_exp: np.ndarray,
+    g2_m0: float,
+    code: int,
+    orbit: tuple[int, ...],
+    base_mask: np.ndarray,
+    m1_mask: np.ndarray,
+    m1_res: IPFResult,
+    is_pal_both: bool,
+    rc_perm: np.ndarray | None,
+    *,
+    compute_se: bool,
+    fisher_m0: NullSpaceFisher | None,
+) -> tuple[float, float, float, bool, IPFResult]:
+    """Compute (signed_g2_1, delta_hat, se_delta, delta_is_boundary, m1_res) from fitted M_1."""
+    r = obs.ndim
+    obs_flat = obs.ravel()
+    m0_flat = m0_exp.ravel()
+
+    g2_m1 = _g2_masked(obs, m1_res.expected, m1_mask)
+    if math.isinf(g2_m0) and math.isfinite(g2_m1):
+        raw_diff = float(np.inf)
+    else:
+        raw_diff = max(0.0, g2_m0 - g2_m1)
+
+    g2_1_mag = 0.5 * raw_diff if is_pal_both else raw_diff
+    diff_a = float(obs_flat[code] - m0_flat[code])
+    if g2_1_mag == 0.0:
+        signed_g2_1 = 0.0
+    else:
+        signed_g2_1 = g2_1_mag if diff_a >= 0.0 else -g2_1_mag
+
+    n_a = float(obs_flat[code])
+    m1_extrap_flat = np.asarray(m1_res.extrapolated_expected, dtype=np.float64).ravel()
+    m1_extrap_a = float(m1_extrap_flat[code])
+
+    zero_submargin = _has_zero_submargin_after_blanking(obs, m1_mask, code, r)
+    if zero_submargin:
+        m1_extrap_a = 0.0
+
+    delta_is_boundary = (
+        (n_a <= 0.0)
+        or zero_submargin
+        or (not math.isfinite(m1_extrap_a))
+        or (m1_extrap_a <= _EXTRAP_ZERO_TOL)
+    )
+
+    if not compute_se:
+        if not delta_is_boundary:
+            delta_hat = float(math.log(n_a / m1_extrap_a))
+        elif math.isfinite(m1_extrap_a) and m1_extrap_a >= 0.0:
+            delta_hat = float(math.log((max(n_a, 0.0) + 0.5) / (m1_extrap_a + 0.5)))
+        else:
+            delta_hat = 0.0
+        return float(signed_g2_1), delta_hat, float(np.nan), bool(delta_is_boundary), m1_res
+
+    # Build M_1 MLE table (expected on remaining active cells, n_x on orbit O(a)) for exact se_delta.
+    m_full = np.asarray(m1_res.expected, dtype=np.float64).copy()
+    m_full_flat = m_full.ravel()
+    for x in orbit:
+        if delta_is_boundary:
+            m_full_flat[x] = max(float(obs_flat[x]), 0.0) + 0.5
+        else:
+            m_full_flat[x] = float(obs_flat[x])
+
+    var_m1_a = _compute_m1_word_var(
+        m_full,
+        code,
+        base_mask,
+        is_pal_both,
+        rc_perm,
+        fisher_m0=fisher_m0,
+    )
+    m_full_a = float(m_full_flat[code])
+    one_minus_h_m1 = (var_m1_a / m_full_a) if m_full_a > 0.0 else 0.0
+
+    if one_minus_h_m1 <= _LEVERAGE_GUARD or var_m1_a <= 0.0:
+        delta_is_boundary = True
+
+    is_self_conj_pal = is_pal_both and (len(orbit) == 1)
+    se_scale = 2.0 if is_self_conj_pal else 1.0
+
+    if not delta_is_boundary:
+        delta_hat = float(math.log(n_a / m1_extrap_a))
+        se_delta = float(se_scale / math.sqrt(var_m1_a))
+    else:
+        if math.isfinite(m1_extrap_a) and m1_extrap_a >= 0.0:
+            delta_hat = float(math.log((max(n_a, 0.0) + 0.5) / (m1_extrap_a + 0.5)))
+        else:
+            delta_hat = 0.0
+
+        if var_m1_a > 0.0 and one_minus_h_m1 > _LEVERAGE_GUARD:
+            se_delta = float(se_scale / math.sqrt(var_m1_a))
+        else:
+            var_factor = 2.0 if is_self_conj_pal else 1.0
+            safe_extrap = max(m1_extrap_a, 0.0) if math.isfinite(m1_extrap_a) else 0.0
+            se_delta = float(
+                math.sqrt(var_factor * (1.0 / (max(n_a, 0.0) + 0.5) + 1.0 / (safe_extrap + 0.5)))
+            )
+
+    return float(signed_g2_1), delta_hat, se_delta, bool(delta_is_boundary), m1_res
+
+
 # ---------------------------------------------------------------------------
 # Descriptive Kirkwood log-ratio
 # ---------------------------------------------------------------------------
@@ -479,7 +759,11 @@ def test_mask_t1(
         g2_raw = _g2_masked(obs, exp, None)
         if ipf_res.has_boundary_zeros or np.any(exp <= 0.0):
             total = float(np.sum(obs))
-            zero_tol = 1e-11 * total / obs.size if (ipf_res.has_boundary_zeros and total > 0.0) else 0.0
+            zero_tol = (
+                1e-11 * total / obs.size
+                if (ipf_res.has_boundary_zeros and total > 0.0)
+                else 0.0
+            )
             auto_fisher = build_null_space_fisher(
                 exp,
                 active_mask=None,
@@ -530,6 +814,7 @@ def score_words_t2b(
     mask_idx: int = 0,
     rc_word_perm: np.ndarray | None = None,
     canonical_orbits_only: bool = True,
+    _kirkwood_sel: np.ndarray | None = None,
 ) -> WordScanTable:
     """Compute exact T2b Haberman adjusted residuals and T2c deviance bounds from one M_0 fit.
 
@@ -599,7 +884,8 @@ def score_words_t2b(
     delta_all = np.zeros(n_cells, dtype=np.float64)
     se_all = np.full(n_cells, np.nan, dtype=np.float64)
     delta_all[identifiable] = (
-        score_scale[identifiable] * (obs_flat[identifiable] - exp_flat[identifiable])
+        score_scale[identifiable]
+        * (obs_flat[identifiable] - exp_flat[identifiable])
         / diag_var_all[identifiable]
     )
     se_all[identifiable] = score_scale[identifiable] / np.sqrt(diag_var_all[identifiable])
@@ -616,7 +902,10 @@ def score_words_t2b(
     else:
         d_bound_all = d_cell
 
-    kirkwood_all = kirkwood_log_ratio_all(obs, pseudocount=0.5).ravel()
+    if _kirkwood_sel is not None:
+        kirkwood_sel = _kirkwood_sel.copy()
+    else:
+        kirkwood_sel = kirkwood_log_ratio_all(obs, pseudocount=0.5).ravel()[sel].copy()
 
     n_rows = int(sel.size)
     word_dtype = np.uint16 if r <= 8 else np.uint32
@@ -630,7 +919,7 @@ def score_words_t2b(
         delta_hat=delta_all[sel].copy(),
         delta_is_boundary=delta_boundary_all[sel].copy(),
         se_delta=se_all[sel].copy(),
-        kirkwood_log_ratio=kirkwood_all[sel].copy(),
+        kirkwood_log_ratio=kirkwood_sel,
         z_score=z_all[sel].copy(),
         g2_1=np.full(n_rows, np.nan, dtype=np.float64),
         deviance_bound=d_bound_all[sel].copy(),
@@ -657,16 +946,18 @@ def test_word_t2a(
     tol: float = 1e-10,
     max_iter: int = 2000,
     ipf_fn: Callable[..., IPFResult] | None = None,
+    compute_se: bool = True,
+    fisher_m0: NullSpaceFisher | None = None,
 ) -> tuple[float, float, float, bool, IPFResult]:
     """Exact 1-df cell/orbit-indicator likelihood-ratio test T2a.
 
     Blanks cell ``a`` (or full conjugate orbit ``O(a) = {a, rc(a)}`` on palindromic
     double-strand tables), warm-starts ``M_1`` IPF at ``m0_res.expected``, computes
     ``signed_g2_1``, exact ``delta_hat = log(n_a / m1_extrap_a)`` from
-    ``m1_res.extrapolated_expected``, and exact ``se_delta`` from the ``M_1``
-    Fisher information (falling back to Haldane-Anscombe ``+0.5`` regularisation
-    with ``delta_is_boundary=True`` when ``n_a == 0``, ``m1_extrap_a <= 0``, or
-    a sub-margin empties).
+    ``m1_res.extrapolated_expected``, and (when ``compute_se=True``) exact ``se_delta``
+    from the single-word ``M_1`` Fisher information (falling back to Haldane-Anscombe
+    ``+0.5`` regularisation with ``delta_is_boundary=True`` when ``n_a == 0``,
+    ``m1_extrap_a <= 0``, or a sub-margin empties).
 
     Returns ``(signed_g2_1, delta_hat, se_delta, delta_is_boundary, m1_res)``.
     """
@@ -681,7 +972,6 @@ def test_word_t2a(
         raise ValueError(f"word_code {word_code} out of range [0, {n_cells})")
 
     obs = np.asarray(table.counts, dtype=np.float64)
-    obs_flat = obs.ravel()
     m0_exp = np.asarray(m0_res.expected, dtype=np.float64)
     if m0_exp.shape != obs.shape:
         raise ValueError(f"m0_res.expected shape {m0_exp.shape} != table.counts shape {obs.shape}")
@@ -718,95 +1008,164 @@ def test_word_t2a(
         m1_mask_flat[x] = False
 
     # Warm-start M_1 IPF at m0_res.expected (same exponential-family fibre u_S(m0) = u_S(q)).
-    m1_res = solver(
+    m1_res = _call_ipf_solver(
+        solver,
         obs,
         prior=prior,
         mask=m1_mask,
         init=m0_exp,
         tol=tol,
         max_iter=max_iter,
+        fast=True,
     )
-
-    # Exact LR statistic G^2_1 = G^2(M_0) - G^2(M_1) (halved on palindromic double-strand).
     g2_m0 = _g2_masked(obs, m0_exp, base_mask)
-    g2_m1 = _g2_masked(obs, m1_res.expected, m1_mask)
-    if math.isinf(g2_m0) and math.isfinite(g2_m1):
-        raw_diff = float(np.inf)
-    else:
-        raw_diff = max(0.0, g2_m0 - g2_m1)
-
-    g2_1_mag = 0.5 * raw_diff if is_pal_both else raw_diff
-    diff_a = float(obs_flat[code] - m0_flat[code])
-    if g2_1_mag == 0.0:
-        signed_g2_1 = 0.0
-    else:
-        signed_g2_1 = g2_1_mag if diff_a >= 0.0 else -g2_1_mag
-
-    # Exact delta_hat from m1_res.extrapolated_expected (NEVER m1_res.expected).
-    n_a = float(obs_flat[code])
-    m1_extrap_flat = np.asarray(m1_res.extrapolated_expected, dtype=np.float64).ravel()
-    m1_extrap_a = float(m1_extrap_flat[code])
-
-    zero_submargin = _has_zero_submargin_after_blanking(obs, m1_mask, code, r)
-    if zero_submargin:
-        m1_extrap_a = 0.0
-
-    delta_is_boundary = (
-        (n_a <= 0.0)
-        or zero_submargin
-        or (not math.isfinite(m1_extrap_a))
-        or (m1_extrap_a <= _EXTRAP_ZERO_TOL)
+    return _finalize_t2a_stats(
+        obs,
+        m0_exp,
+        g2_m0,
+        code,
+        orbit,
+        base_mask,
+        m1_mask,
+        m1_res,
+        is_pal_both,
+        rc_perm,
+        compute_se=compute_se,
+        fisher_m0=fisher_m0,
     )
-
-    # Build M_1 MLE table (expected on remaining active cells, n_x on orbit O(a)) for exact se_delta.
-    m_full = np.asarray(m1_res.expected, dtype=np.float64).copy()
-    m_full_flat = m_full.ravel()
-    for x in orbit:
-        if delta_is_boundary:
-            m_full_flat[x] = max(float(obs_flat[x]), 0.0) + 0.5
-        else:
-            m_full_flat[x] = float(obs_flat[x])
-
-    fisher_m1 = build_null_space_fisher(
-        m_full,
-        active_mask=base_mask,
-        is_palindromic_both_strand=is_pal_both,
-        rc_word_perm=rc_perm,
-        zero_tol=0.0,
-    )
-    var_m1_a = float(fisher_m1.diag_var[code])
-    m_full_a = float(m_full_flat[code])
-    one_minus_h_m1 = (var_m1_a / m_full_a) if m_full_a > 0.0 else 0.0
-
-    if one_minus_h_m1 <= _LEVERAGE_GUARD or var_m1_a <= 0.0:
-        delta_is_boundary = True
-
-    is_self_conj_pal = is_pal_both and (len(orbit) == 1)
-    se_scale = 2.0 if is_self_conj_pal else 1.0
-
-    if not delta_is_boundary:
-        delta_hat = float(math.log(n_a / m1_extrap_a))
-        se_delta = float(se_scale / math.sqrt(var_m1_a))
-    else:
-        # Haldane-Anscombe (+0.5) regularised fallback so min_effect_delta0 never gets NaN.
-        if math.isfinite(m1_extrap_a) and m1_extrap_a >= 0.0:
-            delta_hat = float(math.log((max(n_a, 0.0) + 0.5) / (m1_extrap_a + 0.5)))
-        else:
-            delta_hat = 0.0
-
-        if var_m1_a > 0.0 and one_minus_h_m1 > _LEVERAGE_GUARD:
-            se_delta = float(se_scale / math.sqrt(var_m1_a))
-        else:
-            var_factor = 2.0 if is_self_conj_pal else 1.0
-            safe_extrap = max(m1_extrap_a, 0.0) if math.isfinite(m1_extrap_a) else 0.0
-            se_delta = float(
-                math.sqrt(var_factor * (1.0 / (max(n_a, 0.0) + 0.5) + 1.0 / (safe_extrap + 0.5)))
-            )
-
-    return float(signed_g2_1), delta_hat, se_delta, bool(delta_is_boundary), m1_res
 
 
 test_word_t2a.__test__ = False  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# Batched candidate M_1 IPF evaluation helper for scan_mask_with_peeling
+# ---------------------------------------------------------------------------
+def _evaluate_t2a_candidates(
+    table: MaskCountTable,
+    obs: np.ndarray,
+    cand_rows: np.ndarray,
+    sel: np.ndarray,
+    cur_m0: IPFResult,
+    cur_fisher: NullSpaceFisher,
+    blank_mask: np.ndarray,
+    is_pal_both: bool,
+    rc_perm: np.ndarray,
+    *,
+    prior: np.ndarray | None,
+    tol: float,
+    max_iter: int,
+    solver: Callable[..., IPFResult],
+    ipf_batch_fn: Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] | None,
+    compute_se: bool,
+) -> dict[int, tuple[float, float, float, bool, IPFResult, np.ndarray, tuple[int, ...]]]:
+    """Evaluate ``T2a`` for a list of candidate rows, using ``ipf_batch`` when available."""
+    n_cand = int(cand_rows.size)
+    if n_cand == 0:
+        return {}
+
+    m0_exp = np.asarray(cur_m0.expected, dtype=np.float64)
+    g2_m0 = _g2_masked(obs, m0_exp, blank_mask)
+    n_cells = int(obs.size)
+    results: dict[
+        int, tuple[float, float, float, bool, IPFResult, np.ndarray, tuple[int, ...]]
+    ] = {}
+
+    if ipf_batch_fn is not None and n_cand >= 2:
+        masks_batch = np.broadcast_to(blank_mask, (n_cand,) + obs.shape).copy()
+        orbits: list[tuple[int, ...]] = []
+        codes: list[int] = []
+        for idx in range(n_cand):
+            code = int(sel[int(cand_rows[idx])])
+            codes.append(code)
+            if is_pal_both:
+                rc_a = int(rc_perm[code])
+                orbit = (code,) if rc_a == code else (code, rc_a)
+            else:
+                orbit = (code,)
+            orbits.append(orbit)
+            m_flat = masks_batch[idx].ravel()
+            for x in orbit:
+                m_flat[x] = False
+
+        exp_b, extrap_b, conv_b, n_iter_b = ipf_batch_fn(
+            np.broadcast_to(obs, (n_cand,) + obs.shape),
+            priors_batch=prior,
+            masks_batch=masks_batch,
+            inits_batch=m0_exp,
+            tol=tol,
+            max_iter=max_iter,
+        )
+
+        m0_pos = m0_exp > 0.0
+        for idx in range(n_cand):
+            row_i = int(cand_rows[idx])
+            code = codes[idx]
+            orbit = orbits[idx]
+            m1_mask = masks_batch[idx]
+            exp_i = exp_b[idx]
+            active_total = float(np.sum(obs[m1_mask]))
+            zero_tol_i = 1e-11 * active_total / n_cells if active_total > 0.0 else 0.0
+            has_bdry = bool(np.any(m1_mask & m0_pos & (exp_i <= zero_tol_i)))
+            m1_res = IPFResult(
+                expected=exp_i,
+                extrapolated_expected=extrap_b[idx],
+                log_potentials=None,
+                converged=bool(conv_b[idx]),
+                n_iter=int(n_iter_b[idx]),
+                max_margin_err=0.0,
+                max_rel_change=0.0,
+                has_boundary_zeros=has_bdry,
+                disconnected=False,
+                effective_df=max(0, cur_fisher.effective_df - 1),
+                top_u_diff=None,
+            )
+            sg21, dh, se, bdry, m1_out = _finalize_t2a_stats(
+                obs,
+                m0_exp,
+                g2_m0,
+                code,
+                orbit,
+                blank_mask,
+                m1_mask,
+                m1_res,
+                is_pal_both,
+                rc_perm if is_pal_both else None,
+                compute_se=compute_se,
+                fisher_m0=cur_fisher,
+            )
+            results[row_i] = (sg21, dh, se, bdry, m1_out, m1_mask, orbit)
+        return results
+
+    # Single-candidate or custom-injected ipf_fn path.
+    for row in cand_rows:
+        row_i = int(row)
+        code = int(sel[row_i])
+        if is_pal_both:
+            rc_a = int(rc_perm[code])
+            orbit = (code,) if rc_a == code else (code, rc_a)
+        else:
+            orbit = (code,)
+        m1_mask = blank_mask.copy()
+        m1_flat = m1_mask.ravel()
+        for x in orbit:
+            m1_flat[x] = False
+
+        sg21, dh, se, bdry, m1_out = test_word_t2a(
+            table,
+            code,
+            cur_m0,
+            prior=prior,
+            blank_mask=blank_mask,
+            rc_word_perm=rc_perm if is_pal_both else None,
+            tol=tol,
+            max_iter=max_iter,
+            ipf_fn=solver,
+            compute_se=compute_se,
+            fisher_m0=cur_fisher,
+        )
+        results[row_i] = (sg21, dh, se, bdry, m1_out, m1_mask, orbit)
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +1193,8 @@ def scan_mask_with_peeling(
        double-strand tables, and refitting ``M_0`` (reusing ``m1_res``).
     3. Scores all remaining unpeeled words on the final refitted ``M_0`` with
        ``T2b`` and upgrades words with ``|z_a| >= t2a_screen_z`` (all active
-       identifiable words when ``t2a_screen_z == 0.0``) to exact ``T2a``.
+       identifiable words when ``t2a_screen_z == 0.0``) to exact ``T2a`` with
+       exact single-word ``M_1`` ``se_delta``.
 
     Returns ``(mask_test_result, word_scan_table, initial_fisher)``.
     """
@@ -850,6 +1210,7 @@ def scan_mask_with_peeling(
         raise ValueError(f"max_peel must be >= 0, got {max_peel}")
 
     solver = _resolve_ipf_fn(ipf_fn)
+    ipf_batch_fn = _resolve_default_ipf_batch(ipf_fn)
     r = table.mask.order
     n_cells = ALPHABET_SIZE ** r
     obs = np.asarray(table.counts, dtype=np.float64)
@@ -858,7 +1219,16 @@ def scan_mask_with_peeling(
     rc_perm = build_rc_word_perm(r).astype(np.intp)
 
     # Initial unblanked M_0 fit, Fisher operator, and T1 result.
-    m0_initial = solver(obs, prior=prior, mask=None, tol=tol, max_iter=max_iter)
+    m0_initial = _call_ipf_solver(
+        solver,
+        obs,
+        prior=prior,
+        mask=None,
+        init=None,
+        tol=tol,
+        max_iter=max_iter,
+        fast=True,
+    )
     zero_tol_0 = (
         1e-11 * total_count / n_cells
         if (m0_initial.has_boundary_zeros and total_count > 0.0)
@@ -882,15 +1252,20 @@ def scan_mask_with_peeling(
     cur_fisher = fisher_initial
 
     peeled_records: dict[int, dict[str, Any]] = {}
-    # Cache T2a results evaluated on the final (cur_m0, blank_mask) state so we
-    # never run duplicate IPF fits when peeling terminates.
-    final_t2a_cache: dict[int, tuple[float, float, float, bool, IPFResult]] = {}
+    # Cache M_1 fits from the final peeling check (without SE) so step 5 never
+    # reruns IPF for unpeeled words that pass t2a_screen_z.
+    final_t2a_cache: dict[
+        int, tuple[float, float, float, bool, IPFResult, np.ndarray, tuple[int, ...]]
+    ] = {}
+    final_scan_cached: WordScanTable | None = None
 
     chi2_peel_crit = float(sp_stats.chi2.isf(peel_alpha, 1))
-    # Peeling candidate pre-screen: catches both high-|z| spikes and zero-count
-    # depletion spikes (where |z| can be slightly below chi2 critical sqrt).
-    z_peel_gate = min(float(t2a_screen_z), 2.0)
-    dev_peel_gate = 0.2 * chi2_peel_crit
+    z_peel_crit = float(sp_stats.norm.isf(0.5 * peel_alpha))
+    # Peeling candidate pre-screen: scales with peel_alpha so loose peel_alpha
+    # (e.g. 0.05) never misses candidates while tight peel_alpha (1e-3) avoids
+    # testing excess null words beyond t2a_screen_z.
+    z_peel_gate = min(float(t2a_screen_z), 0.90 * z_peel_crit)
+    dev_peel_gate = 0.25 * chi2_peel_crit
 
     for step in range(1, max_peel + 1):
         if cur_fisher.effective_df <= 0:
@@ -902,11 +1277,13 @@ def scan_mask_with_peeling(
             cur_fisher,
             mask_idx=mask_idx,
             rc_word_perm=rc_perm,
+            _kirkwood_sel=kirkwood_sel,
         )
         identifiable_rows = cur_fisher.active_mask[sel] & (
             cur_scan.leverage_1_minus_h > _LEVERAGE_GUARD
         )
         if not np.any(identifiable_rows):
+            final_scan_cached = cur_scan
             break
 
         abs_z = np.abs(cur_scan.z_score)
@@ -916,16 +1293,36 @@ def scan_mask_with_peeling(
         cand_rows = np.flatnonzero(cand_mask)
 
         # Always check at least the single largest-|z| active identifiable word if
-        # its score is non-trivial, even when t2a_screen_z is large.
+        # its score is non-trivial, even when t2a_screen_z and peel_alpha are strict.
         if cand_rows.size == 0:
             active_rows = np.flatnonzero(identifiable_rows)
             top_row = int(active_rows[int(np.argmax(abs_z[active_rows]))])
             if abs_z[top_row] > 0.0 or cur_scan.deviance_bound[top_row] > 0.0:
                 cand_rows = np.array([top_row], dtype=np.intp)
             else:
+                final_scan_cached = cur_scan
                 break
 
-        step_cache: dict[int, tuple[float, float, float, bool, IPFResult]] = {}
+        # Defer se_delta (compute_se=False) during peeling screening; compute it
+        # only for the winning peeled word or unpeeled words passing t2a_screen_z.
+        step_cache = _evaluate_t2a_candidates(
+            table,
+            obs,
+            cand_rows,
+            sel,
+            cur_m0,
+            cur_fisher,
+            blank_mask,
+            is_pal_both,
+            rc_perm,
+            prior=prior,
+            tol=tol,
+            max_iter=max_iter,
+            solver=solver,
+            ipf_batch_fn=ipf_batch_fn,
+            compute_se=False,
+        )
+
         best_row: int = -1
         best_p: float = 1.0
         best_g2_abs: float = -1.0
@@ -933,20 +1330,7 @@ def scan_mask_with_peeling(
 
         for row in cand_rows:
             row_i = int(row)
-            code = int(sel[row_i])
-            res_t2a = test_word_t2a(
-                table,
-                code,
-                cur_m0,
-                prior=prior,
-                blank_mask=blank_mask,
-                rc_word_perm=rc_perm,
-                tol=tol,
-                max_iter=max_iter,
-                ipf_fn=solver,
-            )
-            step_cache[row_i] = res_t2a
-            signed_g2_1 = res_t2a[0]
+            signed_g2_1 = step_cache[row_i][0]
             g2_abs = abs(signed_g2_1)
             p_t2a = _chi2_1df_sf(g2_abs)
             z_abs = float(abs_z[row_i])
@@ -969,10 +1353,28 @@ def scan_mask_with_peeling(
 
         if best_row < 0 or best_p >= peel_alpha:
             final_t2a_cache = step_cache
+            final_scan_cached = cur_scan
             break
 
-        # Peel best_row: record its pre-blank statistics from step `step`.
-        signed_g2_1, delta_hat, se_delta, delta_is_boundary, best_m1_res = step_cache[best_row]
+        # Compute exact M_1 se_delta for the winning peeled word only.
+        _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
+        best_code = int(sel[best_row])
+        g2_m0_cur = _g2_masked(obs, cur_m0.expected, blank_mask)
+        signed_g2_1, delta_hat, se_delta, delta_is_boundary, best_m1_res = _finalize_t2a_stats(
+            obs,
+            np.asarray(cur_m0.expected, dtype=np.float64),
+            g2_m0_cur,
+            best_code,
+            best_orbit,
+            blank_mask,
+            best_m1_mask,
+            best_m1_res,
+            is_pal_both,
+            rc_perm if is_pal_both else None,
+            compute_se=True,
+            fisher_m0=cur_fisher,
+        )
+
         peeled_records[best_row] = {
             "obs": float(cur_scan.obs[best_row]),
             "exp": float(cur_scan.exp[best_row]),
@@ -989,7 +1391,6 @@ def scan_mask_with_peeling(
         }
 
         # Blank the full conjugate orbit O(best_code) and reuse best_m1_res as new M_0.
-        best_code = int(sel[best_row])
         blank_mask_flat = blank_mask.ravel()
         blank_mask_flat[best_code] = False
         if is_pal_both:
@@ -1010,16 +1411,20 @@ def scan_mask_with_peeling(
             zero_tol=zero_tol_cur,
         )
         final_t2a_cache = {}
+        final_scan_cached = None
 
     # Final scoring of all unpeeled words on the post-peel M_0 fit.
-    final_scan = score_words_t2b(
-        table,
-        cur_m0,
-        cur_fisher,
-        mask_idx=mask_idx,
-        rc_word_perm=rc_perm,
-    )
-    final_scan.kirkwood_log_ratio[:] = kirkwood_sel
+    if final_scan_cached is not None:
+        final_scan = final_scan_cached
+    else:
+        final_scan = score_words_t2b(
+            table,
+            cur_m0,
+            cur_fisher,
+            mask_idx=mask_idx,
+            rc_word_perm=rc_perm,
+            _kirkwood_sel=kirkwood_sel,
+        )
 
     # Upgrade unpeeled active identifiable words passing |z_a| >= t2a_screen_z to exact T2a.
     if cur_fisher.effective_df > 0:
@@ -1029,31 +1434,63 @@ def scan_mask_with_peeling(
         upgrade_rows = np.flatnonzero(
             unpeeled_identifiable & (np.abs(final_scan.z_score) >= t2a_screen_z)
         )
-        for row in upgrade_rows:
-            row_i = int(row)
-            if row_i in peeled_records:
-                continue
-            code = int(sel[row_i])
-            if row_i in final_t2a_cache:
-                signed_g2_1, delta_hat, se_delta, delta_is_boundary, _ = final_t2a_cache[row_i]
-            else:
-                signed_g2_1, delta_hat, se_delta, delta_is_boundary, _ = test_word_t2a(
-                    table,
+        upgrade_rows = np.array(
+            [int(row) for row in upgrade_rows if int(row) not in peeled_records],
+            dtype=np.intp,
+        )
+
+        # Batch-solve any missing upgrade rows in one OpenMP ipf_batch call.
+        missing_rows = np.array(
+            [int(row) for row in upgrade_rows if int(row) not in final_t2a_cache],
+            dtype=np.intp,
+        )
+        if missing_rows.size > 0:
+            missing_eval = _evaluate_t2a_candidates(
+                table,
+                obs,
+                missing_rows,
+                sel,
+                cur_m0,
+                cur_fisher,
+                blank_mask,
+                is_pal_both,
+                rc_perm,
+                prior=prior,
+                tol=tol,
+                max_iter=max_iter,
+                solver=solver,
+                ipf_batch_fn=ipf_batch_fn,
+                compute_se=False,
+            )
+            final_t2a_cache.update(missing_eval)
+
+        if upgrade_rows.size > 0:
+            m0_exp_final = np.asarray(cur_m0.expected, dtype=np.float64)
+            g2_m0_final = _g2_masked(obs, m0_exp_final, blank_mask)
+            for row in upgrade_rows:
+                row_i = int(row)
+                code = int(sel[row_i])
+                _, _, _, _, m1_res, m1_mask, orbit = final_t2a_cache[row_i]
+                signed_g2_1, delta_hat, se_delta, delta_is_boundary, _ = _finalize_t2a_stats(
+                    obs,
+                    m0_exp_final,
+                    g2_m0_final,
                     code,
-                    cur_m0,
-                    prior=prior,
-                    blank_mask=blank_mask,
-                    rc_word_perm=rc_perm,
-                    tol=tol,
-                    max_iter=max_iter,
-                    ipf_fn=solver,
+                    orbit,
+                    blank_mask,
+                    m1_mask,
+                    m1_res,
+                    is_pal_both,
+                    rc_perm if is_pal_both else None,
+                    compute_se=True,
+                    fisher_m0=cur_fisher,
                 )
-            final_scan.delta_hat[row_i] = delta_hat
-            final_scan.delta_is_boundary[row_i] = delta_is_boundary
-            final_scan.se_delta[row_i] = se_delta
-            final_scan.g2_1[row_i] = signed_g2_1
-            final_scan.p_value[row_i] = _chi2_1df_sf(abs(signed_g2_1))
-            final_scan.test_kind[row_i] = "T2a"
+                final_scan.delta_hat[row_i] = delta_hat
+                final_scan.delta_is_boundary[row_i] = delta_is_boundary
+                final_scan.se_delta[row_i] = se_delta
+                final_scan.g2_1[row_i] = signed_g2_1
+                final_scan.p_value[row_i] = _chi2_1df_sf(abs(signed_g2_1))
+                final_scan.test_kind[row_i] = "T2a"
 
     # Overlay recorded pre-blank statistics for all peeled words.
     for row_i, rec in peeled_records.items():

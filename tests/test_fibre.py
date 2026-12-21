@@ -500,6 +500,88 @@ def test_extreme_large_n_stability_near_null_and_deep_tail() -> None:
     assert res_d3["p_min_tarone"] <= res_d3["p_value"] + 1e-15
 
 
+def test_mixed_tiny_and_huge_deep_tail_precision() -> None:
+    """Regression for [MINOR-3]: mixed tiny (<30) and huge (10^9) counts retain full precision."""
+    from decimal import Decimal, localcontext
+
+    def _decimal_exact_fibre(tbl: np.ndarray, t_mode_hint: int) -> tuple[float, float]:
+        """Exact 60-digit Decimal oracle anchored near t_mode (avoids O(10^9) full-fibre loops)."""
+        d = tbl.ndim
+        indices = list(itertools.product((0, 1), repeat=d))
+        signs = [1 if ((d - sum(idx)) % 2 == 0) else -1 for idx in indices]
+        vals = [int(tbl[idx]) for idx in indices]
+        t_min = max(-v for v, s in zip(vals, signs) if s == 1)
+        t_max = min(v for v, s in zip(vals, signs) if s == -1)
+
+        def step_log_r(t: int) -> Decimal:
+            acc = Decimal(0)
+            for v, s in zip(vals, signs):
+                if s == -1:
+                    acc += Decimal(v - t).ln()
+                else:
+                    acc -= Decimal(v + t + 1).ln()
+            return acc
+
+        with localcontext() as ctx:
+            ctx.prec = 60
+            # First reach t = 0 from t_mode_hint so we know obs_dlw accurately
+            dlw_map: dict[int, Decimal] = {t_mode_hint: Decimal(0)}
+            cur = Decimal(0)
+            t = t_mode_hint
+            while t < 0:
+                cur += step_log_r(t)
+                t += 1
+                dlw_map[t] = cur
+            cur = Decimal(0)
+            t = t_mode_hint
+            while t > 0:
+                cur -= step_log_r(t - 1)
+                t -= 1
+                dlw_map[t] = cur
+            obs_dlw = dlw_map[0]
+            tail_cutoff = min(Decimal("-100"), obs_dlw - Decimal("60"))
+
+            # Now expand both sides until well below tail_cutoff
+            t = max(dlw_map)
+            cur = dlw_map[t]
+            while t < t_max and cur >= tail_cutoff:
+                cur += step_log_r(t)
+                t += 1
+                dlw_map[t] = cur
+            t = min(dlw_map)
+            cur = dlw_map[t]
+            while t > t_min and cur >= tail_cutoff:
+                cur -= step_log_r(t - 1)
+                t -= 1
+                dlw_map[t] = cur
+            max_dlw = max(dlw_map.values())
+            ws = {k: (x - max_dlw).exp() for k, x in dlw_map.items()}
+            z = sum(ws.values())
+            obs_dlw = dlw_map[0]
+            log_p_obs = float((obs_dlw - max_dlw) - z.ln())
+            p_two = float(
+                sum(w for k, w in ws.items() if dlw_map[k] <= obs_dlw + Decimal("1e-12")) / z
+            )
+            return p_two, log_p_obs
+
+    mixed_tables = [
+        # Verifier-p1 exact adversarial case and its row/col permutations (width 502):
+        np.array([[10**9, 2 * 10**9], [2, 500]], dtype=np.int64),
+        np.array([[10**9, 2], [2 * 10**9, 500]], dtype=np.int64),
+        # Unpaired huge-pos + tiny-neg (tests single-cell Stirling + tiny LUT, width 102):
+        np.array([[10**9, 2], [3, 100]], dtype=np.int64),
+        # Mixed tiny (<30) and 10^9 counts at d = 3 (2^3 table, width 12):
+        np.array([[[2 * 10**9, 10**9], [500, 2]], [[10, 10**8], [10**8, 300]]], dtype=np.int64),
+    ]
+    for tbl in mixed_tables:
+        res_py = exact_fibre_1d(tbl, alternative="two-sided", two_sided_method="minlike", use_cpp=False)
+        p_ref, log_p_ref = _decimal_exact_fibre(tbl, int(res_py["t_mode"]))
+        assert math.isclose(res_py["log_p_obs"], log_p_ref, rel_tol=1e-12, abs_tol=1e-12)
+        if p_ref > 1e-300:
+            assert math.isclose(res_py["p_value"], p_ref, rel_tol=1e-12, abs_tol=1e-300)
+        assert res_py["p_min_tarone"] <= res_py["p_value"] + 1e-15
+
+
 # ---------------------------------------------------------------------------
 # 7. Tarone p_min_tarone <= p_value invariant across 500 random tables + tightness
 # ---------------------------------------------------------------------------

@@ -545,3 +545,34 @@ def test_ipf_cpp_vs_numpy_parity() -> None:
     assert np.allclose(e_py, e_cpp, rtol=1e-11, atol=1e-11)
     assert np.allclose(x_py, x_cpp, rtol=1e-11, atol=1e-11)
     assert np.all(np.abs(n_py - n_cpp) <= 1)
+
+
+def test_ipf_compute_diagnostics_false_fast_path() -> None:
+    rng = np.random.default_rng(808)
+    counts = rng.integers(10, 150, size=(4, 4, 4, 4)).astype(np.float64)
+    prior = np.exp(rng.normal(0.0, 0.3, size=(4, 4, 4, 4)))
+    prior /= prior.sum()
+    mask = np.ones((4, 4, 4, 4), dtype=bool)
+    mask[0, 1, 2, 3] = False
+    mask[3, 2, 1, 0] = False
+
+    r_full = ipf(counts, prior=prior, mask=mask, tol=1e-10, compute_diagnostics=True)
+    r_fast = ipf(counts, prior=prior, mask=mask, tol=1e-10, compute_diagnostics=False)
+
+    assert r_fast.converged == r_full.converged
+    assert r_fast.n_iter == r_full.n_iter
+    assert r_fast.has_boundary_zeros == r_full.has_boundary_zeros
+    assert r_fast.effective_df == r_full.effective_df
+    assert r_fast.disconnected is False
+    assert r_fast.top_u_diff is None
+    assert np.array_equal(r_fast.expected, r_full.expected)
+    assert np.array_equal(r_fast.extrapolated_expected, r_full.extrapolated_expected)
+
+    # On an unblanked table with prior, compute_diagnostics=True populates top_u_diff
+    # while compute_diagnostics=False leaves it None.
+    r_u_full = ipf(counts, prior=prior, tol=1e-10, compute_diagnostics=True)
+    r_u_fast = ipf(counts, prior=prior, tol=1e-10, compute_diagnostics=False)
+    assert r_u_full.top_u_diff is not None and r_u_full.top_u_diff < 1e-11
+    assert r_u_fast.top_u_diff is None
+    assert np.array_equal(r_u_fast.expected, r_u_full.expected)
+

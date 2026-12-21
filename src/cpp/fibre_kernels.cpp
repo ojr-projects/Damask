@@ -53,6 +53,14 @@ inline double stirling_rem(double x) noexcept {
     return inv * ((1.0 / 12.0) + inv2 * ((-1.0 / 360.0) + inv2 * ((1.0 / 1260.0) - inv2 / 1680.0)));
 }
 
+// Cancellation-free evaluation of lgamma(b) - lgamma(b + d) for min(b, b + d) >= 30.
+inline double lgamma_neg_diff_stirling(double b, double d) noexcept {
+    const double a = b + d;
+    const double u = d / b;
+    return -(d * std::log(b) + b * log1p_minus_x(u) + (d - 0.5) * std::log1p(u) +
+             (stirling_rem(a) - stirling_rem(b)));
+}
+
 inline void kahan_add(double& sum, double& comp, double val) noexcept {
     const double y = val - comp;
     const double t = sum + y;
@@ -98,19 +106,19 @@ struct FibreSolver {
     }
 
     // Cancellation-free log w(t) - log w(t_ref) for arbitrary t in [t_min, t_max].
+    // Assumes pos[0..half-1] and neg[0..half-1] are sorted ascending so matching
+    // scales pair cleanly even on mixed tiny (<30) and huge (10^9) count tables.
     double delta_lw_direct(std::int64_t t, std::int64_t t_ref) const noexcept {
         const std::int64_t dt_i = t - t_ref;
         if (dt_i == 0) {
             return 0.0;
         }
-        std::int64_t min_arg = std::numeric_limits<std::int64_t>::max();
         std::int64_t max_arg = 0;
         for (int k = 0; k < half; ++k) {
             const std::int64_t bp = pos[k] + t_ref + 1;
             const std::int64_t ap = pos[k] + t + 1;
             const std::int64_t bn = neg[k] - t_ref + 1;
             const std::int64_t an = neg[k] - t + 1;
-            min_arg = std::min({min_arg, bp, ap, bn, an});
             max_arg = std::max({max_arg, bp, ap, bn, an});
         }
 
@@ -126,37 +134,48 @@ struct FibreSolver {
             return s;
         }
 
-        // Paired Stirling difference when every cell argument >= 30:
-        // eliminates O(N log N) lgamma cancellation even at N = 10^10.
-        if (min_arg >= 30) {
-            const double dt = static_cast<double>(dt_i);
-            double lin = 0.0;
-            double rest = 0.0;
-            for (int k = 0; k < half; ++k) {
-                const double bp = static_cast<double>(pos[k] + t_ref + 1);
-                const double bn = static_cast<double>(neg[k] - t_ref + 1);
-                const double ap = bp + dt;
-                const double an = bn - dt;
-                lin += std::log(bn / bp);
-                const double up = dt / bp;
-                const double un = -dt / bn;
-                rest -= (bp * log1p_minus_x(up) + (dt - 0.5) * std::log1p(up) +
-                         (stirling_rem(ap) - stirling_rem(bp)));
-                rest -= (bn * log1p_minus_x(un) + (-dt - 0.5) * std::log1p(un) +
-                         (stirling_rem(an) - stirling_rem(bn)));
-            }
-            return dt * lin + rest;
-        }
-
-        // Mixed-scale fallback: LUT for n <= kLgammaLutMax, std::lgamma above.
+        // Per-pair / per-cell Stirling difference: pairs with min >= 30 use paired
+        // Stirling (cancelling dt * log(bn/bp)), single huge cells with min >= 30 use
+        // per-cell Stirling, and small cells (< 30) use exact lgamma LUT / fallback.
+        const double dt = static_cast<double>(dt_i);
         double s = 0.0;
         for (int k = 0; k < half; ++k) {
             const std::int64_t p_ref = pos[k] + t_ref;
             const std::int64_t p_cur = pos[k] + t;
             const std::int64_t n_ref = neg[k] - t_ref;
             const std::int64_t n_cur = neg[k] - t;
-            s += (lgamma_n_plus_1(p_ref, lgamma_lut) - lgamma_n_plus_1(p_cur, lgamma_lut)) +
-                 (lgamma_n_plus_1(n_ref, lgamma_lut) - lgamma_n_plus_1(n_cur, lgamma_lut));
+            const std::int64_t bp_i = p_ref + 1;
+            const std::int64_t ap_i = p_cur + 1;
+            const std::int64_t bn_i = n_ref + 1;
+            const std::int64_t an_i = n_cur + 1;
+
+            const bool pos_stirling = (std::min(bp_i, ap_i) >= 30);
+            const bool neg_stirling = (std::min(bn_i, an_i) >= 30);
+
+            if (pos_stirling && neg_stirling) {
+                const double bp = static_cast<double>(bp_i);
+                const double bn = static_cast<double>(bn_i);
+                const double ap = static_cast<double>(ap_i);
+                const double an = static_cast<double>(an_i);
+                const double up = dt / bp;
+                const double un = -dt / bn;
+                s += dt * std::log(bn / bp);
+                s -= (bp * log1p_minus_x(up) + (dt - 0.5) * std::log1p(up) +
+                      (stirling_rem(ap) - stirling_rem(bp)));
+                s -= (bn * log1p_minus_x(un) + (-dt - 0.5) * std::log1p(un) +
+                      (stirling_rem(an) - stirling_rem(bn)));
+            } else {
+                if (pos_stirling) {
+                    s += lgamma_neg_diff_stirling(static_cast<double>(bp_i), dt);
+                } else {
+                    s += lgamma_n_plus_1(p_ref, lgamma_lut) - lgamma_n_plus_1(p_cur, lgamma_lut);
+                }
+                if (neg_stirling) {
+                    s += lgamma_neg_diff_stirling(static_cast<double>(bn_i), -dt);
+                } else {
+                    s += lgamma_n_plus_1(n_ref, lgamma_lut) - lgamma_n_plus_1(n_cur, lgamma_lut);
+                }
+            }
         }
         return s;
     }
@@ -315,8 +334,6 @@ struct FibreSolver {
 
         int p_idx = 0;
         int n_idx = 0;
-        std::int64_t min_pos = std::numeric_limits<std::int64_t>::max();
-        std::int64_t min_neg = std::numeric_limits<std::int64_t>::max();
 
         for (int idx = 0; idx < n_cells; ++idx) {
             const std::int64_t val = table_2r[idx];
@@ -326,15 +343,16 @@ struct FibreSolver {
             const int pc = std::popcount(static_cast<unsigned int>(idx));
             if ((pc & 1) == d_parity) {
                 pos[p_idx++] = val;
-                if (val < min_pos) min_pos = val;
             } else {
                 neg[n_idx++] = val;
-                if (val < min_neg) min_neg = val;
             }
         }
 
-        t_min = -min_pos;
-        t_max = min_neg;
+        std::sort(pos, pos + half);
+        std::sort(neg, neg + half);
+
+        t_min = -pos[0];
+        t_max = neg[0];
 
         // Degenerate 1-point fibre.
         if (t_min == t_max) {
