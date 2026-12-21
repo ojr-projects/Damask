@@ -195,3 +195,43 @@ def test_p3_m6_e4_composable_with_gc_cmh() -> None:
     res = pipeline.run_background_scan(corpus, cfg, masks=[m], calibration_mode="gc_cmh", n_strata=4)
     assert np.all(res.words.test_kind == "E4_GC_CMH")
     assert not np.any(res.rejected)
+
+
+def test_p3_c2_exact_symmetry_tie_acgc_acgg_flagged_aliased() -> None:
+    """S8 exact symmetry tie: equal ACGT+ACGA creates exact |G^2_1| tie on ACGC vs ACGG."""
+    mask = Mask((0, 1, 2, 3))
+    acgt = masks_mod.str_to_word_code("ACGT")
+    acga = masks_mod.str_to_word_code("ACGA")
+    acgc = masks_mod.str_to_word_code("ACGC")
+    acgg = masks_mod.str_to_word_code("ACGG")
+    obs = np.full((4, 4, 4, 4), 2000.0, dtype=np.float64)
+    obs[masks_mod.word_code_to_tuple(acgt, 4)] *= math.exp(1.0)
+    obs[masks_mod.word_code_to_tuple(acga, 4)] *= math.exp(1.0)
+    tbl = MaskCountTable(mask, obs, int(round(obs.sum())), int(round(obs.sum())), "single")
+
+    _, scan, _ = stats.scan_mask_with_peeling(tbl, peel_alpha=1e-4, max_peel=8, tol=1e-12)
+    r_c = int(np.flatnonzero(scan.word_code == acgc)[0])
+    r_g = int(np.flatnonzero(scan.word_code == acgg)[0])
+    assert scan.test_kind[r_c] == "T2a_aliased"
+    assert scan.test_kind[r_g] == "T2a_aliased"
+    assert scan.alias_group is not None
+    assert scan.alias_group[r_c] >= 0 and scan.alias_group[r_c] == scan.alias_group[r_g]
+    assert np.isnan(scan.p_value[r_c]) and np.isnan(scan.p_value[r_g])
+    assert np.isnan(scan.delta_hat[r_c]) and np.isnan(scan.delta_hat[r_g])
+
+
+def test_p3_c1_block_jackknife_leverage_guard_masks_nonidentifiable() -> None:
+    """S1 fix: direct block_jackknife_variance masks leverage <= 1e-10 cells as NaN."""
+    corpus, _, _ = synth.generate_markov(
+        20, 1000, order=1, dirichlet_alpha=0.1, seed=7601, strand_mode="single"
+    )
+    mask = Mask((0, 1, 2, 3))
+    tbl = counting.count_mask(corpus, mask)
+    blk = counting.count_mask_blocks(corpus, mask, block_unit="sequence", max_blocks=20)
+    m0 = ipf.ipf(tbl.counts)
+    fisher = stats.build_null_space_fisher(m0.expected, is_palindromic_both_strand=False)
+    t2b = stats.score_words_t2b(tbl, m0, fisher)
+    bv = calibration.block_jackknife_variance(tbl, blk, m0, fisher)
+    non_ident = t2b.test_kind == "non_identifiable"
+    assert np.all(np.isnan(bv.z_calibrated[non_ident]))
+    assert np.all(np.isnan(bv.p_calibrated[non_ident]))

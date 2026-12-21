@@ -3,12 +3,30 @@
   "status": "PASS",
   "seed": 20261227,
   "omp_num_threads": "3",
-  "runtime_sec": 97.07840522599872,
+  "runtime_sec": 94.98556667199591,
+  "gate_thresholds": {
+    "fwer_max_point_rate": 0.08,
+    "fwer_max_cp_lo_95": 0.05
+  },
+  "gates": {
+    "e1_iid_invariant_p_min_le_p": true,
+    "e1_cpg_invariant_p_min_le_p": true,
+    "e1_iid_pooled_holm_cp": true,
+    "e1_iid_pooled_tarone_holm_cp": true,
+    "e1_iid_pooled_bonferroni_tarone_cp": true,
+    "e1_iid_all_regimes_tarone_holm_cp": true,
+    "e2_sparse_raw_oracle_fail": true,
+    "e2_all_guarded_min5_holm_cp": true,
+    "e1_cpg_n5k_r3plus_tarone_holm_ci_ok": true,
+    "e1_cpg_n20k_tarone_matches_holm_no_excess": true
+  },
+  "failed_gates": [],
   "key_findings": [
-    "Tarone pruning regime map (max_span=6, M_raw=8400, r=2..5): large pruning in sparse/skewed regimes (uniform N=2k -> R/M=0.772; extreme-AT GC=19% N=2k -> 0.324, N=20k -> 0.759), while dense corpora saturate at R/M=1.000 (uniform N>=20k -> 1.000; GC=19% N=200k -> 0.993). At larger max_span=9 (M_raw=87936), GC=19% prunes to R/M=0.369 at N=5k and 0.635 at N=20k.",
-    "Exact E1 null FWER strictly controlled across all 4 regimes (n=30 reps, alpha=0.05): max empirical FWER = 0.033 across Holm, Tarone-Holm, and Bonferroni-Tarone (p_min <= p invariant passed 100% of replicates).",
-    "Asymptotic E2 T2b + Tarone (mode='asymptotic') empirical null FWER ranged [0.033, 0.167] (elevated on sparse 3k-5k nulls due to asymptotic tail breakdown), confirming exact E1 is required for strict Tarone FWER.",
-    "Planted-signal detection power gain (max_span=7, M_raw=21536, n=40 reps): Tarone-Holm matches or beats Holm across all 4 scenarios (power gain [+0.000, +0.050]), matching or exceeding Bonferroni-Tarone."
+    "Tarone family-size reduction (max_span=6, M_raw=8400, r=2..5): uniform N=2k -> R/M=0.772; extreme-AT GC=19% N=2k -> 0.324, N=20k -> 0.759; dense corpora saturate at R/M=1.000 (uniform N>=20k -> 1.000, GC=19% N=200k -> 0.993). At max_span=9 (M_raw=87936), GC=19% prunes to R/M=0.369 (N=5k) and 0.635 (N=20k).",
+    "Exact E1 (exact under the multinomial-window model; empirically calibrated on i.i.d. overlapping-window nulls, pooled n=800 reps across 4 regimes): Holm FWER=0.025 (20/800, 95% CP [0.015, 0.038]), Tarone-Holm FWER=0.029 (23/800, 95% CP [0.018, 0.043]); p_min <= p held on 100% of words.",
+    "Non-i.i.d. Markov-1 CpG-depleted null (P(G|C)=0.05, n=200 reps each; P3-M7): r=2 rejects 100% at both N (genuine CpG dinucleotide interaction). For r>=3 (4^r null holds): at N=5k, Tarone-Holm FWER=0.020 (4/200, 95% CP [0.005, 0.050]) vs Holm=0.020; at N=20k, genuine S4 2^3 CpG collapse leak emerges identically for Holm (0.230) and Tarone-Holm (0.230; r=3: 41/200, r=4: 2/200, r=5: 3/200).",
+    "Separated E2 sparse calibration (P3-C3; max_span=5, n=60/regime): raw E2 Holm (min_expected_cell=0.0, oracle-fail, no Tarone) blows up on sparse N=3k-5k to FWER=0.125 (15/120, 95% CP [0.072, 0.198]), whereas sparse-guarded E2 Holm (min_expected_cell=5.0, mask_nan) holds FWER=0.092 (11/120, 95% CP [0.047, 0.158]). Sparse inflation belongs to unguarded asymptotic E2, not to Tarone pruning.",
+    "Planted-signal power (descriptive, no tautological gate; P3-W8): despite substantial family-size reduction (R/M in [0.30, 0.88]), Tarone-Holm power gains over Holm are modest: [+0.000, +0.050] (0 to 2 extra detections out of 40 reps)."
   ],
   "section_7a_pruning_landscape": {
     "params": {
@@ -1455,26 +1473,25 @@
         }
       }
     },
-    "elapsed_sec": 5.063931162003428
+    "elapsed_sec": 5.333379293006146
   },
   "section_7b_null_fwer": {
     "params": {
-      "max_span": 6,
-      "orders": [
-        2,
-        3,
-        4,
-        5
-      ],
-      "n_masks": 30,
-      "n_words_raw": 8400,
-      "n_reps": 30,
+      "exact_e1_max_span": 6,
+      "exact_e1_n_masks": 30,
+      "exact_e1_n_words_raw": 8400,
+      "exact_e1_n_reps_per_regime": 200,
+      "e2_comparison_max_span": 5,
+      "e2_comparison_n_masks": 15,
+      "e2_comparison_n_reps_per_regime": 60,
       "alpha": 0.05,
-      "strand_mode": "single"
+      "strand_mode": "single",
+      "exactness_qualifier": "Exact under the multinomial-window model; empirically calibrated on i.i.d. overlapping-window nulls (DMK-S-d)."
     },
-    "regimes": {
+    "e1_exact_iid_regimes": {
       "sparse_uniform_N3k": {
         "n_bp": 3000,
+        "n_reps": 200,
         "base_probs": [
           0.25,
           0.25,
@@ -1482,19 +1499,36 @@
           0.25
         ],
         "family_size_raw": 8400,
-        "mean_family_size_tarone": 7927.033333333334,
-        "mean_tarone_R_denom": 7927.066666666667,
-        "mean_reduction_ratio_testable": 0.9436944444444445,
-        "mean_reduction_ratio_R_over_M": 0.9436984126984127,
+        "mean_family_size_tarone": 7943.65,
+        "mean_tarone_R_denom": 7943.66,
+        "mean_reduction_ratio_testable": 0.945672619047619,
+        "mean_reduction_ratio_R_over_M": 0.9456738095238095,
         "p_min_le_p_invariant_all_reps": true,
-        "e1_exact_empirical_fwer_holm": 0.03333333333333333,
-        "e1_exact_empirical_fwer_tarone_holm": 0.03333333333333333,
-        "e1_exact_empirical_fwer_bonferroni_tarone": 0.03333333333333333,
-        "e2_asymptotic_empirical_fwer_holm": 0.16666666666666666,
-        "e2_asymptotic_empirical_fwer_tarone_asym": 0.16666666666666666
+        "e1_exact_holm_ci": {
+          "k": 1,
+          "n": 200,
+          "rate": 0.005,
+          "cp_lo_95": 0.00012658102786701825,
+          "cp_hi_95": 0.02754189845720562
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 1,
+          "n": 200,
+          "rate": 0.005,
+          "cp_lo_95": 0.00012658102786701825,
+          "cp_hi_95": 0.02754189845720562
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 1,
+          "n": 200,
+          "rate": 0.005,
+          "cp_lo_95": 0.00012658102786701825,
+          "cp_hi_95": 0.02754189845720562
+        }
       },
       "sparse_extreme_AT_N5k_GC19": {
         "n_bp": 5000,
+        "n_reps": 200,
         "base_probs": [
           0.405,
           0.095,
@@ -1502,19 +1536,36 @@
           0.405
         ],
         "family_size_raw": 8400,
-        "mean_family_size_tarone": 4256.933333333333,
-        "mean_tarone_R_denom": 4256.966666666666,
-        "mean_reduction_ratio_testable": 0.5067777777777778,
-        "mean_reduction_ratio_R_over_M": 0.506781746031746,
+        "mean_family_size_tarone": 4268.745,
+        "mean_tarone_R_denom": 4268.785,
+        "mean_reduction_ratio_testable": 0.5081839285714286,
+        "mean_reduction_ratio_R_over_M": 0.5081886904761904,
         "p_min_le_p_invariant_all_reps": true,
-        "e1_exact_empirical_fwer_holm": 0.0,
-        "e1_exact_empirical_fwer_tarone_holm": 0.0,
-        "e1_exact_empirical_fwer_bonferroni_tarone": 0.0,
-        "e2_asymptotic_empirical_fwer_holm": 0.2,
-        "e2_asymptotic_empirical_fwer_tarone_asym": 0.1
+        "e1_exact_holm_ci": {
+          "k": 3,
+          "n": 200,
+          "rate": 0.015,
+          "cp_lo_95": 0.003104107621553509,
+          "cp_hi_95": 0.0432082819177126
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 6,
+          "n": 200,
+          "rate": 0.03,
+          "cp_lo_95": 0.011087455672254772,
+          "cp_hi_95": 0.064150626705027
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 6,
+          "n": 200,
+          "rate": 0.03,
+          "cp_lo_95": 0.011087455672254772,
+          "cp_hi_95": 0.064150626705027
+        }
       },
       "moderate_uniform_N20k": {
         "n_bp": 20000,
+        "n_reps": 200,
         "base_probs": [
           0.25,
           0.25,
@@ -1527,14 +1578,31 @@
         "mean_reduction_ratio_testable": 1.0,
         "mean_reduction_ratio_R_over_M": 1.0,
         "p_min_le_p_invariant_all_reps": true,
-        "e1_exact_empirical_fwer_holm": 0.03333333333333333,
-        "e1_exact_empirical_fwer_tarone_holm": 0.03333333333333333,
-        "e1_exact_empirical_fwer_bonferroni_tarone": 0.03333333333333333,
-        "e2_asymptotic_empirical_fwer_holm": 0.06666666666666667,
-        "e2_asymptotic_empirical_fwer_tarone_asym": 0.06666666666666667
+        "e1_exact_holm_ci": {
+          "k": 6,
+          "n": 200,
+          "rate": 0.03,
+          "cp_lo_95": 0.011087455672254772,
+          "cp_hi_95": 0.064150626705027
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 6,
+          "n": 200,
+          "rate": 0.03,
+          "cp_lo_95": 0.011087455672254772,
+          "cp_hi_95": 0.064150626705027
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 6,
+          "n": 200,
+          "rate": 0.03,
+          "cp_lo_95": 0.011087455672254772,
+          "cp_hi_95": 0.064150626705027
+        }
       },
       "dense_skewed_N200k_GC25": {
         "n_bp": 200000,
+        "n_reps": 200,
         "base_probs": [
           0.375,
           0.125,
@@ -1547,14 +1615,372 @@
         "mean_reduction_ratio_testable": 1.0,
         "mean_reduction_ratio_R_over_M": 1.0,
         "p_min_le_p_invariant_all_reps": true,
-        "e1_exact_empirical_fwer_holm": 0.0,
-        "e1_exact_empirical_fwer_tarone_holm": 0.0,
-        "e1_exact_empirical_fwer_bonferroni_tarone": 0.0,
-        "e2_asymptotic_empirical_fwer_holm": 0.03333333333333333,
-        "e2_asymptotic_empirical_fwer_tarone_asym": 0.03333333333333333
+        "e1_exact_holm_ci": {
+          "k": 10,
+          "n": 200,
+          "rate": 0.05,
+          "cp_lo_95": 0.024234165472108552,
+          "cp_hi_95": 0.09002753770135137
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 10,
+          "n": 200,
+          "rate": 0.05,
+          "cp_lo_95": 0.024234165472108552,
+          "cp_hi_95": 0.09002753770135137
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 10,
+          "n": 200,
+          "rate": 0.05,
+          "cp_lo_95": 0.024234165472108552,
+          "cp_hi_95": 0.09002753770135137
+        }
       }
     },
-    "elapsed_sec": 85.48446494100062
+    "e1_exact_iid_pooled": {
+      "e1_exact_holm_ci": {
+        "k": 20,
+        "n": 800,
+        "rate": 0.025,
+        "cp_lo_95": 0.015336005275369331,
+        "cp_hi_95": 0.03834735945193392
+      },
+      "e1_exact_tarone_holm_ci": {
+        "k": 23,
+        "n": 800,
+        "rate": 0.02875,
+        "cp_lo_95": 0.018310460288225937,
+        "cp_hi_95": 0.04282811999120291
+      },
+      "e1_exact_bonferroni_tarone_ci": {
+        "k": 23,
+        "n": 800,
+        "rate": 0.02875,
+        "cp_lo_95": 0.018310460288225937,
+        "cp_hi_95": 0.04282811999120291
+      }
+    },
+    "e1_exact_markov1_cpg_depleted": {
+      "markov1_cpg_depleted_N5k": {
+        "n_bp": 5000,
+        "n_reps": 200,
+        "p_cg": 0.05,
+        "family_size_raw": 8400,
+        "mean_family_size_tarone": 7421.665,
+        "mean_reduction_ratio_testable": 0.8835315476190476,
+        "mean_reduction_ratio_R_over_M": 0.8835333333333334,
+        "p_min_le_p_invariant_all_reps": true,
+        "e1_exact_holm_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_r3plus_holm_ci": {
+          "k": 4,
+          "n": 200,
+          "rate": 0.02,
+          "cp_lo_95": 0.0054755658795564485,
+          "cp_hi_95": 0.05041360908989629
+        },
+        "e1_exact_r3plus_tarone_holm_ci": {
+          "k": 4,
+          "n": 200,
+          "rate": 0.02,
+          "cp_lo_95": 0.0054755658795564485,
+          "cp_hi_95": 0.05041360908989629
+        },
+        "by_order_holm_ci": {
+          "2": {
+            "k": 200,
+            "n": 200,
+            "rate": 1.0,
+            "cp_lo_95": 0.9817246596448638,
+            "cp_hi_95": 1.0
+          },
+          "3": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          },
+          "4": {
+            "k": 0,
+            "n": 200,
+            "rate": 0.0,
+            "cp_lo_95": 0.0,
+            "cp_hi_95": 0.01827534035513624
+          },
+          "5": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          }
+        },
+        "by_order_tarone_holm_ci": {
+          "2": {
+            "k": 200,
+            "n": 200,
+            "rate": 1.0,
+            "cp_lo_95": 0.9817246596448638,
+            "cp_hi_95": 1.0
+          },
+          "3": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          },
+          "4": {
+            "k": 0,
+            "n": 200,
+            "rate": 0.0,
+            "cp_lo_95": 0.0,
+            "cp_hi_95": 0.01827534035513624
+          },
+          "5": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          }
+        },
+        "note": "r=2 directly detects the genuine CpG dinucleotide interaction; r>=3 reflects S4 2^r alphabet-collapse leak + overlapping windows (NOT a Tarone bug)."
+      },
+      "markov1_cpg_depleted_N20k": {
+        "n_bp": 20000,
+        "n_reps": 200,
+        "p_cg": 0.05,
+        "family_size_raw": 8400,
+        "mean_family_size_tarone": 8324.15,
+        "mean_reduction_ratio_testable": 0.9909702380952381,
+        "mean_reduction_ratio_R_over_M": 0.9909702380952381,
+        "p_min_le_p_invariant_all_reps": true,
+        "e1_exact_holm_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_tarone_holm_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_bonferroni_tarone_ci": {
+          "k": 200,
+          "n": 200,
+          "rate": 1.0,
+          "cp_lo_95": 0.9817246596448638,
+          "cp_hi_95": 1.0
+        },
+        "e1_exact_r3plus_holm_ci": {
+          "k": 46,
+          "n": 200,
+          "rate": 0.23,
+          "cp_lo_95": 0.1735808628015912,
+          "cp_hi_95": 0.29460639456598076
+        },
+        "e1_exact_r3plus_tarone_holm_ci": {
+          "k": 46,
+          "n": 200,
+          "rate": 0.23,
+          "cp_lo_95": 0.1735808628015912,
+          "cp_hi_95": 0.29460639456598076
+        },
+        "by_order_holm_ci": {
+          "2": {
+            "k": 200,
+            "n": 200,
+            "rate": 1.0,
+            "cp_lo_95": 0.9817246596448638,
+            "cp_hi_95": 1.0
+          },
+          "3": {
+            "k": 41,
+            "n": 200,
+            "rate": 0.205,
+            "cp_lo_95": 0.15131057199551948,
+            "cp_hi_95": 0.26765392078528516
+          },
+          "4": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          },
+          "5": {
+            "k": 3,
+            "n": 200,
+            "rate": 0.015,
+            "cp_lo_95": 0.003104107621553509,
+            "cp_hi_95": 0.0432082819177126
+          }
+        },
+        "by_order_tarone_holm_ci": {
+          "2": {
+            "k": 200,
+            "n": 200,
+            "rate": 1.0,
+            "cp_lo_95": 0.9817246596448638,
+            "cp_hi_95": 1.0
+          },
+          "3": {
+            "k": 41,
+            "n": 200,
+            "rate": 0.205,
+            "cp_lo_95": 0.15131057199551948,
+            "cp_hi_95": 0.26765392078528516
+          },
+          "4": {
+            "k": 2,
+            "n": 200,
+            "rate": 0.01,
+            "cp_lo_95": 0.0012133490137360304,
+            "cp_hi_95": 0.035654668397239776
+          },
+          "5": {
+            "k": 3,
+            "n": 200,
+            "rate": 0.015,
+            "cp_lo_95": 0.003104107621553509,
+            "cp_hi_95": 0.0432082819177126
+          }
+        },
+        "note": "r=2 directly detects the genuine CpG dinucleotide interaction; r>=3 reflects S4 2^r alphabet-collapse leak + overlapping windows (NOT a Tarone bug)."
+      }
+    },
+    "e2_asymptotic_raw_vs_guarded_holm": {
+      "sparse_uniform_N3k": {
+        "n_bp": 3000,
+        "n_reps": 60,
+        "max_span": 5,
+        "raw_e2_holm_oracle_fail_ci": {
+          "k": 4,
+          "n": 60,
+          "rate": 0.06666666666666667,
+          "cp_lo_95": 0.018461777575881508,
+          "cp_hi_95": 0.1619867551977289
+        },
+        "guarded_e2_min5_holm_ci": {
+          "k": 5,
+          "n": 60,
+          "rate": 0.08333333333333333,
+          "cp_lo_95": 0.027613310337426394,
+          "cp_hi_95": 0.18385778337658576
+        },
+        "mean_masked_sparse_words": 1026.5666666666666
+      },
+      "sparse_extreme_AT_N5k_GC19": {
+        "n_bp": 5000,
+        "n_reps": 60,
+        "max_span": 5,
+        "raw_e2_holm_oracle_fail_ci": {
+          "k": 11,
+          "n": 60,
+          "rate": 0.18333333333333332,
+          "cp_lo_95": 0.0952358229165638,
+          "cp_hi_95": 0.3043960547407762
+        },
+        "guarded_e2_min5_holm_ci": {
+          "k": 6,
+          "n": 60,
+          "rate": 0.1,
+          "cp_lo_95": 0.03759126910856603,
+          "cp_hi_95": 0.20505773670806393
+        },
+        "mean_masked_sparse_words": 813.2
+      },
+      "moderate_uniform_N20k": {
+        "n_bp": 20000,
+        "n_reps": 60,
+        "max_span": 5,
+        "raw_e2_holm_oracle_fail_ci": {
+          "k": 3,
+          "n": 60,
+          "rate": 0.05,
+          "cp_lo_95": 0.010432329644348225,
+          "cp_hi_95": 0.13924324672107277
+        },
+        "guarded_e2_min5_holm_ci": {
+          "k": 3,
+          "n": 60,
+          "rate": 0.05,
+          "cp_lo_95": 0.010432329644348225,
+          "cp_hi_95": 0.13924324672107277
+        },
+        "mean_masked_sparse_words": 0.0
+      },
+      "dense_skewed_N200k_GC25": {
+        "n_bp": 200000,
+        "n_reps": 60,
+        "max_span": 5,
+        "raw_e2_holm_oracle_fail_ci": {
+          "k": 5,
+          "n": 60,
+          "rate": 0.08333333333333333,
+          "cp_lo_95": 0.027613310337426394,
+          "cp_hi_95": 0.18385778337658576
+        },
+        "guarded_e2_min5_holm_ci": {
+          "k": 5,
+          "n": 60,
+          "rate": 0.08333333333333333,
+          "cp_lo_95": 0.027613310337426394,
+          "cp_hi_95": 0.18385778337658576
+        },
+        "mean_masked_sparse_words": 8.766666666666667
+      }
+    },
+    "e2_pooled_summary": {
+      "sparse_raw_e2_holm_oracle_fail_ci": {
+        "k": 15,
+        "n": 120,
+        "rate": 0.125,
+        "cp_lo_95": 0.07167967688875214,
+        "cp_hi_95": 0.19777641035182564
+      },
+      "sparse_guarded_e2_min5_holm_ci": {
+        "k": 11,
+        "n": 120,
+        "rate": 0.09166666666666666,
+        "cp_lo_95": 0.046652269655248525,
+        "cp_hi_95": 0.15809854119583328
+      },
+      "all_guarded_e2_min5_holm_ci": {
+        "k": 19,
+        "n": 240,
+        "rate": 0.07916666666666666,
+        "cp_lo_95": 0.04833521743308206,
+        "cp_hi_95": 0.12086885102451878
+      }
+    },
+    "elapsed_sec": 82.59893133900187
   },
   "section_7c_power_gain": {
     "params": {
@@ -1596,6 +2022,7 @@
         "power_holm": 0.8,
         "power_tarone_holm": 0.85,
         "power_bonferroni_tarone": 0.85,
+        "extra_detections_tarone_holm": 2,
         "power_gain_tarone_holm": 0.04999999999999993,
         "power_gain_bonferroni_tarone": 0.04999999999999993
       },
@@ -1623,6 +2050,7 @@
         "power_holm": 0.875,
         "power_tarone_holm": 0.9,
         "power_bonferroni_tarone": 0.9,
+        "extra_detections_tarone_holm": 1,
         "power_gain_tarone_holm": 0.025000000000000022,
         "power_gain_bonferroni_tarone": 0.025000000000000022
       },
@@ -1650,6 +2078,7 @@
         "power_holm": 0.8,
         "power_tarone_holm": 0.85,
         "power_bonferroni_tarone": 0.85,
+        "extra_detections_tarone_holm": 2,
         "power_gain_tarone_holm": 0.04999999999999993,
         "power_gain_bonferroni_tarone": 0.04999999999999993
       },
@@ -1678,10 +2107,11 @@
         "power_holm": 0.45,
         "power_tarone_holm": 0.45,
         "power_bonferroni_tarone": 0.45,
+        "extra_detections_tarone_holm": 0,
         "power_gain_tarone_holm": 0.0,
         "power_gain_bonferroni_tarone": 0.0
       }
     },
-    "elapsed_sec": 6.529823300996213
+    "elapsed_sec": 7.053098402000614
   }
 }

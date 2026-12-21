@@ -328,7 +328,10 @@ def block_jackknife_variance(
         var_emp[fisher.active_mask] = c_w * np.einsum("ij,ij->i", r_mat, r_mat)
 
     design_effect = np.ones(n_cells, dtype=np.float64)
-    pos_nom = fisher.active_mask & (var_nom > 0.0)
+    pos_exp = fisher.active_mask & (exp_flat > 0.0)
+    lev = np.zeros(n_cells, dtype=np.float64)
+    lev[pos_exp] = var_nom[pos_exp] / exp_flat[pos_exp]
+    pos_nom = pos_exp & (var_nom > 0.0) & (lev > _LEVERAGE_GUARD)
     design_effect[pos_nom] = var_emp[pos_nom] / var_nom[pos_nom]
 
     df_t = max(float(eff_blocks) - 1.0, 1.0)

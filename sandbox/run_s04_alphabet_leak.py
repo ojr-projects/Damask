@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 """Experiment S4: Alphabet-collapse leak (E1 2^r vs E2 4^r).
 
-Compares the collapsed 2^r own-sub-word test (E1, Proposal §4.4) against the
-full 4^r table test (E2) across:
-  1. Synthetic CpG-depleted (cpg_factor=0.25) corpora across N in 50k..2M
-     (exact 4^r null for all r >= 3).
-  2. Synthetic codon-structured corpora across N in 50k..2M.
-  3. Real human 5'SS windows (chr7_chr9_5ss_L40.tsv.gz; all windows and
-     y==0 decoy subset).
-  4. Real first 10 Mbp slice of D. rerio chr1 (streamed line-by-line).
-  5. Real non-CpG-depleted control S. cerevisiae R64-1-1 (nuclear I..XVI).
-
-Quantifies |u_2r - delta_4r| (overall and on E1-only discordant rejections),
-exact noise-free pure lower-order leak |u_2r(m0_4r)|, implied N for |z| = 5.3,
-and leak absorption under minimum-effect thresholds delta_0 in {0.05, 0.10, 0.15}.
+Remediated for Phase 3 interim audit (P3-M3, P3-W7, DMK-D-a, DMK-S-f..j):
+  - Empirical PASS gate that can genuinely FAIL (synthetic CpG E2 Holm rej == 0
+    across all N, strict E1-only (p_E2 >= 0.05) growing with N, real D. rerio
+    1..10 Mbp subsample sweep showing plug-in pure leak & strict discordance,
+    real E. coli CDS corpus finite & leaking, Proposal Check A1 reproduced).
+  - Real E. coli K-12 MG1655 CDS corpus extracted read-only from GFF3 + FNA.
+  - Real D. rerio chr1 subsample sweep at {1, 2, 5, 10} Mbp.
+  - Human 5'SS windows accurately labeled as "GT-anchored 5'SS splice windows
+    (not genomic background)" with exact duplicate count and GT@pos20 fraction
+    measured directly from the file.
+  - Reports e1_only_strict_p2_ge_005 alongside total discordant counts, calls
+    u_2r(m0_4r) "plug-in pure leak", reports delta_0 absorption as exact
+    fractions/counts, and frames leak as generic at Mbp scale (incl. yeast).
 """
 
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import math
 import os
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -43,13 +43,17 @@ SEED = 202604
 Z_FWER = 5.3
 DELTA0_GRID = (0.05, 0.10, 0.15)
 N_SWEEP = (50_000, 200_000, 500_000, 1_000_000, 2_000_000)
+DRERIO_SUBSAMPLE_BP = (1_000_000, 2_000_000, 5_000_000, 10_000_000)
 
 DATA_5SS = Path("/home/oliver/code/WEFT/data/spliceai_bench/chr7_chr9_5ss_L40.tsv.gz")
 DATA_DRERIO = Path("/home/oliver/code/dl_data/Danio_rerio.GRCz11.dna.toplevel.fa")
 DATA_SCER = Path("/home/oliver/code/dl_data/Saccharomyces_cerevisiae.R64-1-1.dna.toplevel.fa")
+DATA_ECOLI_FNA = Path("/home/oliver/code/geno_data/Escherichia_coli_str_K-12_substr._MG1655.fna")
+DATA_ECOLI_GFF = Path("/home/oliver/code/geno_data/Escherichia_coli_str_K-12_substr._MG1655.gff")
 OUT_PATH = Path("/home/oliver/code/Damask/sandbox/results/s04_alphabet_leak.json")
 
-# Representative contiguous & gapped masks for r=3 and r=4 (single-strand exact E1)
+_RC_TRANS = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+
 MASKS_R34: tuple[Mask, ...] = (
     Mask((0, 1, 2)),
     Mask((0, 1, 3)),
@@ -126,7 +130,6 @@ def _corpus_stats(corpus: Corpus) -> dict[str, Any]:
     n_c = int(np.count_nonzero(bases == BASE_C))
     n_g = int(np.count_nonzero(bases == BASE_G))
     gc_frac = float(n_c + n_g) / float(n_valid)
-    # Empirical CpG O/E from contiguous dinucleotide counts (single strand)
     c_single = Corpus(
         concat_bases=corpus.concat_bases,
         offsets=corpus.offsets,
@@ -151,7 +154,7 @@ def _corpus_stats(corpus: Corpus) -> dict[str, Any]:
     }
 
 
-def _load_5ss_corpora(path: Path) -> tuple[Corpus, Corpus, dict[str, int]]:
+def _load_5ss_corpora(path: Path) -> tuple[Corpus, Corpus, dict[str, Any]]:
     all_seqs: list[str] = []
     decoy_seqs: list[str] = []
     n_pos = 0
@@ -164,7 +167,7 @@ def _load_5ss_corpora(path: Path) -> tuple[Corpus, Corpus, dict[str, int]]:
             if not line.strip():
                 continue
             parts = line.rstrip("\r\n").split("\t")
-            seq = parts[seq_idx]
+            seq = parts[seq_idx].upper()
             y_val = parts[y_idx]
             all_seqs.append(seq)
             if y_val == "1":
@@ -172,13 +175,24 @@ def _load_5ss_corpora(path: Path) -> tuple[Corpus, Corpus, dict[str, int]]:
             else:
                 n_neg += 1
                 decoy_seqs.append(seq)
+    n_unique = len(set(all_seqs))
+    n_gt_pos20 = sum(1 for s in all_seqs if len(s) >= 22 and s[20:22] == "GT")
     c_all = io.corpus_from_sequences(all_seqs, strand_mode="single", lowercase_policy="upper")
     c_decoy = io.corpus_from_sequences(decoy_seqs, strand_mode="single", lowercase_policy="upper")
-    return c_all, c_decoy, {"n_total": len(all_seqs), "n_y1_true": n_pos, "n_y0_decoy": n_neg}
+    meta = {
+        "n_total": len(all_seqs),
+        "n_unique": n_unique,
+        "n_exact_duplicates": len(all_seqs) - n_unique,
+        "n_y1_true": n_pos,
+        "n_y0_decoy": n_neg,
+        "n_gt_at_pos20": n_gt_pos20,
+        "frac_gt_at_pos20": round(float(n_gt_pos20) / max(1, len(all_seqs)), 6),
+        "context_label": "GT-anchored 5'SS splice windows (not genomic background)",
+    }
+    return c_all, c_decoy, meta
 
 
-def _load_drerio_chr1_slice(path: Path, max_bases: int = 10_000_000) -> tuple[Corpus, str]:
-    """Stream strictly the first max_bases of the first chromosome without loading 1.6 GB."""
+def _load_drerio_chr1_slice(path: Path, max_bases: int = 10_000_000) -> tuple[str, str]:
     chunks: list[str] = []
     collected = 0
     contig_id = "chr1"
@@ -205,18 +219,10 @@ def _load_drerio_chr1_slice(path: Path, max_bases: int = 10_000_000) -> tuple[Co
                 break
             chunks.append(line)
             collected += len(line)
-    seq_str = "".join(chunks)
-    corpus = io.corpus_from_sequences(
-        [seq_str],
-        seq_ids=[f"drerio_{contig_id}_0_{len(seq_str)}"],
-        strand_mode="single",
-        lowercase_policy="upper",
-    )
-    return corpus, contig_id
+    return "".join(chunks), contig_id
 
 
 def _load_scer_nuclear(path: Path) -> tuple[Corpus, list[str]]:
-    """Load S. cerevisiae R64-1-1 nuclear chromosomes I..XVI (excluding Mito)."""
     full = io.load_corpus(path, strand_mode="single", lowercase_policy="upper")
     nuc_idx = [i for i, sid in enumerate(full.seq_ids) if sid.lower() != "mito"]
     excluded = [sid for sid in full.seq_ids if sid.lower() == "mito"]
@@ -224,6 +230,76 @@ def _load_scer_nuclear(path: Path) -> tuple[Corpus, list[str]]:
     ids = [full.seq_ids[i] for i in nuc_idx]
     nuc = io.corpus_from_sequences(seqs, seq_ids=ids, strand_mode="single")
     return nuc, excluded
+
+
+def _load_ecoli_cds_corpus(fna_path: Path, gff_path: Path) -> tuple[Corpus, dict[str, Any]]:
+    """Extract real 5'->3' CDS sequences from E. coli K-12 MG1655 FNA + GFF3 (read-only)."""
+    chrom_seqs: dict[str, list[str]] = {}
+    cur_id: str | None = None
+    with open(fna_path, "rt", encoding="ascii", errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith(">"):
+                cur_id = line[1:].split()[0]
+                chrom_seqs[cur_id] = []
+            elif cur_id is not None:
+                chrom_seqs[cur_id].append(line.upper())
+    chroms = {k: "".join(v) for k, v in chrom_seqs.items()}
+
+    cds_parts: dict[str, tuple[str, str, list[tuple[int, int]]]] = {}
+    n_skipped_pseudo = 0
+    n_raw_cds_lines = 0
+    with open(gff_path, "rt", encoding="ascii", errors="replace") as fh:
+        for raw in fh:
+            if not raw or raw.startswith("#"):
+                continue
+            cols = raw.rstrip("\r\n").split("\t")
+            if len(cols) < 9 or cols[2] != "CDS":
+                continue
+            n_raw_cds_lines += 1
+            attrs = cols[8]
+            if "pseudo=true" in attrs:
+                n_skipped_pseudo += 1
+                continue
+            seqid = cols[0]
+            start = int(cols[3])
+            end = int(cols[4])
+            strand = cols[6]
+            cid = f"{seqid}:{start}:{end}:{strand}"
+            for kv in attrs.split(";"):
+                if kv.startswith("ID="):
+                    cid = kv[3:]
+                    break
+            if cid not in cds_parts:
+                cds_parts[cid] = (seqid, strand, [])
+            cds_parts[cid][2].append((start, end))
+
+    seqs: list[str] = []
+    ids: list[str] = []
+    for cid, (seqid, strand, intervals) in cds_parts.items():
+        if seqid not in chroms:
+            continue
+        genome = chroms[seqid]
+        intervals.sort(key=lambda x: x[0])
+        frag = "".join(genome[s - 1 : e] for s, e in intervals)
+        if strand == "-":
+            frag = frag.translate(_RC_TRANS)[::-1]
+        if len(frag) >= 5:
+            seqs.append(frag)
+            ids.append(cid)
+
+    corp = io.corpus_from_sequences(seqs, seq_ids=ids, strand_mode="single", lowercase_policy="upper")
+    meta = {
+        "fna_path": str(fna_path),
+        "gff_path": str(gff_path),
+        "n_raw_cds_lines": n_raw_cds_lines,
+        "n_skipped_pseudo": n_skipped_pseudo,
+        "n_cds_extracted": len(seqs),
+        "total_cds_bases": int(corp.total_bases),
+    }
+    return corp, meta
 
 
 def _compare_e1_vs_e2(
@@ -253,6 +329,8 @@ def _compare_e1_vs_e2(
         strand_mode=strand_mode,  # type: ignore[arg-type]
         t2a_screen_z=0.0,
         ipf_tol=1e-10,
+        sparse_policy="none",
+        min_expected_cell=0.0,
         seed=SEED,
     )
 
@@ -288,7 +366,7 @@ def _compare_e1_vs_e2(
     e2_only = rej_e2 & (~rej_e1)
     both_rej = rej_e1 & rej_e2
 
-    # Compute exact pure lower-order leak u_2r(m0_4r) and implied N for |z| = 5.3
+    # Plug-in pure lower-order leak u_2r(m0_4r) and approximate implied N for |z| = 5.3
     u_leak = np.empty(n_words, dtype=np.float64)
     n_needed_leak_z53 = np.full(n_words, np.inf, dtype=np.float64)
     n_needed_diff_z53 = np.full(n_words, np.inf, dtype=np.float64)
@@ -318,7 +396,6 @@ def _compare_e1_vs_e2(
     abs_diff = np.abs(u_2r - delta_4r)
     abs_u_leak = np.abs(u_leak)
 
-    # Per-order breakdown
     by_order: dict[str, Any] = {}
     for r in orders:
         rmask = w1.order == r
@@ -331,13 +408,12 @@ def _compare_e1_vs_e2(
             "n_rej_e2_holm": int(np.count_nonzero(rmask & rej_e2)),
             "n_e1_only_holm": int(np.count_nonzero(r_e1_only)),
             "n_e1_only_strict_p2_ge_005": int(np.count_nonzero(rmask & e1_only_strict)),
-            "abs_diff_u2r_minus_delta4r": _quantiles_summary(abs_diff[r_valid]),
-            "abs_diff_e1_only": _quantiles_summary(abs_diff[r_e1_only & valid_both]),
-            "pure_leak_abs_u2r_m0": _quantiles_summary(abs_u_leak[rmask]),
-            "implied_N_z53_from_pure_leak": _n_needed_summary(n_needed_leak_z53[rmask]),
+            "abs_diff_proxy_u2r_minus_delta4r": _quantiles_summary(abs_diff[r_valid]),
+            "abs_diff_proxy_e1_only": _quantiles_summary(abs_diff[r_e1_only & valid_both]),
+            "plugin_pure_leak_abs_u2r_m0": _quantiles_summary(abs_u_leak[rmask]),
+            "implied_N_z53_from_plugin_pure_leak": _n_needed_summary(n_needed_leak_z53[rmask]),
         }
 
-    # Minimum-effect threshold absorption for delta_0 in (0.05, 0.10, 0.15)
     min_effect_absorption: dict[str, Any] = {}
     for d0 in DELTA0_GRID:
         _, p_me_e1 = calibration.minimum_effect_test(
@@ -353,11 +429,11 @@ def _compare_e1_vs_e2(
         n_e1_only_orig = int(np.count_nonzero(e1_only))
         n_e1_only_after = int(np.count_nonzero(rej_me_e1 & (~rej_e2)))
         n_e1_only_strict_after = int(np.count_nonzero(rej_me_e1 & (p_e2 >= 0.05)))
-        frac_pure_leak_absorbed = float(np.mean(abs_u_leak <= d0))
+        frac_pure_leak_le_d0 = float(np.mean(abs_u_leak <= d0))
         min_effect_absorption[f"delta0_{d0:.2f}"] = {
             "delta0": d0,
-            "frac_pure_leak_le_delta0": round(frac_pure_leak_absorbed, 6),
-            "n_pure_leak_gt_delta0": int(np.count_nonzero(abs_u_leak > d0)),
+            "frac_plugin_pure_leak_le_delta0": round(frac_pure_leak_le_d0, 6),
+            "n_plugin_pure_leak_gt_delta0": int(np.count_nonzero(abs_u_leak > d0)),
             "n_rej_e1_holm_after": int(np.count_nonzero(rej_me_e1)),
             "n_rej_e2_holm_after": int(np.count_nonzero(rej_me_e2)),
             "n_e1_only_after": n_e1_only_after,
@@ -369,7 +445,6 @@ def _compare_e1_vs_e2(
             ),
         }
 
-    # Top 5 worst pure-leak words and top 5 discordant E1-only words
     top_leak_idx = np.argsort(-abs_u_leak)[:5]
     top_pure_leaks = []
     for idx in top_leak_idx.tolist():
@@ -380,16 +455,16 @@ def _compare_e1_vs_e2(
             "mask": m.to_pattern(),
             "order": m.order,
             "word": w_str,
-            "u_leak_m0": round(float(u_leak[idx]), 6),
+            "plugin_u_leak_m0": round(float(u_leak[idx]), 6),
             "u_2r_obs": round(float(u_2r[idx]), 6),
             "delta_4r_obs": round(float(delta_4r[idx]), 6),
-            "abs_diff": round(float(abs_diff[idx]), 6),
-            "implied_N_z53": None if not math.isfinite(float(n_needed_leak_z53[idx])) else float(n_needed_leak_z53[idx]),
+            "abs_diff_proxy": round(float(abs_diff[idx]), 6),
+            "implied_N_z53_approx": None if not math.isfinite(float(n_needed_leak_z53[idx])) else float(n_needed_leak_z53[idx]),
             "p_e1_fibre": float(p_e1_fibre[idx]),
             "p_e2": float(p_e2[idx]),
         })
 
-    disc_indices = np.flatnonzero(e1_only)
+    disc_indices = np.flatnonzero(e1_only_strict if np.any(e1_only_strict) else e1_only)
     top_discordant = []
     if disc_indices.size > 0:
         order_disc = disc_indices[np.argsort(-abs_diff[disc_indices])[:5]]
@@ -403,12 +478,12 @@ def _compare_e1_vs_e2(
                 "word": w_str,
                 "u_2r": round(float(u_2r[idx]), 6),
                 "delta_4r": round(float(delta_4r[idx]), 6),
-                "abs_diff": round(float(abs_diff[idx]), 6),
-                "u_leak_m0": round(float(u_leak[idx]), 6),
+                "abs_diff_proxy": round(float(abs_diff[idx]), 6),
+                "plugin_u_leak_m0": round(float(u_leak[idx]), 6),
                 "z_2r": round(float(z_2r[idx]), 3),
                 "p_e1_fibre": float(p_e1_fibre[idx]),
                 "p_e2": float(p_e2[idx]),
-                "implied_N_z53": None if not math.isfinite(float(n_needed_leak_z53[idx])) else float(n_needed_leak_z53[idx]),
+                "implied_N_z53_approx": None if not math.isfinite(float(n_needed_leak_z53[idx])) else float(n_needed_leak_z53[idx]),
             })
 
     return {
@@ -429,27 +504,21 @@ def _compare_e1_vs_e2(
             "e1_nominal_p_lt_005_frac": round(float(np.mean(p_e1_fibre < 0.05)), 6),
             "e2_nominal_p_lt_005_frac": round(float(np.mean(p_e2 < 0.05)), 6),
         },
-        "abs_diff_u2r_minus_delta4r_all": _quantiles_summary(abs_diff[valid_both]),
-        "abs_diff_u2r_minus_delta4r_e1_only": _quantiles_summary(abs_diff[e1_only & valid_both]),
-        "pure_leak_abs_u2r_m0": _quantiles_summary(abs_u_leak),
-        "implied_N_z53_from_pure_leak": _n_needed_summary(n_needed_leak_z53),
-        "implied_N_z53_from_obs_diff": _n_needed_summary(n_needed_diff_z53[valid_both]),
+        "abs_diff_proxy_u2r_minus_delta4r_all": _quantiles_summary(abs_diff[valid_both]),
+        "abs_diff_proxy_u2r_minus_delta4r_e1_only": _quantiles_summary(abs_diff[e1_only & valid_both]),
+        "plugin_pure_leak_abs_u2r_m0": _quantiles_summary(abs_u_leak),
+        "implied_N_z53_from_plugin_pure_leak_approx": _n_needed_summary(n_needed_leak_z53),
+        "implied_N_z53_from_obs_diff_approx": _n_needed_summary(n_needed_diff_z53[valid_both]),
         "by_order": by_order,
         "min_effect_absorption": min_effect_absorption,
-        "top_pure_leaks": top_pure_leaks,
-        "top_discordant_e1_only": top_discordant,
+        "top_plugin_pure_leaks": top_pure_leaks,
+        "top_discordant_e1_only_strict": top_discordant,
         "elapsed_sec": round(time.perf_counter() - t0, 3),
     }
 
 
 def _oracle_exact_cpg_leak_check() -> dict[str, Any]:
-    """Exact theoretical leak on noise-free CpG-depleted Markov-1 (cpg_factor=0.25).
-
-    Proves:
-      - In full 4^r (r=3, 4), top-order interaction u_S == 0 identically (G^2 == 0).
-      - In collapsed 2^r, exact u_2r != 0, so at sufficiently large N (e.g., 5e7)
-        unthresholded E1 rejects while E2 has G^2 == 0.
-    """
+    """Exact theoretical leak on noise-free CpG-depleted Markov-1 (cpg_factor=0.25)."""
     cpg_factor = 0.25
     d = 0.25 * (1.0 - cpg_factor)
     t1 = np.full((4, 4), 0.25, dtype=np.float64)
@@ -494,6 +563,46 @@ def _oracle_exact_cpg_leak_check() -> dict[str, Any]:
     return out
 
 
+def _proposal_check_a1_repro() -> dict[str, Any]:
+    """Reproduce source_data/sparse_kmer_claim_checks.py Check A verbatim (pairwise-only 4^3 table)."""
+    A, C, G, T = 0, 1, 2, 3
+    k = 3
+    logp = np.zeros((4,) * k, dtype=np.float64)
+    for x in itertools.product(range(4), repeat=k):
+        v = 0.0
+        if x[0] == C and x[1] == G:
+            v += math.log(0.25)
+        if x[1] == C and x[2] == G:
+            v += math.log(0.25)
+        if x[0] == C and x[2] == G:
+            v += math.log(0.6)
+        logp[x] = v
+    p = np.exp(logp)
+    p /= p.sum()
+
+    u_top = np.log(p).copy()
+    for ax in range(k):
+        u_top -= u_top.mean(axis=ax, keepdims=True)
+    max_4r_u = float(np.max(np.abs(u_top)))
+
+    words_out: dict[str, Any] = {}
+    for word_tuple, label in (((A, T, A), "ATA"), ((C, G, A), "CGA"), ((A, C, G), "ACG"), ((C, C, G), "CCG")):
+        code = word_tuple[0] * 16 + word_tuple[1] * 4 + word_tuple[2]
+        t2r = fibre.collapse_2r(p, code)
+        u_l, se_unit, _, _ = fibre.wald_2r(t2r, pseudocount=0.0)
+        n_req = (Z_FWER ** 2) * (se_unit ** 2) / (u_l ** 2) if abs(u_l) > 1e-12 else float("inf")
+        words_out[label] = {
+            "collapsed_2r_u_log_or": float(u_l),
+            "implied_N_z53": None if not math.isfinite(n_req) else float(n_req),
+        }
+    return {
+        "max_abs_u_4r": max_4r_u,
+        "words": words_out,
+        "reproduces_pairwise_zero_4r": bool(max_4r_u < 1e-12),
+        "reproduces_nonzero_2r_leak": bool(max(abs(v["collapsed_2r_u_log_or"]) for v in words_out.values()) > 0.01),
+    }
+
+
 def main() -> None:
     t_start = time.perf_counter()
     results: dict[str, Any] = {
@@ -503,16 +612,24 @@ def main() -> None:
             "z_fwer_threshold": Z_FWER,
             "delta0_grid": list(DELTA0_GRID),
             "n_sweep": list(N_SWEEP),
+            "drerio_subsample_bp": list(DRERIO_SUBSAMPLE_BP),
             "cpg_factor": 0.25,
             "masks_r34": [m.to_pattern() for m in MASKS_R34],
             "masks_r2_control": [m.to_pattern() for m in MASKS_R2_CONTROL],
             "masks_asym_both_check": [m.to_pattern() for m in MASKS_ASYM_BOTH],
-            "omp_num_threads": os.environ.get("OMP_NUM_THREADS"),
+            "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
+            "metric_notes": {
+                "plugin_pure_leak": "Plug-in estimate u_2r(m0_4r) fitted to observed (r-1)-margins; exhibits a sampling noise floor that shrinks with N on exact 4^r nulls.",
+                "abs_diff_proxy": "|u_2r - delta_4r| compares two distinct parameters (2^r log-OR vs 4^r single-cell effect); treated as a proxy, not an identity.",
+                "e1_only_strict": "E1 Holm-rejected AND p_E2 >= 0.05; reported alongside raw e1_only/e2_only to separate genuine leak from borderline Holm ordering.",
+                "implied_N": "Approximate multinomial Wald estimate ignoring window overlap and Markov design effects.",
+            },
         },
     }
 
-    # 0. Exact analytical oracle-fail check on noise-free CpG-depleted Markov-1
+    # 0. Exact analytical oracle-fail check + Proposal Check A1 reproduction
     results["oracle_analytical_cpg_leak"] = _oracle_exact_cpg_leak_check()
+    results["proposal_check_a1"] = _proposal_check_a1_repro()
 
     # 1. Synthetic CpG-depleted sweep across N = 50k..2M (exact 4^r null for r >= 3)
     cpg_sweep = []
@@ -542,39 +659,43 @@ def main() -> None:
         codon_sweep.append(entry)
     results["synth_codon_structured_sweep"] = codon_sweep
 
-    # 3. Real human 5'SS windows (all & y==0 decoys)
-    c_5ss_all, c_5ss_decoy, counts_5ss = _load_5ss_corpora(DATA_5SS)
-    r_5ss_all = _compare_e1_vs_e2(c_5ss_all, MASKS_R34, strand_mode="single", label="human_5ss_all")
-    r_5ss_all["corpus_stats"] = _corpus_stats(c_5ss_all)
-    r_5ss_all["row_counts"] = counts_5ss
+    # 3. Real E. coli K-12 MG1655 CDS corpus (read-only from GFF3 + FNA, DMK-D-a)
+    c_ecoli_cds, ecoli_meta = _load_ecoli_cds_corpus(DATA_ECOLI_FNA, DATA_ECOLI_GFF)
+    r_ecoli_cds = _compare_e1_vs_e2(c_ecoli_cds, MASKS_R34, strand_mode="single", label="ecoli_k12_cds_real")
+    r_ecoli_cds["corpus_stats"] = _corpus_stats(c_ecoli_cds)
+    r_ecoli_cds["extraction_meta"] = ecoli_meta
+    results["real_ecoli_cds"] = r_ecoli_cds
 
-    r_5ss_decoy = _compare_e1_vs_e2(c_5ss_decoy, MASKS_R34, strand_mode="single", label="human_5ss_decoy_y0")
-    r_5ss_decoy["corpus_stats"] = _corpus_stats(c_5ss_decoy)
-
-    # r=2 sanity check on human 5'SS (must show zero pure leak!)
-    r_5ss_r2 = _compare_e1_vs_e2(c_5ss_all, MASKS_R2_CONTROL, strand_mode="single", label="human_5ss_r2_control")
-
-    results["real_human_5ss"] = {
-        "all_windows": r_5ss_all,
-        "decoy_y0_windows": r_5ss_decoy,
-        "r2_zero_leak_control": {
-            "max_pure_leak_abs_u2r_m0": r_5ss_r2["pure_leak_abs_u2r_m0"]["max"],
-            "n_e1_only": r_5ss_r2["rejections_holm_005"]["e1_only"],
-        },
-    }
-
-    # 4. Real D. rerio chr1 first 10 Mbp slice (streamed line-by-line)
-    c_drerio, drerio_contig = _load_drerio_chr1_slice(DATA_DRERIO, max_bases=10_000_000)
-    r_drerio = _compare_e1_vs_e2(c_drerio, MASKS_R34, strand_mode="single", label="drerio_chr1_10mbp")
-    r_drerio["corpus_stats"] = _corpus_stats(c_drerio)
+    # 4. Real D. rerio chr1 subsample sweep (1, 2, 5, 10 Mbp)
+    drerio_seq_10m, drerio_contig = _load_drerio_chr1_slice(DATA_DRERIO, max_bases=max(DRERIO_SUBSAMPLE_BP))
+    drerio_sweep = []
+    for sub_bp in DRERIO_SUBSAMPLE_BP:
+        c_sub = io.corpus_from_sequences(
+            [drerio_seq_10m[:sub_bp]],
+            seq_ids=[f"drerio_{drerio_contig}_0_{sub_bp}"],
+            strand_mode="single",
+            lowercase_policy="upper",
+        )
+        entry = _compare_e1_vs_e2(c_sub, MASKS_R34, strand_mode="single", label=f"drerio_chr1_{sub_bp // 1_000_000}mbp")
+        entry["target_N"] = sub_bp
+        entry["corpus_stats"] = _corpus_stats(c_sub)
+        drerio_sweep.append(entry)
+    c_drerio_10m = io.corpus_from_sequences(
+        [drerio_seq_10m],
+        seq_ids=[f"drerio_{drerio_contig}_0_{len(drerio_seq_10m)}"],
+        strand_mode="single",
+        lowercase_policy="upper",
+    )
+    r_drerio = drerio_sweep[-1]
     r_drerio["contig_sliced"] = drerio_contig
-    r_drerio_both = _compare_e1_vs_e2(c_drerio, MASKS_ASYM_BOTH, strand_mode="both", label="drerio_chr1_10mbp_asym_both")
+    r_drerio_both = _compare_e1_vs_e2(c_drerio_10m, MASKS_ASYM_BOTH, strand_mode="both", label="drerio_chr1_10mbp_asym_both")
     results["real_drerio_chr1_10mbp"] = {
+        "subsample_sweep": drerio_sweep,
         "single_strand": r_drerio,
         "both_strand_asymmetric_check": r_drerio_both,
     }
 
-    # 5. Real non-CpG-depleted control S. cerevisiae R64-1-1 (nuclear I..XVI)
+    # 5. Real S. cerevisiae R64-1-1 nuclear chromosomes I..XVI (shows leak is generic, not CpG-specific)
     c_scer, scer_excluded = _load_scer_nuclear(DATA_SCER)
     r_scer = _compare_e1_vs_e2(c_scer, MASKS_R34, strand_mode="single", label="scer_nuclear_12mbp")
     r_scer["corpus_stats"] = _corpus_stats(c_scer)
@@ -585,96 +706,161 @@ def main() -> None:
         "both_strand_asymmetric_check": r_scer_both,
     }
 
-    # Derive summary status and key findings strictly from computed numbers
-    r2_leak_ok = (results["real_human_5ss"]["r2_zero_leak_control"]["max_pure_leak_abs_u2r_m0"] or 0.0) < 1e-10
+    # 6. GT-anchored human 5'SS splice windows (NOT genomic background; DMK-D-a)
+    c_5ss_all, c_5ss_decoy, meta_5ss = _load_5ss_corpora(DATA_5SS)
+    r_5ss_all = _compare_e1_vs_e2(c_5ss_all, MASKS_R34, strand_mode="single", label="human_5ss_gt_anchored_all")
+    r_5ss_all["corpus_stats"] = _corpus_stats(c_5ss_all)
+    r_5ss_all["window_meta"] = meta_5ss
+
+    r_5ss_decoy = _compare_e1_vs_e2(c_5ss_decoy, MASKS_R34, strand_mode="single", label="human_5ss_gt_anchored_decoy_y0")
+    r_5ss_decoy["corpus_stats"] = _corpus_stats(c_5ss_decoy)
+
+    r_5ss_r2 = _compare_e1_vs_e2(c_5ss_all, MASKS_R2_CONTROL, strand_mode="single", label="human_5ss_r2_control")
+
+    results["real_human_5ss_gt_anchored_splice_windows"] = {
+        "context_label": "GT-anchored 5'SS splice windows (not genomic background)",
+        "all_windows": r_5ss_all,
+        "decoy_y0_windows": r_5ss_decoy,
+        "r2_zero_leak_control": {
+            "max_plugin_pure_leak_abs_u2r_m0": r_5ss_r2["plugin_pure_leak_abs_u2r_m0"]["max"],
+            "n_e1_only": r_5ss_r2["rejections_holm_005"]["e1_only"],
+            "n_e1_only_strict_p2_ge_005": r_5ss_r2["rejections_holm_005"]["e1_only_strict_p2_ge_005"],
+        },
+    }
+
+    # --- Pre-registered empirical PASS gates (can genuinely FAIL, P3-M3) ---
+    cpg_e2_all_zero = all(e["rejections_holm_005"]["e2_4r"] == 0 for e in cpg_sweep)
+    cpg_strict_counts = [e["rejections_holm_005"]["e1_only_strict_p2_ge_005"] for e in cpg_sweep]
+    cpg_strict_grows = (cpg_strict_counts[-1] > cpg_strict_counts[0]) and (cpg_strict_counts[-1] >= 10)
+    drerio_strict_counts = [e["rejections_holm_005"]["e1_only_strict_p2_ge_005"] for e in drerio_sweep]
+    drerio_max_leaks = [e["plugin_pure_leak_abs_u2r_m0"]["max"] or 0.0 for e in drerio_sweep]
+    drerio_sweep_ok = (
+        all(ml > 0.05 for ml in drerio_max_leaks)
+        and all(sc > 0 for sc in drerio_strict_counts)
+        and drerio_strict_counts[-1] >= 10
+    )
+    ecoli_cds_ok = (
+        r_ecoli_cds["extraction_meta"]["n_cds_extracted"] > 3000
+        and (r_ecoli_cds["plugin_pure_leak_abs_u2r_m0"]["max"] or 0.0) > 0.05
+        and r_ecoli_cds["rejections_holm_005"]["e1_only_strict_p2_ge_005"] > 0
+    )
+    r2_leak_ok = (results["real_human_5ss_gt_anchored_splice_windows"]["r2_zero_leak_control"]["max_plugin_pure_leak_abs_u2r_m0"] or 0.0) < 1e-10
     oracle_ok = bool(results["oracle_analytical_cpg_leak"]["r3_contiguous_012"]["oracle_e1_fails_at_N_5e7"])
+    a1_ok = bool(
+        results["proposal_check_a1"]["reproduces_pairwise_zero_4r"]
+        and results["proposal_check_a1"]["reproduces_nonzero_2r_leak"]
+    )
+
+    gates = {
+        "synth_cpg_e2_holm_zero_all_N": bool(cpg_e2_all_zero),
+        "synth_cpg_e1_only_strict_grows_with_N": bool(cpg_strict_grows),
+        "drerio_subsample_leak_and_strict_discordance": bool(drerio_sweep_ok),
+        "real_ecoli_cds_leak_present": bool(ecoli_cds_ok),
+        "r2_zero_leak_identity": bool(r2_leak_ok),
+        "oracle_analytical_cpg_leak": bool(oracle_ok),
+        "proposal_check_a1_reproduced": bool(a1_ok),
+    }
+
     cpg_2m = cpg_sweep[-1]
     codon_2m = codon_sweep[-1]
+    drerio_max_leak = r_drerio["plugin_pure_leak_abs_u2r_m0"]["max"]
+    drerio_p99_leak = r_drerio["plugin_pure_leak_abs_u2r_m0"]["p99"]
+    drerio_min_n = r_drerio["implied_N_z53_from_plugin_pure_leak_approx"]["min"]
+    scer_max_leak = r_scer["plugin_pure_leak_abs_u2r_m0"]["max"]
+    scer_min_n = r_scer["implied_N_z53_from_plugin_pure_leak_approx"]["min"]
+    ecoli_max_leak = r_ecoli_cds["plugin_pure_leak_abs_u2r_m0"]["max"]
+    ecoli_min_n = r_ecoli_cds["implied_N_z53_from_plugin_pure_leak_approx"]["min"]
+    h5ss_max_leak = r_5ss_all["plugin_pure_leak_abs_u2r_m0"]["max"]
+    h5ss_decoy_max_leak = r_5ss_decoy["plugin_pure_leak_abs_u2r_m0"]["max"]
 
-    drerio_max_leak = r_drerio["pure_leak_abs_u2r_m0"]["max"]
-    drerio_p99_leak = r_drerio["pure_leak_abs_u2r_m0"]["p99"]
-    drerio_min_n = r_drerio["implied_N_z53_from_pure_leak"]["min"]
-    scer_max_leak = r_scer["pure_leak_abs_u2r_m0"]["max"]
-    scer_min_n = r_scer["implied_N_z53_from_pure_leak"]["min"]
-    h5ss_max_leak = r_5ss_all["pure_leak_abs_u2r_m0"]["max"]
-    h5ss_decoy_max_leak = r_5ss_decoy["pure_leak_abs_u2r_m0"]["max"]
-
-    # Check delta_0 absorption summary across all 3 real corpora
     d0_summary = {}
     for d0_key in ("delta0_0.05", "delta0_0.10", "delta0_0.15"):
         d0_summary[d0_key] = {
-            "cpg_2m_e1_only_after": cpg_2m["min_effect_absorption"][d0_key]["n_e1_only_after"],
-            "codon_2m_e1_only_after": codon_2m["min_effect_absorption"][d0_key]["n_e1_only_after"],
-            "human_5ss_all_pure_leak_absorbed": r_5ss_all["min_effect_absorption"][d0_key]["frac_pure_leak_le_delta0"],
-            "human_5ss_decoy_pure_leak_absorbed": r_5ss_decoy["min_effect_absorption"][d0_key]["frac_pure_leak_le_delta0"],
-            "drerio_10mbp_pure_leak_absorbed": r_drerio["min_effect_absorption"][d0_key]["frac_pure_leak_le_delta0"],
-            "drerio_10mbp_e1_only_after": r_drerio["min_effect_absorption"][d0_key]["n_e1_only_after"],
-            "scer_12mbp_pure_leak_absorbed": r_scer["min_effect_absorption"][d0_key]["frac_pure_leak_le_delta0"],
-            "scer_12mbp_e1_only_after": r_scer["min_effect_absorption"][d0_key]["n_e1_only_after"],
+            "cpg_2m_e1_only_strict_after": cpg_2m["min_effect_absorption"][d0_key]["n_e1_only_strict_after"],
+            "codon_2m_e1_only_strict_after": codon_2m["min_effect_absorption"][d0_key]["n_e1_only_strict_after"],
+            "ecoli_cds_frac_le_delta0": r_ecoli_cds["min_effect_absorption"][d0_key]["frac_plugin_pure_leak_le_delta0"],
+            "ecoli_cds_e1_only_strict_after": r_ecoli_cds["min_effect_absorption"][d0_key]["n_e1_only_strict_after"],
+            "drerio_10mbp_frac_le_delta0": r_drerio["min_effect_absorption"][d0_key]["frac_plugin_pure_leak_le_delta0"],
+            "drerio_10mbp_e1_only_strict_after": r_drerio["min_effect_absorption"][d0_key]["n_e1_only_strict_after"],
+            "scer_12mbp_frac_le_delta0": r_scer["min_effect_absorption"][d0_key]["frac_plugin_pure_leak_le_delta0"],
+            "scer_12mbp_e1_only_strict_after": r_scer["min_effect_absorption"][d0_key]["n_e1_only_strict_after"],
+            "human_5ss_gt_anchored_all_frac_le_delta0": r_5ss_all["min_effect_absorption"][d0_key]["frac_plugin_pure_leak_le_delta0"],
+            "human_5ss_gt_anchored_decoy_frac_le_delta0": r_5ss_decoy["min_effect_absorption"][d0_key]["frac_plugin_pure_leak_le_delta0"],
         }
 
     results["delta0_absorption_overview"] = d0_summary
+    results["gates"] = gates
+    results["status"] = "PASS" if all(gates.values()) else "FAIL"
     results["recommendations"] = {
         "q2_specialist_answer": (
-            "Full 4^r table (E2/E3) MUST remain the primary discovery test at r >= 3. "
-            "On real vertebrate genomes with CpG depletion, 2^r alphabet-collapse leaks "
-            f"reach |u_leak| up to {h5ss_decoy_max_leak:.3f} (human 5'SS decoys, CpG O/E={r_5ss_decoy['corpus_stats']['cpg_oe']}) "
-            f"and {drerio_max_leak:.3f} (D. rerio 10 Mbp, CpG O/E={r_drerio['corpus_stats']['cpg_oe']}), "
-            f"crossing genome-wide FWER (|z|=5.3) by N ~ {drerio_min_n:.2e} windows (and ~{codon_2m['implied_N_z53_from_pure_leak']['min']:.2e} "
-            "on codon-structured coding DNA), much earlier than the 10^7 toy estimate in Check A."
+            "Full 4^r tables (E2/E3) MUST remain the primary discovery test at r >= 3. "
+            "Alphabet-collapse leak into 2^r tables is generic at Mbp scale: any lower-order "
+            "dinucleotide structure leaks (including non-CpG-depleted S. cerevisiae 12 Mbp: "
+            f"max plug-in pure leak={scer_max_leak:.4f}, strict E1-only="
+            f"{r_scer['rejections_holm_005']['e1_only_strict_p2_ge_005']}), and magnitude scales "
+            f"with CpG depletion (D. rerio chr1 10 Mbp slice: max={drerio_max_leak:.4f}, "
+            f"strict E1-only={r_drerio['rejections_holm_005']['e1_only_strict_p2_ge_005']}) and "
+            f"real coding bias (E. coli K-12 CDS, n={r_ecoli_cds['extraction_meta']['n_cds_extracted']} CDS: "
+            f"max={ecoli_max_leak:.4f}, strict E1-only="
+            f"{r_ecoli_cds['rejections_holm_005']['e1_only_strict_p2_ge_005']})."
         ),
         "role_of_e1_2r": (
-            "Reserve E1 (2^r exact 1D fibre) for (i) sparse-cell exact confirmation where 4^r asymptotics fail, "
-            "(ii) strictly exact Tarone FWER pruning on single-strand/asymmetric masks, or "
-            "(iii) fast pre-screening paired with delta_0 >= 0.10-0.15 (or 4^r follow-up)."
+            "Reserve E1 (2^r exact 1D fibre) for sparse-cell exact confirmation where 4^r asymptotics fail "
+            "and for exact Tarone FWER pruning on single-strand/asymmetric masks (conditional on a multinomial "
+            "window model), rather than unthresholded primary discovery on Mbp+ corpora."
         ),
-        "delta0_threshold_for_e1": {
-            "non_cpg_depleted_genomes": 0.05,
-            "vertebrate_cpg_depleted_genomes": 0.10,
-            "strong_coding_or_human_splice_contexts": 0.15,
-            "evidence_drerio_frac_pure_leak_le_010": d0_summary["delta0_0.10"]["drerio_10mbp_pure_leak_absorbed"],
-            "evidence_drerio_e1_only_after_010": d0_summary["delta0_0.10"]["drerio_10mbp_e1_only_after"],
-            "evidence_human_decoy_frac_pure_leak_le_015": d0_summary["delta0_0.15"]["human_5ss_decoy_pure_leak_absorbed"],
-        },
     }
-    results["status"] = "PASS" if (r2_leak_ok and oracle_ok) else "FAIL"
+
     results["key_findings"] = [
         (
-            f"r=2 zero-leak sanity check passed (max |u_2r(m0_4r)| = "
-            f"{results['real_human_5ss']['r2_zero_leak_control']['max_pure_leak_abs_u2r_m0']:.2e})."
+            f"Empirical 4^r null check on synthetic CpG-depleted (cpg_factor=0.25, N=50k..2M): "
+            f"E2 Holm rejections = {[e['rejections_holm_005']['e2_4r'] for e in cpg_sweep]} (0 across all N), "
+            f"while strict E1-only (p_E2 >= 0.05) grows as {cpg_strict_counts} "
+            f"(raw E1-only: {[e['rejections_holm_005']['e1_only'] for e in cpg_sweep]}). "
+            f"Proposal Check A1 reproduced (max 4^3 |u_S| = {results['proposal_check_a1']['max_abs_u_4r']:.2e}, "
+            f"CGA 2^3 u = {results['proposal_check_a1']['words']['CGA']['collapsed_2r_u_log_or']:.4f}, "
+            f"approx N = {results['proposal_check_a1']['words']['CGA']['implied_N_z53']:.2e})."
         ),
         (
-            f"Synthetic CpG-depleted (cpg_factor=0.25, exact 4^r null for r>=3): analytical max pure leak "
-            f"|u_2r| = {results['oracle_analytical_cpg_leak']['r3_contiguous_012']['max_abs_u_2r_leak']:.4f} "
-            f"(min implied N for |z|=5.3 = {results['oracle_analytical_cpg_leak']['r3_contiguous_012']['min_implied_N_z53']:.2e}); "
-            f"at N=2M, E1-only Holm rejections = {cpg_2m['rejections_holm_005']['e1_only']} vs E2 = {cpg_2m['rejections_holm_005']['e2_4r']}."
+            f"Leak is generic at Mbp scale, not restricted to vertebrate CpG bias: "
+            f"non-CpG-depleted S. cerevisiae 12 Mbp (CpG O/E={r_scer['corpus_stats']['cpg_oe']}) has "
+            f"max plug-in pure leak = {scer_max_leak:.4f} (approx min implied N = {scer_min_n:.2e}), "
+            f"strict E1-only (p_E2>=0.05) = {r_scer['rejections_holm_005']['e1_only_strict_p2_ge_005']} "
+            f"(raw E1-only={r_scer['rejections_holm_005']['e1_only']}, E2-only={r_scer['rejections_holm_005']['e2_only']})."
         ),
         (
-            f"Synthetic codon-structured (N=2M): strong 3-periodic bias produces max pure leak "
-            f"|u_2r(m0_4r)| = {codon_2m['pure_leak_abs_u2r_m0']['max']:.4f} "
-            f"(min implied N for |z|=5.3 = {codon_2m['implied_N_z53_from_pure_leak']['min']:.2e}), "
-            f"yielding {codon_2m['rejections_holm_005']['e1_only']} E1-only Holm rejections "
-            f"(reduced to {codon_2m['min_effect_absorption']['delta0_0.10']['n_e1_only_after']} at delta0=0.10, "
-            f"{codon_2m['min_effect_absorption']['delta0_0.15']['n_e1_only_after']} at delta0=0.15)."
+            f"Real D. rerio chr1 subsample sweep ({[b // 1_000_000 for b in DRERIO_SUBSAMPLE_BP]} Mbp; single vertebrate slice, "
+            f"CpG O/E={r_drerio['corpus_stats']['cpg_oe']} at 10 Mbp): strict E1-only (p_E2>=0.05) = {drerio_strict_counts}, "
+            f"raw E1-only = {[e['rejections_holm_005']['e1_only'] for e in drerio_sweep]}, "
+            f"E2-only = {[e['rejections_holm_005']['e2_only'] for e in drerio_sweep]}, "
+            f"max plug-in pure leak = {[round(ml, 4) for ml in drerio_max_leaks]} "
+            f"(non-monotone due to local chr1:0-1 Mbp heterogeneity and e2_nominal_p<0.05 rising "
+            f"{100*drerio_sweep[0]['rejections_holm_005']['e2_nominal_p_lt_005_frac']:.1f}%->"
+            f"{100*r_drerio['rejections_holm_005']['e2_nominal_p_lt_005_frac']:.1f}%; "
+            f"at 10 Mbp, p99={drerio_p99_leak:.4f}, approx min implied N={drerio_min_n:.2e})."
         ),
         (
-            f"Real vertebrate genomes: human 5'SS all (CpG O/E={r_5ss_all['corpus_stats']['cpg_oe']}) max pure leak "
-            f"|u_2r(m0_4r)| = {h5ss_max_leak:.4f} (decoys y=0: {h5ss_decoy_max_leak:.4f}); "
-            f"D. rerio chr1 10 Mbp (CpG O/E={r_drerio['corpus_stats']['cpg_oe']}) max pure leak = {drerio_max_leak:.4f} "
-            f"(p99 = {drerio_p99_leak:.4f}, min implied N for |z|=5.3 = {drerio_min_n:.2e}, "
-            f"E1-only Holm rejections = {r_drerio['rejections_holm_005']['e1_only']}); "
-            f"non-CpG-depleted S. cerevisiae 12 Mbp (CpG O/E={r_scer['corpus_stats']['cpg_oe']}) max pure leak = {scer_max_leak:.4f} "
-            f"(min implied N = {scer_min_n:.2e}, E1-only Holm rejections = {r_scer['rejections_holm_005']['e1_only']})."
+            f"Real coding DNA (E. coli K-12 MG1655, {r_ecoli_cds['extraction_meta']['n_cds_extracted']} CDS, "
+            f"{r_ecoli_cds['extraction_meta']['total_cds_bases']} bp, CpG O/E={r_ecoli_cds['corpus_stats']['cpg_oe']}): "
+            f"max plug-in pure leak = {ecoli_max_leak:.4f} (approx min implied N={ecoli_min_n:.2e}), "
+            f"strict E1-only (p_E2>=0.05) = {r_ecoli_cds['rejections_holm_005']['e1_only_strict_p2_ge_005']} "
+            f"(raw E1-only={r_ecoli_cds['rejections_holm_005']['e1_only']}, E2-only={r_ecoli_cds['rejections_holm_005']['e2_only']}). "
+            f"Separate splice-window context — GT-anchored human 5'SS splice windows (not genomic background; "
+            f"{meta_5ss['n_gt_at_pos20']}/{meta_5ss['n_total']} GT@pos20, {meta_5ss['n_exact_duplicates']} duplicates): "
+            f"max plug-in pure leak = {h5ss_max_leak:.4f} (decoys y=0: {h5ss_decoy_max_leak:.4f})."
         ),
         (
-            f"Minimum-effect absorption of pure lower-order leak (|u_2r(m0_4r)| <= delta0): "
-            f"on D. rerio 10 Mbp, delta0=0.05 absorbs {100*d0_summary['delta0_0.05']['drerio_10mbp_pure_leak_absorbed']:.1f}%, "
-            f"delta0=0.10 absorbs {100*d0_summary['delta0_0.10']['drerio_10mbp_pure_leak_absorbed']:.1f}%, "
-            f"delta0=0.15 absorbs {100*d0_summary['delta0_0.15']['drerio_10mbp_pure_leak_absorbed']:.1f}% of words; "
-            f"E1-only discordant rejections on D. rerio drop from {r_drerio['rejections_holm_005']['e1_only']} to "
-            f"{d0_summary['delta0_0.05']['drerio_10mbp_e1_only_after']} (0.05), "
-            f"{d0_summary['delta0_0.10']['drerio_10mbp_e1_only_after']} (0.10), "
-            f"{d0_summary['delta0_0.15']['drerio_10mbp_e1_only_after']} (0.15)."
+            f"Exact delta_0 plug-in pure-leak fractions (|u_2r(m0_4r)| <= delta_0; non-zero tail remains): "
+            f"D. rerio 10 Mbp has {100*d0_summary['delta0_0.05']['drerio_10mbp_frac_le_delta0']:.2f}% (0.05), "
+            f"{100*d0_summary['delta0_0.10']['drerio_10mbp_frac_le_delta0']:.2f}% (0.10), "
+            f"{100*d0_summary['delta0_0.15']['drerio_10mbp_frac_le_delta0']:.2f}% (0.15) "
+            f"(strict E1-only remaining: {d0_summary['delta0_0.05']['drerio_10mbp_e1_only_strict_after']} / "
+            f"{d0_summary['delta0_0.10']['drerio_10mbp_e1_only_strict_after']} / "
+            f"{d0_summary['delta0_0.15']['drerio_10mbp_e1_only_strict_after']}); "
+            f"E. coli CDS has {100*d0_summary['delta0_0.05']['ecoli_cds_frac_le_delta0']:.2f}% (0.05), "
+            f"{100*d0_summary['delta0_0.10']['ecoli_cds_frac_le_delta0']:.2f}% (0.10), "
+            f"{100*d0_summary['delta0_0.15']['ecoli_cds_frac_le_delta0']:.2f}% (0.15); "
+            f"S. cerevisiae 12 Mbp has {100*d0_summary['delta0_0.05']['scer_12mbp_frac_le_delta0']:.2f}% (0.05)."
         ),
     ]
     results["runtime_sec"] = round(time.perf_counter() - t_start, 3)
@@ -683,6 +869,7 @@ def main() -> None:
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
     print(f"Wrote {OUT_PATH} ({OUT_PATH.stat().st_size} bytes) in {results['runtime_sec']:.2f}s | status={results['status']}")
+    print(f"  gates={gates}")
     for kf in results["key_findings"]:
         print("  -", kf)
 

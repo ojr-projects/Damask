@@ -1477,9 +1477,13 @@ def scan_mask_with_peeling(
         )
         alias_members: set[int] = set(alias_map.get(best_row, [best_row]))
 
-        # Also catch near-tied |G^2_1| candidates whose augmented M_1 fit agrees
-        # with best_row on the active intersection.
+        # Also catch:
+        # (a) exact likelihood-ratio symmetry ties (e.g. equal ACGT+ACGA inducing
+        #     identically tied |G^2_1| on ACGC vs ACGG with mirrored M_1 fits), and
+        # (b) looser near-tied |G^2_1| candidates whose augmented M_1 fit agrees
+        #     with best_row on the active intersection.
         _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
+        g2_exact_tie_tol = max(1e-9 * best_g2_abs, 1e-8)
         g2_tie_tol = max(1e-5 * best_g2_abs, 1e-5)
         best_exp_m1 = np.asarray(best_m1_res.expected, dtype=np.float64)
         for row in cand_rows:
@@ -1487,7 +1491,10 @@ def scan_mask_with_peeling(
             if row_i in alias_members:
                 continue
             cand_g2_abs = abs(step_cache[row_i][0])
-            if abs(cand_g2_abs - best_g2_abs) <= g2_tie_tol:
+            dg2 = abs(cand_g2_abs - best_g2_abs)
+            if dg2 <= g2_exact_tie_tol:
+                alias_members.add(row_i)
+            elif dg2 <= g2_tie_tol:
                 cand_m1_res = step_cache[row_i][4]
                 cand_m1_mask = step_cache[row_i][5]
                 both_active = best_m1_mask & cand_m1_mask

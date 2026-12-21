@@ -1,11 +1,15 @@
 {
   "experiment": "S9_equal_freq_contrast",
-  "status": "PASS",
-  "elapsed_sec": 16.39120914600062,
+  "status": "CAVEAT",
+  "elapsed_sec": 89.663,
   "parameters": {
     "alpha": 0.05,
     "n_signal_scenarios": 9,
     "n_pipeline_scans": 3,
+    "n_reps_stress_null": 200,
+    "n_perm_stress": 99,
+    "stress_fwer_cp95_upper_gate": 0.12,
+    "omp_num_threads": "3",
     "seeds": [
       9000,
       9020,
@@ -22,24 +26,42 @@
       9103
     ]
   },
+  "gates": {
+    "min_c1_power_ok": true,
+    "r1_fisher_bonf_ok": true,
+    "all_pipeline_detected": true,
+    "all_pipeline_within_order_rank1": true,
+    "sign_correct": true,
+    "iid_composition_shift_perm_fwer_ok": false,
+    "sticky_markov1_bg_perm_fwer_ok": true
+  },
   "summary_metrics": {
     "min_c1_power_raw": 1.0,
     "min_c1_power_bonferroni": 0.9,
     "max_rung1_fisher_power_raw": 0.25,
     "max_rung1_fisher_power_bonferroni": 0.05,
     "mean_rung1_fisher_power_bonferroni": 0.011111111111111112,
+    "max_rung1_window_power_raw": 0.2,
+    "max_rung1_window_power_bonferroni": 0.05,
+    "mean_rung1_window_power_bonferroni": 0.005555555555555556,
+    "n_scenarios_rung2_bonf_ge_50pct": 6,
+    "n_scenarios_rung3_only": 3,
     "max_abs_freq_ratio_deviation": 0.05756252481143309,
     "all_pipeline_holm_detected": true,
     "all_pipeline_within_order_rank1": true,
-    "all_pipeline_rung1_missed_raw": false,
     "all_signs_correct": true,
-    "null_control_rung3_raw_fpr": 0.0
+    "null_control_rung3_raw_fpr": 0.0,
+    "null_control_rung3_raw_cp95_ci": [
+      0.0,
+      0.1684
+    ]
   },
   "key_findings": [
-    "Across all 9 equal-frequency signal scenarios (r=2..4, contiguous & gapped, positive & negative delta, single & both strands), fg/bg marginal frequency ratio stayed within 5.756% of 1.000.",
-    "Rung-1 per-sequence Fisher power averaged 0.011 mask-Bonferroni (max 0.05, raw <= 0.25), whereas Damask C1 Rung-3 achieved >= 1.00 raw power (>= 0.90 mask-Bonferroni) with 100% correct joint_delta_diff sign recovery.",
-    "In end-to-end run_contrast_scan (max_span=6, orders=2..4, global Holm FWER), all 3/3 planted gapped words were Holm-rejected with irreducible_rung=3 (A.C..G: within-order #1 (global #1, R1 p=0.039, R3 p_adj=1.68e-22), GA.T.C: within-order #1 (global #13, R1 p=0.066, R3 p_adj=7.19e-09), CG..T: within-order #1 (global #1, R1 p=0.108, R3 p_adj=2.03e-03)).",
-    "Null control (delta=0.0, n_reps=20) showed Rung-3 raw FPR=0.00 and mask-Bonferroni FPR=0.00."
+    "Equal-frequency differential interactions are invisible to marginal (Rung-1) tests by construction (fg/bg marginal frequency ratio within 5.756% of 1.000; note depletion scenarios show small analytic deviation per DMK-S9-7). Rung-1 presence Fisher mask-Bonf power mean=0.011 (max=0.05, raw<=0.25); window-count Rung-1 mask-Bonf power mean=0.006 (max=0.05, raw<=0.20).",
+    "Composition-adjusted Rung 2 already catches 6/9 signal scenarios (mask-Bonferroni power >= 0.50); the remaining 3/9 scenarios require Rung 3 alone. C1 Rung 3 achieves >= 1.00 raw (>= 0.90 mask-Bonf) power across all 9 tested high-effect scenarios with 100% sign accuracy.",
+    "Stress nulls (n_reps=200, masks [0,2,5] & [0,1,2,3], n_perm=99): composition-shifted i.i.d. union FWER asym=0.130 (CP95 [0.0867, 0.1847]), GC-strat perm=0.090 (CP95 [0.0542, 0.1385]); sticky Markov-1 bg [0,2,5] asym FWER=0.120 (lambda_gc=1.21), union GC-strat perm=0.040 (CP95 [0.0174, 0.0773]).",
+    "Smaller-delta power curve (n_reps=30, delta in 0.25/0.40/0.60): r3_gapped_pos_both=[d=0.25: R3_bonf=0.07/R2_bonf=0.00, d=0.40: R3_bonf=0.53/R2_bonf=0.00, d=0.60: R3_bonf=1.00/R2_bonf=0.03]; r4_gapped_pos_both=[d=0.25: R3_bonf=0.00/R2_bonf=0.00, d=0.40: R3_bonf=0.13/R2_bonf=0.00, d=0.60: R3_bonf=0.63/R2_bonf=0.00].",
+    "End-to-end run_contrast_scan (orders 2..4, vacuous r=2 excluded from irreducible_rung==3 counts): 3/3 planted gapped words Holm-rejected (A.C..G: within-order #1 (R1_fisher=0.039, R1_win=0.818, R3 p_adj=1.68e-22), GA.T.C: within-order #1 (R1_fisher=0.066, R1_win=0.368, R3 p_adj=7.19e-09), CG..T: within-order #1 (R1_fisher=0.108, R1_win=0.635, R3 p_adj=2.03e-03)). Uniform i.i.d. null control (delta=0, n_reps=20): Rung-3 raw FPR=0.00 (CP95 [0.0000, 0.1684])."
   ],
   "single_mask_scenarios": [
     {
@@ -67,7 +89,8 @@
       "fg_to_bg_freq_ratio": 1.0061480163947103,
       "mean_fg_seq_presence": 0.9568999999999999,
       "mean_bg_seq_presence": 0.9546999999999997,
-      "median_rung1_p": 0.40977054221948206,
+      "median_rung1_fisher_p": 0.40977054221948206,
+      "median_rung1_window_p": 0.21185908053204472,
       "median_rung2_p": 2.090024146818531e-34,
       "median_rung3_p": 2.090024146818531e-34,
       "mean_delta_fg": 0.7262852859836638,
@@ -77,21 +100,30 @@
       "mean_se_diff": 0.06036720731299776,
       "power_raw_alpha05": {
         "rung1_fisher": 0.05,
+        "rung1_window": 0.1,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.003125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0
+      },
+      "is_vacuous_r2_rung3": true
     },
     {
       "scenario": "r2_gapped_pos_both",
@@ -118,7 +150,8 @@
       "fg_to_bg_freq_ratio": 1.0147148129116643,
       "mean_fg_seq_presence": 0.9844000000000002,
       "mean_bg_seq_presence": 0.9846999999999999,
-      "median_rung1_p": 0.7955381215057922,
+      "median_rung1_fisher_p": 0.7955381215057922,
+      "median_rung1_window_p": 0.4004121580307811,
       "median_rung2_p": 1.063148035025492e-19,
       "median_rung3_p": 1.063148035025492e-19,
       "mean_delta_fg": 0.36944686098554835,
@@ -128,21 +161,30 @@
       "mean_se_diff": 0.04128419623046993,
       "power_raw_alpha05": {
         "rung1_fisher": 0.05,
+        "rung1_window": 0.1,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.005,
         "rung1_fisher": 0.05,
+        "rung1_window": 0.05,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0
+      },
+      "is_vacuous_r2_rung3": true
     },
     {
       "scenario": "r2_gapped_neg_both",
@@ -169,7 +211,8 @@
       "fg_to_bg_freq_ratio": 1.057562524811433,
       "mean_fg_seq_presence": 0.5706,
       "mean_bg_seq_presence": 0.5451,
-      "median_rung1_p": 0.38956377313941304,
+      "median_rung1_fisher_p": 0.38956377313941304,
+      "median_rung1_window_p": 0.2666048011310383,
       "median_rung2_p": 5.882659730903353e-16,
       "median_rung3_p": 5.882659730903353e-16,
       "mean_delta_fg": -0.7123732325749486,
@@ -179,21 +222,30 @@
       "mean_se_diff": 0.08718385631679522,
       "power_raw_alpha05": {
         "rung1_fisher": 0.2,
+        "rung1_window": 0.2,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.005,
         "rung1_fisher": 0.05,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 0
+      },
+      "is_vacuous_r2_rung3": true
     },
     {
       "scenario": "r3_contig_pos_single",
@@ -221,7 +273,8 @@
       "fg_to_bg_freq_ratio": 0.9923292215196432,
       "mean_fg_seq_presence": 0.8198333333333334,
       "mean_bg_seq_presence": 0.8218333333333332,
-      "median_rung1_p": 0.6086266016511401,
+      "median_rung1_fisher_p": 0.6086266016511401,
+      "median_rung1_window_p": 0.4980469053663426,
       "median_rung2_p": 2.3842715430387443e-35,
       "median_rung3_p": 4.041926132900406e-15,
       "mean_delta_fg": 0.6380143683603835,
@@ -231,21 +284,30 @@
       "mean_se_diff": 0.08425928386986702,
       "power_raw_alpha05": {
         "rung1_fisher": 0.0,
+        "rung1_window": 0.05,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.00078125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r3_gapped_pos_both",
@@ -273,7 +335,8 @@
       "fg_to_bg_freq_ratio": 0.9977859778597785,
       "mean_fg_seq_presence": 0.9124166666666668,
       "mean_bg_seq_presence": 0.8927499999999998,
-      "median_rung1_p": 0.44151740722207183,
+      "median_rung1_fisher_p": 0.44151740722207183,
+      "median_rung1_window_p": 0.6493026804433215,
       "median_rung2_p": 0.482604459711102,
       "median_rung3_p": 3.447097013831652e-07,
       "mean_delta_fg": 0.3467388218574533,
@@ -283,21 +346,30 @@
       "mean_se_diff": 0.06433921468494858,
       "power_raw_alpha05": {
         "rung1_fisher": 0.25,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.00078125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r3_gapped_neg_single",
@@ -325,7 +397,8 @@
       "fg_to_bg_freq_ratio": 1.0458699472759225,
       "mean_fg_seq_presence": 0.4026666666666666,
       "mean_bg_seq_presence": 0.38608333333333333,
-      "median_rung1_p": 0.5283283418067803,
+      "median_rung1_fisher_p": 0.5283283418067803,
+      "median_rung1_window_p": 0.7560153038185846,
       "median_rung2_p": 5.878098948723537e-13,
       "median_rung3_p": 3.8445142746408687e-10,
       "mean_delta_fg": -0.7527362712536803,
@@ -335,21 +408,30 @@
       "mean_se_diff": 0.1188664374753348,
       "power_raw_alpha05": {
         "rung1_fisher": 0.05,
+        "rung1_window": 0.05,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.00078125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r4_contig_pos_single",
@@ -378,7 +460,8 @@
       "fg_to_bg_freq_ratio": 1.0189811223170417,
       "mean_fg_seq_presence": 0.719375,
       "mean_bg_seq_presence": 0.7120000000000001,
-      "median_rung1_p": 0.5435150945018843,
+      "median_rung1_fisher_p": 0.5435150945018843,
+      "median_rung1_window_p": 0.4690365839927791,
       "median_rung2_p": 0.46246561570194683,
       "median_rung3_p": 1.7115375660504315e-12,
       "mean_delta_fg": 0.7273536060320073,
@@ -388,21 +471,30 @@
       "mean_se_diff": 0.1030666619154903,
       "power_raw_alpha05": {
         "rung1_fisher": 0.1,
+        "rung1_window": 0.15,
         "rung2_comp": 0.15,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.0001953125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r4_gapped_pos_both",
@@ -431,7 +523,8 @@
       "fg_to_bg_freq_ratio": 1.0085340349456926,
       "mean_fg_seq_presence": 0.8384374999999998,
       "mean_bg_seq_presence": 0.8196875,
-      "median_rung1_p": 0.41655289420749236,
+      "median_rung1_fisher_p": 0.41655289420749236,
+      "median_rung1_window_p": 0.4385565342020899,
       "median_rung2_p": 0.41236819196496904,
       "median_rung3_p": 6.096529415254105e-08,
       "mean_delta_fg": 0.41252638371045436,
@@ -441,21 +534,30 @@
       "mean_se_diff": 0.07595296421216093,
       "power_raw_alpha05": {
         "rung1_fisher": 0.05,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.0001953125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 0.9
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r4_gapped_neg_both",
@@ -484,7 +586,8 @@
       "fg_to_bg_freq_ratio": 0.9920498495917492,
       "mean_fg_seq_presence": 0.24543750000000003,
       "mean_bg_seq_presence": 0.24474999999999997,
-      "median_rung1_p": 0.790923778464619,
+      "median_rung1_fisher_p": 0.790923778464619,
+      "median_rung1_window_p": 0.5397240797831939,
       "median_rung2_p": 5.595827304240899e-15,
       "median_rung3_p": 3.4389403315178025e-08,
       "mean_delta_fg": -0.8483213172202593,
@@ -494,21 +597,30 @@
       "mean_se_diff": 0.14047286486096272,
       "power_raw_alpha05": {
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.0003676470588235294,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 1.0,
         "rung3_c1": 1.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 0,
         "1": 0,
         "2": 0,
         "3": 20
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "3": 20
+      },
+      "is_vacuous_r2_rung3": false
     },
     {
       "scenario": "r3_null_control_single",
@@ -536,7 +648,8 @@
       "fg_to_bg_freq_ratio": 1.0147648381734624,
       "mean_fg_seq_presence": 0.5984166666666667,
       "mean_bg_seq_presence": 0.5964166666666666,
-      "median_rung1_p": 0.5369158133550822,
+      "median_rung1_fisher_p": 0.5369158133550822,
+      "median_rung1_window_p": 0.6175741042051689,
       "median_rung2_p": 0.5369261889746019,
       "median_rung3_p": 0.5712419654870176,
       "mean_delta_fg": 0.019107365762719063,
@@ -546,23 +659,298 @@
       "mean_se_diff": 0.09596505067039177,
       "power_raw_alpha05": {
         "rung1_fisher": 0.05,
+        "rung1_window": 0.05,
         "rung2_comp": 0.05,
         "rung3_c1": 0.0
       },
       "power_bonferroni_mask": {
         "alpha_bonf": 0.00078125,
         "rung1_fisher": 0.0,
+        "rung1_window": 0.0,
         "rung2_comp": 0.0,
         "rung3_c1": 0.0
       },
-      "irreducible_rung_counts": {
+      "irreducible_rung_counts_all": {
         "0": 18,
         "1": 1,
         "2": 1,
         "3": 0
-      }
+      },
+      "irreducible_rung_counts_r_ge_3": {
+        "0": 18,
+        "1": 1,
+        "2": 1,
+        "3": 0
+      },
+      "is_vacuous_r2_rung3": false
     }
   ],
+  "delta_power_curve": [
+    {
+      "scenario": "r3_gapped_pos_both",
+      "mask": [
+        0,
+        2,
+        5
+      ],
+      "word": "CGT",
+      "strand_mode": "both",
+      "n_seqs_per_group": 600,
+      "seq_len": 60,
+      "curve": [
+        {
+          "interaction_delta": 0.25,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.1,
+            "rung1_window": 0.03333333333333333,
+            "rung2_comp": 0.03333333333333333,
+            "rung3_c1": 0.4
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.00078125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.0,
+            "rung3_c1": 0.06666666666666667
+          },
+          "median_rung2_p": 0.4042841193720113,
+          "median_rung3_p": 0.06219250578036406,
+          "mean_joint_delta_diff": 0.13273059497220316,
+          "mean_se_diff": 0.0661508521208529
+        },
+        {
+          "interaction_delta": 0.4,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.1,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.1,
+            "rung3_c1": 1.0
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.00078125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.0,
+            "rung3_c1": 0.5333333333333333
+          },
+          "median_rung2_p": 0.43413497665546513,
+          "median_rung3_p": 0.0005391937008236213,
+          "mean_joint_delta_diff": 0.23179559514603737,
+          "mean_se_diff": 0.06525232069800484
+        },
+        {
+          "interaction_delta": 0.6,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.03333333333333333,
+            "rung1_window": 0.06666666666666667,
+            "rung2_comp": 0.06666666666666667,
+            "rung3_c1": 1.0
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.00078125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.03333333333333333,
+            "rung3_c1": 1.0
+          },
+          "median_rung2_p": 0.4919967853798164,
+          "median_rung3_p": 4.0093116892237346e-08,
+          "mean_joint_delta_diff": 0.34990780747167427,
+          "mean_se_diff": 0.0643448327135839
+        }
+      ]
+    },
+    {
+      "scenario": "r4_gapped_pos_both",
+      "mask": [
+        0,
+        1,
+        3,
+        5
+      ],
+      "word": "GATC",
+      "strand_mode": "both",
+      "n_seqs_per_group": 800,
+      "seq_len": 160,
+      "curve": [
+        {
+          "interaction_delta": 0.25,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.03333333333333333,
+            "rung1_window": 0.1,
+            "rung2_comp": 0.13333333333333333,
+            "rung3_c1": 0.3333333333333333
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.0001953125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.0,
+            "rung3_c1": 0.0
+          },
+          "median_rung2_p": 0.45540744147140644,
+          "median_rung3_p": 0.09126021484347951,
+          "mean_joint_delta_diff": 0.12651155838839737,
+          "mean_se_diff": 0.07888581426564968
+        },
+        {
+          "interaction_delta": 0.4,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.03333333333333333,
+            "rung1_window": 0.03333333333333333,
+            "rung2_comp": 0.03333333333333333,
+            "rung3_c1": 0.8666666666666667
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.0001953125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.0,
+            "rung3_c1": 0.13333333333333333
+          },
+          "median_rung2_p": 0.40729313415323654,
+          "median_rung3_p": 0.003502542246018222,
+          "mean_joint_delta_diff": 0.21745787125609267,
+          "mean_se_diff": 0.07784953228971188
+        },
+        {
+          "interaction_delta": 0.6,
+          "n_reps": 30,
+          "power_raw_alpha05": {
+            "rung1_fisher": 0.06666666666666667,
+            "rung1_window": 0.03333333333333333,
+            "rung2_comp": 0.06666666666666667,
+            "rung3_c1": 0.9666666666666667
+          },
+          "power_bonferroni_mask": {
+            "alpha_bonf": 0.0001953125,
+            "rung1_fisher": 0.0,
+            "rung1_window": 0.0,
+            "rung2_comp": 0.0,
+            "rung3_c1": 0.6333333333333333
+          },
+          "median_rung2_p": 0.4204967875147166,
+          "median_rung3_p": 5.3502746063841074e-05,
+          "mean_joint_delta_diff": 0.30793611868324716,
+          "mean_se_diff": 0.07655407823602275
+        }
+      ]
+    }
+  ],
+  "stress_nulls_200rep": {
+    "iid_composition_shift": {
+      "description": "fg uniform i.i.d. (GC=0.50) vs bg i.i.d. (GC=0.65); zero true Rung-3 at r>=3",
+      "n_reps": 200,
+      "n_perm": 99,
+      "n_seqs_per_group": 600,
+      "seq_len": 80,
+      "by_mask": {
+        "[0, 2, 5]": {
+          "n_reps": 200,
+          "median_lambda_gc": 1.026,
+          "mean_z2": 1.0203,
+          "asymptotic_bonf_fwer": 0.08,
+          "asymptotic_bonf_n_rej": 16,
+          "asymptotic_bonf_cp95_ci": [
+            0.0464,
+            0.1267
+          ],
+          "gc_strat_perm_maxt_fwer": 0.045,
+          "gc_strat_perm_maxt_n_rej": 9,
+          "gc_strat_perm_maxt_cp95_ci": [
+            0.0208,
+            0.0837
+          ]
+        },
+        "[0, 1, 2, 3]": {
+          "n_reps": 200,
+          "median_lambda_gc": 0.9992,
+          "mean_z2": 0.9881,
+          "asymptotic_bonf_fwer": 0.055,
+          "asymptotic_bonf_n_rej": 11,
+          "asymptotic_bonf_cp95_ci": [
+            0.0278,
+            0.0963
+          ],
+          "gc_strat_perm_maxt_fwer": 0.045,
+          "gc_strat_perm_maxt_n_rej": 9,
+          "gc_strat_perm_maxt_cp95_ci": [
+            0.0208,
+            0.0837
+          ]
+        }
+      },
+      "union_2masks_asymptotic_fwer": 0.13,
+      "union_2masks_asymptotic_cp95_ci": [
+        0.0867,
+        0.1847
+      ],
+      "union_2masks_gc_strat_perm_fwer": 0.09,
+      "union_2masks_gc_strat_perm_cp95_ci": [
+        0.0542,
+        0.1385
+      ]
+    },
+    "sticky_markov1_bg": {
+      "description": "fg uniform i.i.d. (GC=0.50) vs bg sticky Markov-1 (diag=0.7, GC=0.50); zero true Rung-3 at r>=3",
+      "n_reps": 200,
+      "n_perm": 99,
+      "n_seqs_per_group": 600,
+      "seq_len": 80,
+      "by_mask": {
+        "[0, 2, 5]": {
+          "n_reps": 200,
+          "median_lambda_gc": 1.2072,
+          "mean_z2": 1.1785,
+          "asymptotic_bonf_fwer": 0.12,
+          "asymptotic_bonf_n_rej": 24,
+          "asymptotic_bonf_cp95_ci": [
+            0.0784,
+            0.1733
+          ],
+          "gc_strat_perm_maxt_fwer": 0.03,
+          "gc_strat_perm_maxt_n_rej": 6,
+          "gc_strat_perm_maxt_cp95_ci": [
+            0.0111,
+            0.0642
+          ]
+        },
+        "[0, 1, 2, 3]": {
+          "n_reps": 200,
+          "median_lambda_gc": 1.0186,
+          "mean_z2": 0.9895,
+          "asymptotic_bonf_fwer": 0.04,
+          "asymptotic_bonf_n_rej": 8,
+          "asymptotic_bonf_cp95_ci": [
+            0.0174,
+            0.0773
+          ],
+          "gc_strat_perm_maxt_fwer": 0.01,
+          "gc_strat_perm_maxt_n_rej": 2,
+          "gc_strat_perm_maxt_cp95_ci": [
+            0.0012,
+            0.0357
+          ]
+        }
+      },
+      "union_2masks_asymptotic_fwer": 0.155,
+      "union_2masks_asymptotic_cp95_ci": [
+        0.1078,
+        0.2127
+      ],
+      "union_2masks_gc_strat_perm_fwer": 0.04,
+      "union_2masks_gc_strat_perm_cp95_ci": [
+        0.0174,
+        0.0773
+      ]
+    },
+    "elapsed_sec": 37.991
+  },
   "pipeline_scans": [
     {
       "name": "pipeline_gapped_r3_single_pos",
@@ -578,8 +966,12 @@
       "n_masks_scanned": 25,
       "family_size_raw": 3280,
       "total_holm_rejections": 9,
+      "n_irreducible_rung3_all": 193,
+      "n_irreducible_rung3_r_ge_3": 174,
+      "n_vacuous_r2_rung3_excluded": 19,
       "planted_row": {
-        "rung1_p": 0.039220570765596326,
+        "rung1_fisher_p": 0.039220570765596326,
+        "rung1_window_p": 0.817920843409955,
         "rung2_p": 3.0397208960752484e-53,
         "rung3_p": 5.122016674970532e-26,
         "p_adj_holm": 1.6800214693903345e-22,
@@ -600,12 +992,13 @@
             5
           ],
           "order": 3,
-          "rung1_p": 0.039220570765596326,
+          "rung1_fisher_p": 0.039220570765596326,
           "rung2_p": 3.0397208960752484e-53,
           "rung3_p": 5.122016674970532e-26,
           "p_adj_holm": 1.6800214693903345e-22,
           "joint_delta_diff": 0.8384086829208535,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         },
         {
           "pattern": "A....G",
@@ -614,12 +1007,13 @@
             5
           ],
           "order": 2,
-          "rung1_p": 0.6244633271643567,
+          "rung1_fisher_p": 0.6244633271643567,
           "rung2_p": 4.801852170507409e-11,
           "rung3_p": 4.801852170507409e-11,
           "p_adj_holm": 1.5745273267093793e-07,
           "joint_delta_diff": 0.2381740333961327,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "C..G",
@@ -628,12 +1022,13 @@
             3
           ],
           "order": 2,
-          "rung1_p": 0.03091565859957158,
+          "rung1_fisher_p": 0.03091565859957158,
           "rung2_p": 4.626796800327254e-10,
           "rung3_p": 4.626796800327254e-10,
           "p_adj_holm": 1.5166639911472738e-06,
           "joint_delta_diff": 0.2211687212153342,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "A.C",
@@ -642,12 +1037,13 @@
             2
           ],
           "order": 2,
-          "rung1_p": 0.062053732009212006,
+          "rung1_fisher_p": 0.062053732009212006,
           "rung2_p": 1.2521467342538666e-08,
           "rung3_p": 1.2521467342538666e-08,
           "p_adj_holm": 4.103284848149921e-05,
           "joint_delta_diff": 0.20140113943869103,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "A.C..C",
@@ -657,15 +1053,16 @@
             5
           ],
           "order": 3,
-          "rung1_p": 8.608874159713297e-30,
+          "rung1_fisher_p": 8.608874159713297e-30,
           "rung2_p": 0.0011682303416617247,
           "rung3_p": 3.9129193812168057e-08,
           "p_adj_holm": 0.00012818723892866256,
           "joint_delta_diff": -0.46089554449130005,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         }
       ],
-      "elapsed_sec": 1.7299432639993029
+      "elapsed_sec": 2.7807250280020526
     },
     {
       "name": "pipeline_gapped_r4_both_pos",
@@ -682,8 +1079,12 @@
       "n_masks_scanned": 18,
       "family_size_raw": 1682,
       "total_holm_rejections": 23,
+      "n_irreducible_rung3_all": 155,
+      "n_irreducible_rung3_r_ge_3": 131,
+      "n_vacuous_r2_rung3_excluded": 24,
       "planted_row": {
-        "rung1_p": 0.06578282851526286,
+        "rung1_fisher_p": 0.06578282851526286,
+        "rung1_window_p": 0.36783453036664937,
         "rung2_p": 0.4070464379208548,
         "rung3_p": 4.303603097623369e-12,
         "p_adj_holm": 7.187017173031027e-09,
@@ -703,12 +1104,13 @@
             1
           ],
           "order": 2,
-          "rung1_p": 1.0,
+          "rung1_fisher_p": 1.0,
           "rung2_p": 0.0,
           "rung3_p": 0.0,
           "p_adj_holm": 0.0,
           "joint_delta_diff": -0.57999651609213,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "AG",
@@ -717,12 +1119,13 @@
             1
           ],
           "order": 2,
-          "rung1_p": 1.0,
+          "rung1_fisher_p": 1.0,
           "rung2_p": 2.4436431281388666e-304,
           "rung3_p": 2.4436431281388666e-304,
           "p_adj_holm": 4.107764098401435e-301,
           "joint_delta_diff": 0.5363402650779613,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "AC",
@@ -731,12 +1134,13 @@
             1
           ],
           "order": 2,
-          "rung1_p": 1.0,
+          "rung1_fisher_p": 1.0,
           "rung2_p": 1.290831067584783e-293,
           "rung3_p": 1.290831067584783e-293,
           "p_adj_holm": 2.1685961935424354e-290,
           "joint_delta_diff": 0.5353682023573123,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "AT",
@@ -745,12 +1149,13 @@
             1
           ],
           "order": 2,
-          "rung1_p": 1.0,
+          "rung1_fisher_p": 1.0,
           "rung2_p": 1.6492624672408047e-289,
           "rung3_p": 1.6492624672408047e-289,
           "p_adj_holm": 2.769111682497311e-286,
           "joint_delta_diff": -0.7261334741337613,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "CA",
@@ -759,15 +1164,16 @@
             1
           ],
           "order": 2,
-          "rung1_p": 1.0,
+          "rung1_fisher_p": 1.0,
           "rung2_p": 3.784763836308035e-285,
           "rung3_p": 3.784763836308035e-285,
           "p_adj_holm": 6.350833717324883e-282,
           "joint_delta_diff": 0.5266318919096211,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         }
       ],
-      "elapsed_sec": 1.2170241310013807
+      "elapsed_sec": 1.9407340660036425
     },
     {
       "name": "pipeline_gapped_r3_both_neg",
@@ -783,8 +1189,12 @@
       "n_masks_scanned": 18,
       "family_size_raw": 1682,
       "total_holm_rejections": 1,
+      "n_irreducible_rung3_all": 77,
+      "n_irreducible_rung3_r_ge_3": 74,
+      "n_vacuous_r2_rung3_excluded": 3,
       "planted_row": {
-        "rung1_p": 0.10755582431844184,
+        "rung1_fisher_p": 0.10755582431844184,
+        "rung1_window_p": 0.6348427963670122,
         "rung2_p": 1.1611128180529966e-12,
         "rung3_p": 1.2047281357342522e-06,
         "p_adj_holm": 0.002026352724305012,
@@ -805,12 +1215,13 @@
             4
           ],
           "order": 3,
-          "rung1_p": 0.10755582431844184,
+          "rung1_fisher_p": 0.10755582431844184,
           "rung2_p": 1.1611128180529966e-12,
           "rung3_p": 1.2047281357342522e-06,
           "p_adj_holm": 0.002026352724305012,
           "joint_delta_diff": -0.3323522494941761,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         },
         {
           "pattern": "TAA..A",
@@ -821,12 +1232,13 @@
             5
           ],
           "order": 4,
-          "rung1_p": 5.001725731532982e-16,
+          "rung1_fisher_p": 5.001725731532982e-16,
           "rung2_p": 0.027604781016687233,
           "rung3_p": 5.782727371917548e-05,
           "p_adj_holm": 0.09720764712193398,
           "joint_delta_diff": 0.5229115325065842,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         },
         {
           "pattern": "CG",
@@ -835,12 +1247,13 @@
             1
           ],
           "order": 2,
-          "rung1_p": 3.0636041311506104e-10,
+          "rung1_fisher_p": 3.0636041311506104e-10,
           "rung2_p": 0.00013848211427353903,
           "rung3_p": 0.00013848211427353903,
           "p_adj_holm": 0.23264995197954558,
           "joint_delta_diff": -0.1566452987822044,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": true
         },
         {
           "pattern": "AA.GA",
@@ -851,12 +1264,13 @@
             4
           ],
           "order": 4,
-          "rung1_p": 2.4904259081000772e-11,
+          "rung1_fisher_p": 2.4904259081000772e-11,
           "rung2_p": 0.007540795468419046,
           "rung3_p": 0.0006627676758256245,
           "p_adj_holm": 1.0,
           "joint_delta_diff": -0.47090150703986283,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         },
         {
           "pattern": "TGT..C",
@@ -867,15 +1281,16 @@
             5
           ],
           "order": 4,
-          "rung1_p": 0.7783236236989132,
+          "rung1_fisher_p": 0.7783236236989132,
           "rung2_p": 0.057672357426286736,
           "rung3_p": 0.0024039590076528,
           "p_adj_holm": 1.0,
           "joint_delta_diff": -0.45248762153006655,
-          "irreducible_rung": 3
+          "irreducible_rung": 3,
+          "is_vacuous_r2_rung3": false
         }
       ],
-      "elapsed_sec": 1.007753910998872
+      "elapsed_sec": 1.4423090510026668
     }
   ]
 }
