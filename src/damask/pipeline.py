@@ -1,0 +1,1207 @@
+"""End-to-end background and contrast scan orchestrators for Damask.
+
+Wires together mask canonicalisation, counting, priors, IPF, core statistical
+tests, calibration, multiplicity control, and contrast ladders into two
+high-level entry points (:func:`run_background_scan`,
+:func:`run_contrast_scan`) plus the strictly descriptive post-scan
+:func:`annotate_lowest_irreducible_order` annotator.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import time
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from scipy import special
+
+from damask import (
+    calibration,
+    contrasts,
+    counting,
+    fibre,
+    ipf,
+    multiplicity,
+    priors,
+    stats,
+)
+from damask.masks import build_canonical_mask_map, build_rc_word_perm
+from damask.types import (
+    ALPHABET_SIZE,
+    ContrastScanTable,
+    Corpus,
+    Mask,
+    MaskCountTable,
+    MaskTestResult,
+    MultiplicitySummary,
+    ScanConfig,
+    StrandMode,
+    WordScanTable,
+)
+
+CalibrationMode = Literal["none", "block_jackknife", "gc_cmh"]
+BackgroundMultiplicityMode = Literal["holm", "order_holm", "bh", "tarone", "meinshausen"]
+ContrastMode = Literal["C1", "C2"]
+ContrastMultiplicityMode = Literal["holm", "order_holm", "bh", "tarone", "max_t"]
+
+_INV_SQRT2: float = 1.0 / math.sqrt(2.0)
+
+
+# ---------------------------------------------------------------------------
+# Result dataclasses
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class BackgroundScanResult:
+    """Complete result of a Damask background (or ``C2`` reference-prior) scan."""
+
+    config: ScanConfig
+    masks: tuple[Mask, ...]
+    mask_results: tuple[MaskTestResult, ...]
+    words: WordScanTable
+    p_adj: np.ndarray
+    rejected: np.ndarray
+    multiplicity: MultiplicitySummary
+    lowest_irreducible_order: np.ndarray
+    calibration_applied: str
+    elapsed_sec: float
+
+
+@dataclass(frozen=True)
+class ContrastScanResult:
+    """Complete result of a Damask ``C1`` / ``C3`` extra-coordinate contrast scan."""
+
+    config: ScanConfig
+    masks: tuple[Mask, ...]
+    mask_results: tuple[MaskTestResult, ...]
+    contrasts: ContrastScanTable
+    p_adj: np.ndarray
+    rejected: np.ndarray
+    multiplicity: MultiplicitySummary
+    elapsed_sec: float
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+def _validate_alpha(alpha: float) -> float:
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float, np.number)):
+        raise ValueError(f"alpha must be a real number in (0, 1], got {alpha!r}")
+    a = float(alpha)
+    if not math.isfinite(a) or not (0.0 < a <= 1.0):
+        raise ValueError(f"alpha must lie in (0, 1], got {alpha!r}")
+    return a
+
+
+def _validate_nonneg_int(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, np.integer)) or int(val) < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {val!r}")
+    return int(val)
+
+
+def _corpus_with_strand(corpus: Corpus, strand_mode: StrandMode) -> Corpus:
+    if corpus.strand_mode == strand_mode:
+        return corpus
+    return Corpus(
+        concat_bases=corpus.concat_bases,
+        offsets=corpus.offsets,
+        seq_ids=corpus.seq_ids,
+        strand_mode=strand_mode,
+        labels=corpus.labels,
+        covariates=corpus.covariates,
+        strata=corpus.strata,
+    )
+
+
+def _subset_corpus(corpus: Corpus, seq_indices: np.ndarray) -> Corpus:
+    """Build a contiguous CSR sub-``Corpus`` for ``seq_indices``."""
+    idx = np.asarray(seq_indices, dtype=np.int64)
+    n_sub = int(idx.size)
+    if n_sub == 0:
+        return Corpus(
+            concat_bases=np.empty(0, dtype=np.uint8),
+            offsets=np.zeros(1, dtype=np.int64),
+            seq_ids=(),
+            strand_mode=corpus.strand_mode,
+        )
+
+    start = int(idx[0])
+    end = int(idx[-1]) + 1
+    if end - start == n_sub and np.array_equal(idx, np.arange(start, end, dtype=np.int64)):
+        b0 = int(corpus.offsets[start])
+        b1 = int(corpus.offsets[end])
+        return Corpus(
+            concat_bases=np.ascontiguousarray(corpus.concat_bases[b0:b1], dtype=np.uint8),
+            offsets=np.ascontiguousarray(corpus.offsets[start : end + 1] - b0, dtype=np.int64),
+            seq_ids=corpus.seq_ids[start:end],
+            strand_mode=corpus.strand_mode,
+        )
+
+    lengths = corpus.lengths[idx]
+    sub_offsets = np.empty(n_sub + 1, dtype=np.int64)
+    sub_offsets[0] = 0
+    np.cumsum(lengths, out=sub_offsets[1:])
+    total_len = int(sub_offsets[-1])
+    sub_bases = np.empty(total_len, dtype=np.uint8)
+    for out_i, src_i in enumerate(idx.tolist()):
+        dst0 = int(sub_offsets[out_i])
+        dst1 = int(sub_offsets[out_i + 1])
+        if dst1 > dst0:
+            s0 = int(corpus.offsets[src_i])
+            s1 = int(corpus.offsets[src_i + 1])
+            sub_bases[dst0:dst1] = corpus.concat_bases[s0:s1]
+    sub_ids = tuple(corpus.seq_ids[i] for i in idx.tolist())
+    return Corpus(
+        concat_bases=sub_bases,
+        offsets=sub_offsets,
+        seq_ids=sub_ids,
+        strand_mode=corpus.strand_mode,
+    )
+
+
+def _resolve_masks(
+    config: ScanConfig,
+    masks: Sequence[Mask] | None,
+) -> tuple[Mask, ...]:
+    if masks is not None:
+        resolved: list[Mask] = []
+        for m in masks:
+            if not isinstance(m, Mask):
+                raise TypeError(f"All entries in masks must be Mask instances, got {type(m).__name__}")
+            resolved.append(m)
+        return tuple(resolved)
+
+    out: list[Mask] = []
+    for r in config.orders:
+        cmap = build_canonical_mask_map(config.max_span, r, strand_mode=config.strand_mode)
+        out.extend(cmap.canonical_masks)
+    return tuple(out)
+
+
+def _empty_word_scan_table() -> WordScanTable:
+    return WordScanTable(
+        mask_idx=np.empty(0, dtype=np.int32),
+        order=np.empty(0, dtype=np.uint8),
+        word_code=np.empty(0, dtype=np.uint16),
+        obs=np.empty(0, dtype=np.float64),
+        exp=np.empty(0, dtype=np.float64),
+        delta_hat=np.empty(0, dtype=np.float64),
+        delta_is_boundary=np.empty(0, dtype=bool),
+        se_delta=np.empty(0, dtype=np.float64),
+        kirkwood_log_ratio=np.empty(0, dtype=np.float64),
+        z_score=np.empty(0, dtype=np.float64),
+        g2_1=np.empty(0, dtype=np.float64),
+        deviance_bound=np.empty(0, dtype=np.float64),
+        leverage_1_minus_h=np.empty(0, dtype=np.float64),
+        p_value=np.empty(0, dtype=np.float64),
+        p_min_tarone=np.empty(0, dtype=np.float64),
+        peel_step=np.empty(0, dtype=np.int16),
+        is_self_conjugate=np.empty(0, dtype=bool),
+        test_kind=np.empty(0, dtype=object),
+    )
+
+
+def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
+    if not tables:
+        return _empty_word_scan_table()
+    if len(tables) == 1:
+        return tables[0]
+    return WordScanTable(
+        mask_idx=np.concatenate([t.mask_idx for t in tables]),
+        order=np.concatenate([t.order for t in tables]),
+        word_code=np.concatenate([t.word_code for t in tables]),
+        obs=np.concatenate([t.obs for t in tables]),
+        exp=np.concatenate([t.exp for t in tables]),
+        delta_hat=np.concatenate([t.delta_hat for t in tables]),
+        delta_is_boundary=np.concatenate([t.delta_is_boundary for t in tables]),
+        se_delta=np.concatenate([t.se_delta for t in tables]),
+        kirkwood_log_ratio=np.concatenate([t.kirkwood_log_ratio for t in tables]),
+        z_score=np.concatenate([t.z_score for t in tables]),
+        g2_1=np.concatenate([t.g2_1 for t in tables]),
+        deviance_bound=np.concatenate([t.deviance_bound for t in tables]),
+        leverage_1_minus_h=np.concatenate([t.leverage_1_minus_h for t in tables]),
+        p_value=np.concatenate([t.p_value for t in tables]),
+        p_min_tarone=np.concatenate([t.p_min_tarone for t in tables]),
+        peel_step=np.concatenate([t.peel_step for t in tables]),
+        is_self_conjugate=np.concatenate([t.is_self_conjugate for t in tables]),
+        test_kind=np.concatenate([t.test_kind for t in tables]),
+    )
+
+
+def _empty_contrast_scan_table() -> ContrastScanTable:
+    return ContrastScanTable(
+        mask_idx=np.empty(0, dtype=np.int32),
+        order=np.empty(0, dtype=np.uint8),
+        word_code=np.empty(0, dtype=np.uint16),
+        rung1_p=np.empty(0, dtype=np.float64),
+        rung2_p=np.empty(0, dtype=np.float64),
+        rung3_p=np.empty(0, dtype=np.float64),
+        delta_fg=np.empty(0, dtype=np.float64),
+        delta_bg=np.empty(0, dtype=np.float64),
+        joint_delta_diff=np.empty(0, dtype=np.float64),
+        quick_delta_diff=np.empty(0, dtype=np.float64),
+        se_diff=np.empty(0, dtype=np.float64),
+        g2_contrast=np.empty(0, dtype=np.float64),
+        df=np.empty(0, dtype=np.int16),
+        irreducible_rung=np.empty(0, dtype=np.int8),
+    )
+
+
+def _concat_contrast_scan_tables(tables: Sequence[ContrastScanTable]) -> ContrastScanTable:
+    if not tables:
+        return _empty_contrast_scan_table()
+    if len(tables) == 1:
+        return tables[0]
+    return ContrastScanTable(
+        mask_idx=np.concatenate([t.mask_idx for t in tables]),
+        order=np.concatenate([t.order for t in tables]),
+        word_code=np.concatenate([t.word_code for t in tables]),
+        rung1_p=np.concatenate([t.rung1_p for t in tables]),
+        rung2_p=np.concatenate([t.rung2_p for t in tables]),
+        rung3_p=np.concatenate([t.rung3_p for t in tables]),
+        delta_fg=np.concatenate([t.delta_fg for t in tables]),
+        delta_bg=np.concatenate([t.delta_bg for t in tables]),
+        joint_delta_diff=np.concatenate([t.joint_delta_diff for t in tables]),
+        quick_delta_diff=np.concatenate([t.quick_delta_diff for t in tables]),
+        se_diff=np.concatenate([t.se_diff for t in tables]),
+        g2_contrast=np.concatenate([t.g2_contrast for t in tables]),
+        df=np.concatenate([t.df for t in tables]),
+        irreducible_rung=np.concatenate([t.irreducible_rung for t in tables]),
+    )
+
+
+def _scan_e1_mask(
+    table: MaskCountTable,
+    *,
+    mask_idx: int,
+    tol: float,
+    max_iter: int,
+) -> tuple[MaskTestResult, WordScanTable, bool]:
+    """Run ``E1`` exact 1D fibre + closed-form ``2^r`` Wald test on a single mask."""
+    m = table.mask
+    r = m.order
+    n_cells = ALPHABET_SIZE ** r
+    is_pal_both = bool(m.is_palindromic and table.strand_mode == "both")
+    rc_perm = build_rc_word_perm(r).astype(np.intp)
+    codes_all = np.arange(n_cells, dtype=np.intp)
+    is_self_conj_all = rc_perm == codes_all
+    sel = np.flatnonzero(codes_all <= rc_perm) if is_pal_both else codes_all
+    n_rows = int(sel.size)
+
+    # Mask-level T1 summary via uniform-prior M0 IPF (supports Meinshausen & diagnostics).
+    m0_res = ipf.ipf(
+        table.counts,
+        prior=None,
+        tol=tol,
+        max_iter=max_iter,
+        return_log_potentials=False,
+        compute_diagnostics=False,
+    )
+    mask_res = stats.test_mask_t1(table, m0_res)
+
+    # Exact 1D fibre p-values; Tarone p_min only populated when strictly exact
+    # (single-strand or asymmetric both-strand masks).
+    compute_pmin = not is_pal_both
+    p_values, p_min_tarone = fibre.exact_fibre_batch(
+        table.counts,
+        word_codes=sel,
+        compute_tarone_pmin=compute_pmin,
+    )
+
+    obs_flat = np.asarray(table.counts, dtype=np.float64).ravel()
+    exp_flat = np.asarray(m0_res.expected, dtype=np.float64).ravel()
+    kirkwood_sel = stats.kirkwood_log_ratio_all(table.counts, pseudocount=0.5).ravel()[sel].copy()
+
+    delta_hat = np.empty(n_rows, dtype=np.float64)
+    delta_is_boundary = np.zeros(n_rows, dtype=bool)
+    se_delta = np.empty(n_rows, dtype=np.float64)
+    z_score = np.empty(n_rows, dtype=np.float64)
+
+    for i, code in enumerate(sel.tolist()):
+        t2r = fibre.collapse_2r(table.counts, code)
+        u_hat, se, z_val, _ = fibre.wald_2r(t2r, pseudocount=0.0)
+        if not math.isfinite(u_hat) or not math.isfinite(se) or not math.isfinite(z_val):
+            delta_is_boundary[i] = True
+            u_reg, se_reg, z_reg, _ = fibre.wald_2r(t2r, pseudocount=0.5)
+            delta_hat[i] = u_reg
+            se_delta[i] = se_reg
+            z_score[i] = z_reg
+        else:
+            delta_hat[i] = u_hat
+            se_delta[i] = se
+            z_score[i] = z_val
+
+    # Cell deviance bound from M0 fit (halved orbit sum on palindromic both-strand).
+    active_all = exp_flat > 0.0
+    d_cell = stats._cell_deviance(obs_flat, exp_flat, active_all)
+    if is_pal_both:
+        d_bound_all = np.where(
+            is_self_conj_all,
+            0.5 * d_cell,
+            0.5 * (d_cell + d_cell[rc_perm]),
+        )
+    else:
+        d_bound_all = d_cell
+
+    word_dtype = np.uint16 if r <= 8 else np.uint32
+    kind_label = "E1_fibre_approx" if is_pal_both else "E1_fibre"
+
+    word_tbl = WordScanTable(
+        mask_idx=np.full(n_rows, int(mask_idx), dtype=np.int32),
+        order=np.full(n_rows, r, dtype=np.uint8),
+        word_code=sel.astype(word_dtype),
+        obs=obs_flat[sel].copy(),
+        exp=exp_flat[sel].copy(),
+        delta_hat=delta_hat,
+        delta_is_boundary=delta_is_boundary,
+        se_delta=se_delta,
+        kirkwood_log_ratio=kirkwood_sel,
+        z_score=z_score,
+        g2_1=np.full(n_rows, np.nan, dtype=np.float64),
+        deviance_bound=d_bound_all[sel].copy(),
+        leverage_1_minus_h=np.full(n_rows, np.nan, dtype=np.float64),
+        p_value=p_values,
+        p_min_tarone=p_min_tarone,
+        peel_step=np.zeros(n_rows, dtype=np.int16),
+        is_self_conjugate=is_self_conj_all[sel].copy(),
+        test_kind=np.full(n_rows, kind_label, dtype=object),
+    )
+    return mask_res, word_tbl, is_pal_both
+
+
+def _apply_block_jackknife_to_word_table(
+    word_tbl: WordScanTable,
+    bvar: calibration.BlockVarianceResult,
+) -> None:
+    """Update ``se_delta``, ``z_score``, and ``p_value`` in-place via block-jackknife design effect."""
+    n_rows = len(word_tbl)
+    if n_rows == 0:
+        return
+    no_peels = not bool(np.any(word_tbl.peel_step > 0))
+    codes = word_tbl.word_code.astype(np.intp)
+
+    for i in range(n_rows):
+        c = int(codes[i])
+        v_nom = float(bvar.var_nom[c])
+        if v_nom <= 0.0:
+            continue
+        v_emp = float(bvar.var_emp[c])
+        if v_emp <= 0.0:
+            if int(word_tbl.peel_step[i]) == 0:
+                word_tbl.z_score[i] = 0.0
+                word_tbl.p_value[i] = 1.0
+            continue
+
+        deff = float(bvar.design_effect[c])
+        sqrt_deff = math.sqrt(deff)
+        if np.isfinite(word_tbl.se_delta[i]):
+            word_tbl.se_delta[i] = float(word_tbl.se_delta[i]) * sqrt_deff
+
+        if no_peels:
+            z_cal = float(bvar.z_calibrated[c])
+            word_tbl.z_score[i] = z_cal
+            if str(word_tbl.test_kind[i]) == "T2a" and np.isfinite(word_tbl.g2_1[i]):
+                g2_cal = abs(float(word_tbl.g2_1[i])) / deff
+                word_tbl.p_value[i] = float(special.erfc(math.sqrt(0.5 * g2_cal)))
+            else:
+                word_tbl.p_value[i] = float(bvar.p_calibrated[c])
+        else:
+            z_cal = float(word_tbl.z_score[i]) / sqrt_deff
+            word_tbl.z_score[i] = z_cal
+            if str(word_tbl.test_kind[i]) == "T2a" and np.isfinite(word_tbl.g2_1[i]):
+                g2_cal = abs(float(word_tbl.g2_1[i])) / deff
+                word_tbl.p_value[i] = float(special.erfc(math.sqrt(0.5 * g2_cal)))
+            else:
+                word_tbl.p_value[i] = float(special.erfc(abs(z_cal) * _INV_SQRT2))
+
+
+def _apply_background_multiplicity(
+    words: WordScanTable,
+    mask_results: Sequence[MaskTestResult],
+    *,
+    multiplicity_mode: BackgroundMultiplicityMode,
+    alpha: float,
+    tarone_exact: bool,
+) -> tuple[np.ndarray, np.ndarray, MultiplicitySummary]:
+    if multiplicity_mode == "holm":
+        return multiplicity.holm_adjust(words.p_value, alpha=alpha)
+    if multiplicity_mode == "order_holm":
+        return multiplicity.order_budget_holm(words.p_value, words.order, alpha=alpha)
+    if multiplicity_mode == "bh":
+        return multiplicity.bh_adjust(words.p_value, alpha=alpha)
+    if multiplicity_mode == "tarone":
+        t_mode: Literal["exact", "asymptotic"] = "exact" if tarone_exact else "asymptotic"
+        return multiplicity.tarone_fwer(
+            words.p_value,
+            words.p_min_tarone,
+            alpha=alpha,
+            mode=t_mode,
+        )
+    if multiplicity_mode == "meinshausen":
+        mask_p = np.array([mr.p_value for mr in mask_results], dtype=np.float64)
+        _, p_adj, rejected, summary = multiplicity.meinshausen_mask_then_word(
+            mask_p,
+            words.p_value,
+            words.mask_idx,
+            alpha=alpha,
+        )
+        return p_adj, rejected, summary
+    raise ValueError(
+        f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
+        "'holm', 'order_holm', 'bh', 'tarone', 'meinshausen'"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Strictly descriptive post-scan lowest_irreducible_order annotator
+# ---------------------------------------------------------------------------
+def annotate_lowest_irreducible_order(
+    masks: Sequence[Mask],
+    words: WordScanTable,
+    rejected: np.ndarray,
+    *,
+    strand_mode: StrandMode | None = None,
+) -> np.ndarray:
+    """Annotate each rejected sparse word with its lowest rejected sub-word order.
+
+    **Strictly descriptive post-scan annotation:** never gates testing of order
+    ``r`` on rejections at order ``r - 1``.
+
+    For every rejected row ``(mask S, word a)`` of order ``r``:
+
+    - Inspects all proper sub-masks ``S' subset S`` of size ``2 <= r' < r``,
+      shifted to anchor at ``0`` (``s'_0 = 0``), together with the induced
+      sub-word ``a_{S'}``.
+    - If any anchored proper sub-word is present and rejected in ``words``,
+      assigns the smallest such order ``r'``; otherwise assigns ``r``.
+    - Non-rejected rows receive ``0``.
+
+    Handles double-strand canonicalised tables cleanly: when ``strand_mode == "both"``,
+    or when ``strand_mode is None`` and ``(S', a_{S'})`` is absent from ``words``
+    (e.g. mirrored asymmetric sub-mask or non-canonical palindromic orbit), also
+    checks ``(mirror(S'), rc(a_{S'}))``.
+
+    Returns
+    -------
+    np.ndarray
+        ``int8`` array of length ``len(words)``.
+    """
+    if strand_mode is not None and strand_mode not in ("single", "both"):
+        raise ValueError(f"Invalid strand_mode: {strand_mode!r}")
+
+    n_rows = len(words)
+    rej = np.asarray(rejected, dtype=bool)
+    if rej.ndim != 1 or len(rej) != n_rows:
+        raise ValueError(
+            f"rejected must be a 1D boolean array of length len(words)={n_rows}, got shape={rej.shape}"
+        )
+
+    out = np.zeros(n_rows, dtype=np.int8)
+    if n_rows == 0 or not np.any(rej):
+        return out
+
+    mask_list = list(masks)
+    n_masks = len(mask_list)
+    mask_positions = [m.positions for m in mask_list]
+
+    mask_idx_arr = words.mask_idx
+    word_code_arr = words.word_code
+    order_arr = words.order
+
+    if n_rows > 0 and (int(mask_idx_arr.min()) < 0 or int(mask_idx_arr.max()) >= n_masks):
+        raise ValueError(
+            f"words.mask_idx entries must lie in [0, {n_masks}), "
+            f"got range [{int(mask_idx_arr.min())}, {int(mask_idx_arr.max())}]"
+        )
+
+    # Index all present and all rejected (anchored_mask_positions, word_code) pairs.
+    present_pairs: set[tuple[tuple[int, ...], int]] = set()
+    rejected_pairs: set[tuple[tuple[int, ...], int]] = set()
+    for i in range(n_rows):
+        pair = (mask_positions[int(mask_idx_arr[i])], int(word_code_arr[i]))
+        present_pairs.add(pair)
+        if rej[i]:
+            rejected_pairs.add(pair)
+
+    rej_indices = np.flatnonzero(rej)
+    for i in rej_indices.tolist():
+        m_pos = mask_positions[int(mask_idx_arr[i])]
+        r = int(order_arr[i])
+        code = int(word_code_arr[i])
+
+        if r <= 2:
+            out[i] = r
+            continue
+
+        bases = [(code >> (2 * (r - 1 - j))) & 0b11 for j in range(r)]
+        found_order = r
+
+        for sub_r in range(2, r):
+            matched = False
+            for idx_tuple in itertools.combinations(range(r), sub_r):
+                anchor = m_pos[idx_tuple[0]]
+                sub_pos = tuple(m_pos[j] - anchor for j in idx_tuple)
+                sub_code = 0
+                for j in idx_tuple:
+                    sub_code = (sub_code << 2) | bases[j]
+
+                sub_pair = (sub_pos, sub_code)
+                if sub_pair in rejected_pairs:
+                    matched = True
+                    break
+
+                # Double-strand canonical lookup: mirrored mask + reverse-complement sub-word.
+                if strand_mode == "both" or (
+                    strand_mode is None and sub_pair not in present_pairs
+                ):
+                    last = sub_pos[-1]
+                    mir_pos = tuple(last - p for p in reversed(sub_pos))
+                    rc_code = 0
+                    for j in reversed(idx_tuple):
+                        rc_code = (rc_code << 2) | (3 - bases[j])
+                    if (mir_pos, rc_code) in rejected_pairs:
+                        matched = True
+                        break
+
+            if matched:
+                found_order = sub_r
+                break
+
+        out[i] = found_order
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Background scan orchestrator
+# ---------------------------------------------------------------------------
+def run_background_scan(
+    corpus: Corpus,
+    config: ScanConfig | None = None,
+    *,
+    masks: Sequence[Mask] | None = None,
+    calibration_mode: CalibrationMode = "none",
+    multiplicity_mode: BackgroundMultiplicityMode = "holm",
+    alpha: float = 0.05,
+    rao_scott: bool = False,
+    compute_exact_fibre: bool = False,
+    max_peel: int = 16,
+) -> BackgroundScanResult:
+    """Run a full Damask background scan across canonical masks and orders.
+
+    Supports all four explainers (``E1``, ``E2``, ``E3``, ``E4``), calibration
+    modes (``"none"``, ``"block_jackknife"``, ``"gc_cmh"``), optional
+    Wishart-safe Rao–Scott scaling of mask-level ``T1``, minimum-effect null
+    testing (``config.min_effect_delta0 > 0``), all five multiplicity
+    controllers (``"holm"``, ``"order_holm"``, ``"bh"``, ``"tarone"``,
+    ``"meinshausen"``), and post-scan ``lowest_irreducible_order`` annotation.
+    """
+    t0 = time.perf_counter()
+
+    if not isinstance(corpus, Corpus):
+        raise TypeError(f"corpus must be a Corpus instance, got {type(corpus).__name__}")
+    if config is None:
+        cfg = ScanConfig(strand_mode=corpus.strand_mode)
+    else:
+        if not isinstance(config, ScanConfig):
+            raise TypeError(f"config must be a ScanConfig instance or None, got {type(config).__name__}")
+        cfg = config
+
+    if calibration_mode not in ("none", "block_jackknife", "gc_cmh"):
+        raise ValueError(
+            f"Invalid calibration_mode={calibration_mode!r}; expected 'none', 'block_jackknife', or 'gc_cmh'"
+        )
+    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "meinshausen"):
+        raise ValueError(
+            f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
+            "'holm', 'order_holm', 'bh', 'tarone', 'meinshausen'"
+        )
+    a = _validate_alpha(alpha)
+    max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
+
+    if calibration_mode == "gc_cmh" and cfg.explainer not in ("E2", "E3"):
+        raise ValueError(
+            f"calibration_mode='gc_cmh' supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
+        )
+    if calibration_mode == "block_jackknife" and cfg.explainer not in ("E2", "E3"):
+        raise ValueError(
+            f"calibration_mode='block_jackknife' supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
+        )
+    if rao_scott and cfg.explainer not in ("E2", "E3"):
+        raise ValueError(
+            f"rao_scott=True supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
+        )
+
+    work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
+    resolved_masks = _resolve_masks(cfg, masks)
+
+    if cfg.explainer == "E4":
+        for m in resolved_masks:
+            if m.span > cfg.e4_max_span:
+                raise ValueError(
+                    f"mask {m.positions} has span={m.span} exceeding config.e4_max_span={cfg.e4_max_span}; "
+                    "use explainer='E3' for larger spans"
+                )
+
+    if calibration_mode == "block_jackknife":
+        cal_label = "block_jackknife+rao_scott" if rao_scott else "block_jackknife"
+    elif calibration_mode == "gc_cmh":
+        cal_label = "gc_cmh"
+    else:
+        cal_label = "rao_scott" if rao_scott else "none"
+
+    if not resolved_masks:
+        empty_words = _empty_word_scan_table()
+        p_adj, rejected, mult_summary = _apply_background_multiplicity(
+            empty_words,
+            (),
+            multiplicity_mode=multiplicity_mode,
+            alpha=a,
+            tarone_exact=(cfg.explainer == "E1" and cfg.min_effect_delta0 == 0.0),
+        )
+        return BackgroundScanResult(
+            config=cfg,
+            masks=(),
+            mask_results=(),
+            words=empty_words,
+            p_adj=p_adj,
+            rejected=rejected,
+            multiplicity=mult_summary,
+            lowest_irreducible_order=np.empty(0, dtype=np.int8),
+            calibration_applied=cal_label,
+            elapsed_sec=float(time.perf_counter() - t0),
+        )
+
+    # Batch-count all masks once (used across E1, E2, E3, and mask-level T1 for E4/gc_cmh).
+    count_tables = counting.count_masks(work_corpus, resolved_masks)
+
+    # Pre-count needed contiguous (m + 1)-mers once for E3.
+    kmer_counts_by_k: dict[int, np.ndarray] = {}
+    if cfg.explainer == "E3":
+        needed_ks = sorted(
+            {
+                priors.markov_order_for_mask(m) + 1
+                for m in resolved_masks
+                if priors.markov_order_for_mask(m) >= 1
+            }
+        )
+        for k in needed_ks:
+            kmer_counts_by_k[k] = counting.count_contiguous_kmers(work_corpus, k)
+
+    need_pmin_non_e1 = (cfg.explainer != "E1") and (
+        compute_exact_fibre or multiplicity_mode == "tarone"
+    )
+
+    mask_results_list: list[MaskTestResult] = []
+    word_tables_list: list[WordScanTable] = []
+    e1_pal_both_warned = False
+
+    for idx, (m, tbl) in enumerate(zip(resolved_masks, count_tables)):
+        is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
+
+        if cfg.explainer == "E1":
+            m_res, w_tbl, used_pal_both = _scan_e1_mask(
+                tbl,
+                mask_idx=idx,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+            if used_pal_both and not e1_pal_both_warned:
+                warnings.warn(
+                    "Explainer 'E1' exact 1D fibre inference is not strictly exact on palindromic "
+                    "double-strand masks (S == mirror(S), strand_mode='both'); rows are marked "
+                    "'E1_fibre_approx' and p_min_tarone is left NaN.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                e1_pal_both_warned = True
+            mask_results_list.append(m_res)
+            word_tables_list.append(w_tbl)
+            continue
+
+        if cfg.explainer == "E4":
+            w_tbl = calibration.e4_gap_stratified_scan(
+                work_corpus,
+                m,
+                e4_max_span=cfg.e4_max_span,
+                mask_idx=idx,
+            )
+            m0_res = ipf.ipf(
+                tbl.counts,
+                prior=None,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+                return_log_potentials=False,
+                compute_diagnostics=False,
+            )
+            m_res = stats.test_mask_t1(tbl, m0_res)
+        elif calibration_mode == "gc_cmh":
+            w_tbl = calibration.stratified_cmh_scan(
+                work_corpus,
+                m,
+                prior_mode=cfg.explainer,
+                pseudocount=cfg.prior_pseudocount,
+                mask_idx=idx,
+            )
+            if cfg.explainer == "E3":
+                m_ord = priors.markov_order_for_mask(m)
+                k_arr = None if m_ord == 0 else kmer_counts_by_k[m_ord + 1]
+                q_prior: np.ndarray | None = priors.markov_prior_for_mask(
+                    m,
+                    k_arr,
+                    pseudocount=cfg.prior_pseudocount,
+                    strand_mode=cfg.strand_mode,
+                )
+            else:
+                q_prior = None
+            m0_res = ipf.ipf(
+                tbl.counts,
+                prior=q_prior,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+                return_log_potentials=False,
+                compute_diagnostics=False,
+            )
+            m_res = stats.test_mask_t1(tbl, m0_res)
+        else:
+            # E2 or E3 primary scan with orbit peeling.
+            if cfg.explainer == "E3":
+                m_ord = priors.markov_order_for_mask(m)
+                k_arr = None if m_ord == 0 else kmer_counts_by_k[m_ord + 1]
+                q_prior = priors.markov_prior_for_mask(
+                    m,
+                    k_arr,
+                    pseudocount=cfg.prior_pseudocount,
+                    strand_mode=cfg.strand_mode,
+                )
+            else:
+                q_prior = None
+
+            m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
+                tbl,
+                prior=q_prior,
+                mask_idx=idx,
+                t2a_screen_z=cfg.t2a_screen_z,
+                peel_alpha=cfg.peel_alpha,
+                max_peel=max_peel_i,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+
+            if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
+                block_tbl = counting.count_mask_blocks(
+                    work_corpus,
+                    m,
+                    block_size=cfg.block_size,
+                    max_blocks=cfg.max_blocks,
+                )
+                if calibration_mode == "block_jackknife":
+                    bvar = calibration.block_jackknife_variance(
+                        tbl, block_tbl, m_res.ipf, fisher0
+                    )
+                    _apply_block_jackknife_to_word_table(w_tbl, bvar)
+                if rao_scott:
+                    m_res = calibration.rao_scott_scale_t1(m_res, tbl, block_tbl, fisher0)
+
+        # Optional exact 1D fibre Tarone p_min population on single-strand / asymmetric masks.
+        if need_pmin_non_e1 and not is_pal_both and len(w_tbl) > 0:
+            _, p_min = fibre.exact_fibre_batch(
+                tbl.counts,
+                word_codes=w_tbl.word_code,
+                compute_tarone_pmin=True,
+            )
+            w_tbl.p_min_tarone[:] = p_min
+
+        mask_results_list.append(m_res)
+        word_tables_list.append(w_tbl)
+
+    words = _concat_word_scan_tables(word_tables_list)
+
+    # Optional minimum-effect null H_0: |delta| <= delta0.
+    if cfg.min_effect_delta0 > 0.0 and len(words) > 0:
+        z_me, p_me = calibration.minimum_effect_test(
+            words.delta_hat,
+            words.se_delta,
+            cfg.min_effect_delta0,
+            delta_is_boundary=words.delta_is_boundary,
+        )
+        words.z_score = z_me
+        words.p_value = p_me
+
+    tarone_exact = (cfg.explainer == "E1") and (cfg.min_effect_delta0 == 0.0)
+    p_adj, rejected, mult_summary = _apply_background_multiplicity(
+        words,
+        mask_results_list,
+        multiplicity_mode=multiplicity_mode,
+        alpha=a,
+        tarone_exact=tarone_exact,
+    )
+
+    lowest_order = annotate_lowest_irreducible_order(
+        resolved_masks,
+        words,
+        rejected,
+        strand_mode=cfg.strand_mode,
+    )
+
+    return BackgroundScanResult(
+        config=cfg,
+        masks=resolved_masks,
+        mask_results=tuple(mask_results_list),
+        words=words,
+        p_adj=p_adj,
+        rejected=rejected,
+        multiplicity=mult_summary,
+        lowest_irreducible_order=lowest_order,
+        calibration_applied=cal_label,
+        elapsed_sec=float(time.perf_counter() - t0),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Contrast scan orchestrator (C1 / C2)
+# ---------------------------------------------------------------------------
+def run_contrast_scan(
+    corpus: Corpus,
+    config: ScanConfig | None = None,
+    *,
+    masks: Sequence[Mask] | None = None,
+    mode: ContrastMode = "C1",
+    multiplicity_mode: ContrastMultiplicityMode = "holm",
+    alpha: float = 0.05,
+    compute_rungs: bool = True,
+    n_perm: int = 0,
+    stratified_perm: bool = True,
+    max_peel: int = 16,
+) -> ContrastScanResult | BackgroundScanResult:
+    """Run a full Damask contrast scan (``C1`` extra-coordinate or ``C2`` reference prior).
+
+    - ``mode="C1"`` builds ``(4,)*r + (K,)`` contrast count tables via
+      :func:`damask.contrasts.build_contrast_table` and tests every canonical
+      mask via :func:`damask.contrasts.test_contrast_c1_mask`, supporting
+      ``"holm"``, ``"order_holm"``, ``"bh"``, ``"tarone"`` (``K = 2``), and
+      ``"max_t"`` (Westfall–Young permutation max-T via
+      :func:`damask.contrasts.permutation_max_t_c1`). Returns
+      :class:`ContrastScanResult`.
+    - ``mode="C2"`` requires binary ``corpus.labels`` in ``{0, 1}``
+      (``0 = bg``, ``1 = fg``), runs :func:`damask.contrasts.test_contrast_c2_prior`
+      per mask, annotates ``lowest_irreducible_order``, and returns
+      :class:`BackgroundScanResult`.
+    """
+    t0 = time.perf_counter()
+
+    if not isinstance(corpus, Corpus):
+        raise TypeError(f"corpus must be a Corpus instance, got {type(corpus).__name__}")
+    if config is None:
+        cfg = ScanConfig(strand_mode=corpus.strand_mode)
+    else:
+        if not isinstance(config, ScanConfig):
+            raise TypeError(f"config must be a ScanConfig instance or None, got {type(config).__name__}")
+        cfg = config
+
+    if mode not in ("C1", "C2"):
+        raise ValueError(f"Invalid contrast mode={mode!r}; expected 'C1' or 'C2'")
+    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "max_t"):
+        raise ValueError(
+            f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
+            "'holm', 'order_holm', 'bh', 'tarone', 'max_t'"
+        )
+    a = _validate_alpha(alpha)
+    n_perm_i = _validate_nonneg_int(n_perm, "n_perm")
+    max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
+
+    if corpus.labels is None:
+        raise ValueError("corpus.labels must not be None for run_contrast_scan")
+    labels_arr = np.asarray(corpus.labels)
+    if labels_arr.dtype == np.bool_ or not np.issubdtype(labels_arr.dtype, np.integer):
+        raise TypeError(f"corpus.labels must have an integer dtype, got {labels_arr.dtype}")
+    if labels_arr.size == 0 or int(labels_arr.min()) < 0:
+        raise ValueError("corpus.labels must be non-empty and contain non-negative integers")
+
+    unique_labels = np.unique(labels_arr)
+    k_levels = int(unique_labels.size)
+    if k_levels < 2:
+        raise ValueError(
+            f"run_contrast_scan requires >= 2 distinct labels in corpus.labels, got {unique_labels.tolist()}"
+        )
+    is_binary_01 = bool(np.array_equal(unique_labels, np.array([0, 1], dtype=unique_labels.dtype)))
+
+    work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
+    resolved_masks = _resolve_masks(cfg, masks)
+
+    # ------------------------------------------------------------------
+    # C2: Reference-corpus prior scan (binary {0: bg, 1: fg})
+    # ------------------------------------------------------------------
+    if mode == "C2":
+        if not is_binary_01:
+            raise ValueError(
+                "mode='C2' requires binary corpus.labels containing both 0 (bg) and 1 (fg), "
+                f"got unique labels {unique_labels.tolist()}"
+            )
+        if multiplicity_mode == "max_t":
+            raise ValueError("multiplicity_mode='max_t' is only supported for mode='C1', not 'C2'")
+
+        if not resolved_masks:
+            empty_words = _empty_word_scan_table()
+            p_adj, rejected, mult_summary = _apply_background_multiplicity(
+                empty_words,
+                (),
+                multiplicity_mode=multiplicity_mode,
+                alpha=a,
+                tarone_exact=False,
+            )
+            return BackgroundScanResult(
+                config=cfg,
+                masks=(),
+                mask_results=(),
+                words=empty_words,
+                p_adj=p_adj,
+                rejected=rejected,
+                multiplicity=mult_summary,
+                lowest_irreducible_order=np.empty(0, dtype=np.int8),
+                calibration_applied="none",
+                elapsed_sec=float(time.perf_counter() - t0),
+            )
+
+        bg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 0))
+        fg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 1))
+        bg_tables = counting.count_masks(bg_corpus, resolved_masks)
+        fg_tables = counting.count_masks(fg_corpus, resolved_masks)
+
+        mask_results_list: list[MaskTestResult] = []
+        word_tables_list: list[WordScanTable] = []
+
+        for idx, (m, fg_tbl, bg_tbl) in enumerate(zip(resolved_masks, fg_tables, bg_tables)):
+            m_res, w_tbl, _ = contrasts.test_contrast_c2_prior(
+                fg_tbl,
+                bg_tbl,
+                pseudocount=cfg.prior_pseudocount,
+                mask_idx=idx,
+                t2a_screen_z=cfg.t2a_screen_z,
+                peel_alpha=cfg.peel_alpha,
+                max_peel=max_peel_i,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+            is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
+            if multiplicity_mode == "tarone" and not is_pal_both and len(w_tbl) > 0:
+                _, p_min = fibre.exact_fibre_batch(
+                    fg_tbl.counts,
+                    word_codes=w_tbl.word_code,
+                    compute_tarone_pmin=True,
+                )
+                w_tbl.p_min_tarone[:] = p_min
+            mask_results_list.append(m_res)
+            word_tables_list.append(w_tbl)
+
+        words = _concat_word_scan_tables(word_tables_list)
+        if cfg.min_effect_delta0 > 0.0 and len(words) > 0:
+            z_me, p_me = calibration.minimum_effect_test(
+                words.delta_hat,
+                words.se_delta,
+                cfg.min_effect_delta0,
+                delta_is_boundary=words.delta_is_boundary,
+            )
+            words.z_score = z_me
+            words.p_value = p_me
+
+        p_adj, rejected, mult_summary = _apply_background_multiplicity(
+            words,
+            mask_results_list,
+            multiplicity_mode=multiplicity_mode,
+            alpha=a,
+            tarone_exact=False,
+        )
+        lowest_order = annotate_lowest_irreducible_order(
+            resolved_masks,
+            words,
+            rejected,
+            strand_mode=cfg.strand_mode,
+        )
+        return BackgroundScanResult(
+            config=cfg,
+            masks=resolved_masks,
+            mask_results=tuple(mask_results_list),
+            words=words,
+            p_adj=p_adj,
+            rejected=rejected,
+            multiplicity=mult_summary,
+            lowest_irreducible_order=lowest_order,
+            calibration_applied="none",
+            elapsed_sec=float(time.perf_counter() - t0),
+        )
+
+    # ------------------------------------------------------------------
+    # C1 / C3: Extra-coordinate contrast scan
+    # ------------------------------------------------------------------
+    if multiplicity_mode == "tarone" and k_levels != 2:
+        raise ValueError(
+            f"multiplicity_mode='tarone' in C1 requires binary labels (K=2), got K={k_levels}"
+        )
+    if multiplicity_mode == "max_t":
+        if n_perm_i < 1:
+            raise ValueError(f"multiplicity_mode='max_t' requires n_perm >= 1, got {n_perm_i}")
+        if not is_binary_01:
+            raise ValueError(
+                "multiplicity_mode='max_t' requires binary corpus.labels in {0, 1}, "
+                f"got unique labels {unique_labels.tolist()}"
+            )
+
+    if not resolved_masks:
+        empty_contrasts = _empty_contrast_scan_table()
+        if multiplicity_mode == "max_t":
+            empty_summary = MultiplicitySummary(
+                family_size_raw=0,
+                family_size_tarone=None,
+                bonferroni_p=a,
+                holm_cutoff_p=a,
+                bh_cutoff_p=None,
+                order_budgets=None,
+            )
+            p_adj = np.empty(0, dtype=np.float64)
+            rejected = np.empty(0, dtype=bool)
+        elif multiplicity_mode == "tarone":
+            p_adj, rejected, empty_summary = multiplicity.tarone_fwer(
+                empty_contrasts.rung3_p,
+                np.empty(0, dtype=np.float64),
+                alpha=a,
+                mode="asymptotic",
+            )
+        elif multiplicity_mode == "order_holm":
+            p_adj, rejected, empty_summary = multiplicity.order_budget_holm(
+                empty_contrasts.rung3_p,
+                empty_contrasts.order,
+                alpha=a,
+            )
+        elif multiplicity_mode == "bh":
+            p_adj, rejected, empty_summary = multiplicity.bh_adjust(
+                empty_contrasts.rung3_p,
+                alpha=a,
+            )
+        else:
+            p_adj, rejected, empty_summary = multiplicity.holm_adjust(
+                empty_contrasts.rung3_p,
+                alpha=a,
+            )
+        return ContrastScanResult(
+            config=cfg,
+            masks=(),
+            mask_results=(),
+            contrasts=empty_contrasts,
+            p_adj=p_adj,
+            rejected=rejected,
+            multiplicity=empty_summary,
+            elapsed_sec=float(time.perf_counter() - t0),
+        )
+
+    alpha_rung = min(a, 1.0 - 1e-12) if a >= 1.0 else a
+    use_seq_pres = False
+    if compute_rungs and is_binary_01:
+        n_fg_seqs = int(np.count_nonzero(labels_arr == 1))
+        n_bg_seqs = int(labels_arr.size) - n_fg_seqs
+        use_seq_pres = min(n_fg_seqs, n_bg_seqs) >= 20
+
+    mask_results_c1: list[MaskTestResult] = []
+    contrast_tables_list: list[ContrastScanTable] = []
+    p_min_parts: list[np.ndarray] = []
+
+    for idx, m in enumerate(resolved_masks):
+        ctbl = contrasts.build_contrast_table(work_corpus, m)
+        seq_pres = (
+            contrasts.count_seq_presence_by_label(work_corpus, m) if use_seq_pres else None
+        )
+        m_res, c_tbl = contrasts.test_contrast_c1_mask(
+            ctbl,
+            mask_idx=idx,
+            t2a_screen_z=cfg.t2a_screen_z,
+            alpha_rung=alpha_rung,
+            compute_rungs=compute_rungs,
+            seq_presence_counts=seq_pres,
+            tol=cfg.ipf_tol,
+            max_iter=cfg.ipf_max_iter,
+        )
+        mask_results_c1.append(m_res)
+        contrast_tables_list.append(c_tbl)
+
+        if multiplicity_mode == "tarone":
+            is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
+            if is_pal_both or len(c_tbl) == 0:
+                p_min_parts.append(np.full(len(c_tbl), np.nan, dtype=np.float64))
+            else:
+                _, p_min = contrasts.test_contrast_c1_exact_fibre(
+                    ctbl,
+                    word_codes=c_tbl.word_code,
+                    compute_tarone_pmin=True,
+                )
+                p_min_parts.append(p_min)
+
+    contrasts_table = _concat_contrast_scan_tables(contrast_tables_list)
+
+    if multiplicity_mode == "holm":
+        p_adj, rejected, mult_summary = multiplicity.holm_adjust(
+            contrasts_table.rung3_p, alpha=a
+        )
+    elif multiplicity_mode == "order_holm":
+        p_adj, rejected, mult_summary = multiplicity.order_budget_holm(
+            contrasts_table.rung3_p, contrasts_table.order, alpha=a
+        )
+    elif multiplicity_mode == "bh":
+        p_adj, rejected, mult_summary = multiplicity.bh_adjust(
+            contrasts_table.rung3_p, alpha=a
+        )
+    elif multiplicity_mode == "tarone":
+        p_min_all = (
+            np.concatenate(p_min_parts)
+            if p_min_parts
+            else np.empty(0, dtype=np.float64)
+        )
+        p_adj, rejected, mult_summary = multiplicity.tarone_fwer(
+            contrasts_table.rung3_p,
+            p_min_all,
+            alpha=a,
+            mode="asymptotic",
+        )
+    else:
+        # multiplicity_mode == "max_t"
+        acc = contrasts.permutation_max_t_c1(
+            work_corpus,
+            resolved_masks,
+            n_perm=n_perm_i,
+            seed=cfg.seed,
+            stratified=stratified_perm,
+            stat="t2b",
+            tol=cfg.ipf_tol,
+            max_iter=cfg.ipf_max_iter,
+        )
+        obs_stats = np.sqrt(np.maximum(0.0, contrasts_table.g2_contrast))
+        p_adj, rejected, mult_summary = multiplicity.westfall_young_max_t(
+            obs_stats, acc, alpha=a
+        )
+
+    return ContrastScanResult(
+        config=cfg,
+        masks=resolved_masks,
+        mask_results=tuple(mask_results_c1),
+        contrasts=contrasts_table,
+        p_adj=p_adj,
+        rejected=rejected,
+        multiplicity=mult_summary,
+        elapsed_sec=float(time.perf_counter() - t0),
+    )
+
+
+__all__ = [
+    "BackgroundMultiplicityMode",
+    "BackgroundScanResult",
+    "CalibrationMode",
+    "ContrastMode",
+    "ContrastMultiplicityMode",
+    "ContrastScanResult",
+    "annotate_lowest_irreducible_order",
+    "run_background_scan",
+    "run_contrast_scan",
+]
