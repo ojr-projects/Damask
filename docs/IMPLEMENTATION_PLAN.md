@@ -1,6 +1,7 @@
-# Damask Implementation Plan (`docs/IMPLEMENTATION_PLAN.md`)
+# Damask Implementation Plan (`docs/IMPLEMENTATION_PLAN.md` — v1.1)
 
 > *Drafted 2026-12-21 from [`source_data/sparse_kmer_lattice_tests_proposal.md`](../source_data/sparse_kmer_lattice_tests_proposal.md) and [`source_data/sparse_kmer_claim_checks.py`](../source_data/sparse_kmer_claim_checks.py).*
+> ***v1.1 revision (2026-12-21):** Incorporates all `4 [CRITICAL]`, `8 [IMPORTANT]`, and `5 [MINOR]` findings and the 8-item Phase-0 contract checklist from Carbon's independent review ([`docs/PLAN_REVIEW_CARBON.md`](PLAN_REVIEW_CARBON.md), verdict: `APPROVE WITH REVISIONS`).*
 > *Early phases (Phases 0–3) are specified tightly for parallel swarm execution. Later phases (Phases 4–6) are intentionally higher-level and adaptive because their exact defaults and scope depend on empirical results from validation experiments `S1`–`S11` and the local dataset catalog ([`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md)).*
 > *All substantial new legs require a **fresh-context review agent** pass logged in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md), and feature completeness requires a **full external model audit** logged in [`docs/audit/AUDIT_LOG.md`](audit/AUDIT_LOG.md) before Manuscript Stage `M1` ([`docs/GOVERNANCE.md`](GOVERNANCE.md) §2).*
 
@@ -27,51 +28,80 @@ $$\tilde m^{\,q} = \arg\min_m \mathrm{KL}(m \,\|\, q) \quad \text{s.t.} \quad m_
 - **Markov-marginalised $q$ (`E3`):** Removes contiguous gap shadows using Markov order $m = \min(r-1,\ \mathrm{span}(S)-2)$.
 - **Reference corpus $q$ (`C2`):** One-sample contrast against a large background corpus.
 - **Extra lattice coordinate (`C1`, `C3`):** Stack $K$ corpora into $X_S \times L$ (order $r+1$); testing homogeneity of $u_S$ across $L$ is the identical no-top-interaction model.
-- **Secondary collapsed $2^r$ / $2^r \times 2$ (`E1`):** Exact 1D fibre test for sparse cells, fast screening, and strictly valid Tarone pruning.
-- **Gap-stratified (`E4`):** Stratify on all unobserved gap bases inside the span and combine scores (Cochran–Mantel–Haenszel form).
+- **Secondary collapsed $2^r$ / $2^r \times 2$ (`E1`):** Exact 1D fibre test for sparse cells, fast screening, and strictly valid Tarone pruning (exact on single-strand and asymmetric masks; see §1.3 #6 for palindromic double-strand tables).
+- **Gap-stratified (`E4`):** Stratify on all unobserved gap bases inside the span and combine scores (Cochran–Mantel–Haenszel form), capped at `e4_max_span = 8` via contiguous $L_{\mathrm{span}}$-mer reshape (Phase 2).
 
-### 1.3 Six Critical Mathematical & Algorithmic Pitfalls (Must Handle Explicitly)
-1. **IPF convergence & boundary/face zeros:** Never use a blind fixed iteration count (like `iters=2000`). Use explicit stopping criteria on max relative margin residual and relative iterate change (`tol=1e-10`, configurable `max_iter`). For $r \ge 3$, strictly positive $(r-1)$-margins do **not** guarantee a strictly positive MLE (face/boundary zeros can appear). Handle `0 * log(0/m) = 0`, track cells where $\tilde m_x \approx 0$ separately, and explicitly detect disconnected/degenerate tables after blanking cell $a$ in $\mathcal{M}_1$ or during sequential peeling (returning finite diagnostics and adjusted degrees of freedom rather than `NaN`).
-2. **Exact Haberman leverage ($1 - h_a$) for `T2b` on non-uniform tables:** Do **not** assume $1 - h_a = (3/4)^r$ on real genomes (GC skew, CpG depletion, and codon bias invalidate uniformity). Compute the exact leverage:
-   $$1 - h_a = \tilde m_a^{-1} \bigl[B (B^\top W^{-1} B)^{-1} B^\top\bigr]_{aa},$$
-   where $B = C^{\otimes r}$ is the $4^r \times 3^r$ orthonormal zero-sum contrast basis ($C \in \mathbb{R}^{4\times 3}$, $C^\top C = I_3$, $C^\top \mathbf{1} = 0$) and $W = \operatorname{diag}(\tilde m)$. Because $3^r \le 243$ for $r \le 5$, Cholesky factorization of $B^\top W^{-1} B$ takes $< 1\text{ ms}$ per mask. When zero/blanked cells exist, restrict the design/null-space to positive support (SVD/QR fallback) so $1 - h_a$ remains exact. The same inverse Fisher matrix $(B^\top W^{-1} B)^{-1}$ yields the exact residual covariance needed for Rao–Scott scaling!
-3. **E3 Markov prior via transfer-matrix contraction:** Never materialize the $4^{\mathrm{span}}$ joint distribution. Compute exact marginal $q_S$ for a mask $S$ under an order-$m$ contiguous Markov chain ($m = \min(r-1,\ \mathrm{span}(S)-2)$) by contracting transition tensors across unobserved gap positions in $O(\mathrm{span} \cdot 4^{m+1})$ time. Document pseudocount/boundary handling clearly and expose an option to compare stationary $\pi_m$ vs. empirical initial $m$-mer distribution for short sequences. Note that $\mathrm{span}(S) = r$ (contiguous) gives $m = r - 2$ (strictly lower order; non-vacuous); for $r=2$, contiguous has $m=0$ (independence).
-4. **C1 / C3 cell-indicator blanking in $4^r \times K$ tables:** Because the pooled $4^r$ margin $n_\cdot(x)$ is fixed in $\mathcal{M}_0$, adding a free word-by-label parameter for word $a$ blanks the **entire label fibre** `mask[a, :] = False` ($\mathrm{df} = K - 1$; 1 df for $K = 2$), **not** a single cell `(a, fg)`. Verify this equivalence by unit test against an explicit IRLS / Newton–Raphson log-linear MLE on small tables.
-5. **Exact 1D fibre ($2^r$ and $2^r \times 2$) numerical stability & large-$N$ efficiency:** Evaluate $\log w(t) = -\sum_T \log \Gamma(n_T(t) + 1)$ using `lgamma` and log-sum-exp normalization. Exploit strict unimodality/log-concavity of the hypergeometric-type fibre over its feasible integer interval $[t_{\min}, t_{\max}]$: enumerate exhaustively for small/moderate widths and use mode-centered truncation with rigorous geometric tail bounds (plus exact boundary checks for Tarone $p_{\min}$) when $t_{\max} - t_{\min}$ is huge.
-6. **Double-strand canonicalization & self-conjugate variance correction:** Anchor every mask at $s_1 = 0$ ($\binom{w-1}{r-1}$ masks of order $r$). When counting both strands, pair each asymmetric mask $S$ with its mirrored mask $\bar S = \{s_r - s_j : j=r,\dots,1\}$ and drop duplicate mirror masks; on palindromic masks $S = \bar S$ (necessarily even $r$ when $\bar S = S$ and all positions pair symmetrically, or any mask symmetric under reversal), canonicalise words $(a, \mathrm{rc}(a))$ to halve the hypothesis family. Self-conjugate words ($a = \mathrm{rc}(a)$) are counted twice per locus occurrence, inflating naive multinomial variance by a factor of 2; implement an explicit self-conjugate variance adjustment and validate it empirically in `S1`/`S6`.
+### 1.3 Seven Critical Mathematical, Numerical & Memory Safeguards (v1.1)
+1. **IPF convergence, boundary/face zeros & dual log-potentials (`[CRITICAL-3]`, `[IMPORTANT-1]`):**
+   - Never use a blind fixed iteration count or unfloored relative iterate change (which stalls on cells converging geometrically/algebraically to zero). Converge primarily on relative margin error $\max_i \|m_{S\setminus\{i\}} - n_{S\setminus\{i\}}\|_\infty \le \mathrm{tol} \cdot \max(1,\ N/4^{r-1})$ paired with scale-floored iterate change $\max_x |m_x^{(t+1)} - m_x^{(t)}| / \max(m_x^{(t)},\ \mathrm{tol} \cdot N/4^r) \le \mathrm{tol}$ (`tol=1e-10`). Classify cells with $\tilde m_x \le \epsilon_{\mathrm{zero}}$ (e.g., $10^{-11} N/4^r$) after margin convergence as `has_boundary_zeros = True` and include them in $S_0$ below.
+   - Maintain cumulative log-scaling potentials $\alpha_i(x_{-i})$ inside `ipf.py` (applying `mask` only when summing active denominators, with log-domain updates when margins are extreme) and expose `extrapolated_expected` ($\tilde m_{\mathrm{extrap}}(x) = q(x)\exp(\sum_i \alpha_i(x_{-i}))$) and `log_potentials` in `IPFResult`. Because primal IPF zeros blanked cells, `extrapolated_expected` is mandatory to compute exact $\hat\delta_a = \log(n_a / \tilde m_1^{(-a)}(a))$ at all peel depths (`peel_step >= 2`), under palindromic orbit blanking $O(a)$, and for gauge-invariant `C1`/`C3` contrasts.
+   - When $n_a = 0$ or blanking cell $a$ yields a zero sub-margin ($G^2_1$ remains finite while unconstrained MLE $\hat\delta_a = \pm\infty$, `se_delta = inf`), flag `delta_is_boundary = True` and supply a Haldane–Anscombe (`+0.5`) regularised or signed-score fallback so minimum-effect testing (`min_effect_delta0`) never yields `NaN`.
+   - Generalise `ipf()` with optional `margins: Sequence[tuple[int, ...]] | None = None` (defaulting to all $(d-1)$-subsets) so `contrasts.py` Rungs 1–3 share one solver, and warm-start blanked $\mathcal{M}_1$ IPF from `init = m0` (`3–6` iterations vs `~40`).
+2. **Exact Haberman leverage under zero/blanked cells (`[CRITICAL-2]`):**
+   - On strictly positive unblanked tables, $W = \operatorname{diag}(\tilde m)$ gives exact $1 - h_a = \tilde m_a^{-1} [B (B^\top W^{-1} B)^{-1} B^\top]_{aa}$ ($B = C^{\otimes r}$, $C^\top C = I_3$, $C^\top \mathbf{1} = 0$, verified against primal GLM to `6.7e-16`).
+   - Under zero or blanked cells $S_0 = \{x : \neg\text{mask}_x \lor \tilde m_x \le \epsilon_{\mathrm{zero}}\}$ and $S_+ = \Sigma^r \setminus S_0$, **NEVER** naively slice `B[S_+, :]` (which leaves rank too high and produces large leverage errors, e.g. `0.163` at $r=3$). Instead, compute an orthonormal basis $N_0 \in \mathbb{R}^{3^r \times d_{\mathrm{eff}}}$ for $\ker(B[S_0, :])$ via SVD, set $\tilde B_+ = B[S_+, :] N_0$, and compute:
+     $$\Sigma_+ = \tilde B_+ (\tilde B_+^\top W_+^{-1} \tilde B_+)^{-1} \tilde B_+^\top, \qquad 1 - h_a = \tilde m_a^{-1} (\Sigma_+)_{aa}\quad (a \in S_+),$$
+     with $d_{\mathrm{eff}} = \operatorname{ncol}(N_0) = 3^r - \operatorname{rank}(B_0)$ (or $\dim(\ker(B_0) \cap V_+)$ on double-strand palindromic tables; verified against primal `pinv` to `1.6e-15`). Guard `T2a`/peeling with $1 - h_a > 10^{-10}$ (cells with $1 - h_a = 0$ are deterministically fixed by margins).
+3. **`E3` Markov prior via exact forward DP, pseudocounts & Pierce variance deflation (`[IMPORTANT-2]`):**
+   - Use $m = \min(r-1,\ \mathrm{span}(S)-2)$ (contiguous $r=2 \implies m=0$ returns uniform $q$; gapped masks get $m = r-1$). Never materialise $4^{\mathrm{span}}$ or raise $T$ to naive gap powers that mis-handle overlapping $m$-mer windows: run the exact forward DP starting at $\pi_m(x_0\dots x_{m-1})$, stepping $t = m-1 \dots s_r - 1$ by multiplying $T(x_{t+1} \mid x_{t-m+1\dots t})$ and summing out axis $(t-m+1)$ iff $(t-m+1) \notin S$, then summing out remaining non-$S$ tail axes (`<= 2 MB` at $r=5, m=4$).
+   - Default to `prior_pseudocount: float = 0.5` (Jeffreys/Dirichlet) in both `E3` and `C2` so $\operatorname{supp}(n) \subseteq \operatorname{supp}(q)$ holds (avoiding `G^2 = +inf`).
+   - Under `strand_mode == "both"`, fit `E3` $(m+1)$-mers on both strands and symmetrise $q_S \leftarrow \frac{1}{2}(q_S + \tau q_S)$ on palindromic masks.
+   - Note **Pierce (1982) in-sample variance deflation** (~15–20% lower null `mean(G^2)` when $\hat q_S$ is estimated from the same overlapping sequence); pass contiguous $(m+1)$-mer block counts to `calibration.py` so `S2` explicitly compares fixed-$\hat q$ vs leave-one-block-out $\hat q^{(-b)}$ variance scaling.
+4. **`C1`/`C3` blanked-fibre equivalence & nested Rungs 1–3 (`[IMPORTANT-5]`):**
+   - Blanking the entire label fibre `mask[a, :] = False` in $4^r \times K$ matches the exact $\mathrm{df} = K-1$ Poisson GLM LR test (verified to `6.0e-10` for $K=3$; mandatory for $K \ge 3$).
+   - Express Rungs 1–3 via the exact same `ipf(..., margins=...)` + `mask[a, :] = False` engine:
+     - **Rung 1 (window mode):** margins `{ (r,), (0,...,r-1) }` (paired with per-sequence presence $2\times 2$ Fisher exact whenever $\min_\ell N_{\mathrm{seq},\ell} \ge 20$).
+     - **Rung 2 (composition-adjusted):** margins `{ (0,r), (1,r), ..., (r-1,r), (0,...,r-1) }`.
+     - **Rung 3 (full lattice `C1`/`C3`):** all $r$-way margins of the $(r+1)$-way table.
+   - Define `joint_delta_diff` explicitly as the gauge-invariant $\mathcal{M}_1$ log-odds contrast (matching `g2_contrast`), while optionally storing `quick_delta_diff = delta_fg - delta_bg` separately.
+5. **Exact 1D fibre ($2^r$ and $2^r \times 2$) mode search, tie tolerance & Tarone safety (`[IMPORTANT-6]`):**
+   - Evaluate $\log w(t) = -\sum_T \log \Gamma(n_T(t)+1)$ in log-space with strict log-concavity; find exact integer mode $t^*$ via $O(r \log(t_{\max}-t_{\min}+1))$ binary search on $\log r(t) = \sum_{s_T=-1} \log n_T(t) - \sum_{s_T=+1} \log(n_T(t)+1) \ge 0$, expanding outward until geometric remainder bounds are $< 10^{-16} \sum_{\mathrm{kept}} w(t)$.
+   - Add relative tie tolerance `log_w(t) <= log_w(t_obs) + 1e-12` for minlike two-sided sums.
+   - Compute `p_min_tarone` with the **identical tail rule** as `p_value` (asserting `p_min_tarone <= p_value + 1e-15`), and forbid `mid_p=True` when `tarone_mode == "exact"`.
+6. **Palindromic double-strand table involution across BOTH odd and even $r$ (`[CRITICAL-1]`):**
+   - Palindromic masks ($S = \bar S$, e.g., all contiguous masks `{0,1}`, `{0,1,2}`, … and symmetric gapped masks `{0,2}`, `{0,2,4}`, `{0,1,3,4}`, …) occur at **both odd and even $r$**. When `strand_mode == "both"`, $n_{\mathrm{both}}(\mathrm{rc}(x)) \equiv n_{\mathrm{both}}(x)$ deterministically, inducing $\operatorname{Cov}_{\mathrm{both}}(n_{\mathrm{both}} - \tilde m_{\mathrm{both}}) = \Sigma_{\mathrm{nom}} + \Sigma_{\mathrm{nom}} P_\tau$ even without forward-strand Chargaff parity:
+     - **`T1`:** Use $G^2_{\mathrm{adj}} = \frac{1}{2} G^2(S; q)$ on $\mathrm{df} = d_+(r)$, where $d_+(r) = (3^r + 3^{r/2})/2$ (even $r$: `r=2->6`, `r=4->45`) and $(3^r - 3^{(r-1)/2})/2$ (odd $r$: `r=3->12`, `r=5->117`), or $\dim(\ker(B_0) \cap V_+)$ under zero/blanked cells. (Verified: $r=2$ i.i.d. empirical `mean=12.20, var=47.50`, matching $2\chi^2_6$ `[12, 48]` and failing $\chi^2_9$.)
+     - **`T2a` & Peeling:** Always blank the **full conjugate orbit** $O(a) = \{a, \mathrm{rc}(a)\}$ (`1` cell if self-conjugate, `2` cells otherwise) and set $G^2_1 = \frac{1}{2}[G^2(\mathcal{M}_0) - G^2(\mathcal{M}_1^{O(a)})] \sim \chi^2_1$. (Single-cell blanking biases $\hat\delta_a$ by 37% on $d_H=1$ pairs like `AAT`/`ATT`!)
+     - **`T2b`:** Use $(\Sigma_{\mathrm{nom}})_{aa} + (\Sigma_{\mathrm{nom}})_{a, \mathrm{rc}(a)}$ for **all** words (automatically yielding `2x` for self-conjugate words, `2/3` on `AAT`/`ATT`, `10/9` on `AC`/`GT`).
+     - **`T2c`:** Halve summed orbit deviance: $d_{\mathrm{both}}(a) = \frac{1}{2}\sum_{x\in O(a)} d(x) \le G^2_1(S, a)$.
+     - **`E1` / Tarone:** Exact 1D fibre + Tarone $p_{\min}$ is strictly exact on `strand_mode == "single"` and asymmetric canonical masks ($S \ne \bar S$). On palindromic double-strand tables, either collapse unique forward-strand locus indicators for $\{a \lor \mathrm{rc}(a)\}$ or restrict to asymptotic strand-corrected LR/Wald.
+7. **Memory bounds & Wishart-safe Rao–Scott (`[CRITICAL-4]`):**
+   - **`E4`:** Unconstrained $4^{L_{\mathrm{span}}}$ tables OOM at $w=13$ (536 MB/mask). Defer `E4` to Phase 2 `calibration.py`, counting one contiguous $L_{\mathrm{span}}$-mer table reshaped per mask, gated by `e4_max_span: int = 8` (max 512 KB).
+   - **Macro-blocked `BlockCountTables` & streaming `MaxTAccumulator`:** Store `block_counts` as `int32`/`uint32` capped at `max_blocks: int = 256` balanced whole-sequence macro-blocks (`<= 1 MB` per $r=5$ mask, invariant `block_counts.sum(axis=0) == counts`). Stream sequence-label permutations **one mask at a time** from a pre-drawn `(n_seqs, n_perm)` matrix into a `MaxTAccumulator` (`< 8 MB` total RAM).
+   - **Rao–Scott Wishart rank protection:** At $r=5$ ($d=243$) with $B=50$ blocks, naive plug-in Satterthwaite collapses $\widehat{\mathrm{df}}_{\mathrm{eff}}$ from `243` to `40.6`. Center block scores as $u_b - \frac{N_b}{N} u_{\mathrm{tot}}$ (factor $\frac{B}{B-1}$); use **1st-order Rao–Scott** ($\bar\lambda = \operatorname{tr}(\hat M)/d$) whenever $B - 1 < 2d$, and the unbiased Wishart U-statistic $\widehat{\operatorname{tr}(\Lambda^2)} = \frac{\nu^2}{(\nu-1)(\nu+2)}[\operatorname{tr}(\hat M^2) - \frac{1}{\nu}(\operatorname{tr}\hat M)^2]$ (with variance-floor guard) when 2nd-order Satterthwaite is requested.
 
 ---
 
 ## 2. Software Architecture & Parallel Swarm Ownership
 
-### 2.1 Technology Stack
-- **Package & Build:** Python $\ge 3.10$, `pyproject.toml` with `scikit-build-core` + `nanobind` (matching neighbor `HGSSE` conventions), `numpy`, `scipy`, `pytest`; optional `pyarrow` for Parquet export.
-- **Reference-First + Compiled Hot Kernels:**
-  - Every mathematical module has a clean, readable **pure-NumPy/SciPy reference implementation** in `src/damask/`.
-  - Performance-critical inner loops (**multi-mask + block counting**, **batched IPF**, and **exact 1D fibre enumeration**) are accelerated in **C++20 + OpenMP** under `src/cpp/`, parity-tested against the Python references (`|cpp - numpy| < 1e-10`).
-  - Hardware available locally: 24 CPU cores, ~15 GB visible WSL RAM, `gcc`/`g++`, `nvcc` (RTX 4070 12 GB — optional CUDA backend deferred until profiling justifies it).
+### 2.1 Technology Stack & Strict Acyclic Module DAG
+- **Package & Build:** Python $\ge 3.10$, `pyproject.toml` with `scikit-build-core` + `nanobind` (matching neighbor `HGSSE`), `numpy`, `scipy`, `pytest`, `cmake`, `ninja`, `matplotlib`; optional `pyarrow` for Parquet export. Note: ensure `.venv/bin` (where `cmake`/`ninja` live in `HGSSE/.venv`) is on `PATH` during native builds.
+- **Reference-First + Compiled Hot Kernels:** Pure-NumPy/SciPy reference implementations for every module PLUS C++20 + OpenMP compiled hot kernels (`src/cpp/`) parity-tested to `< 1e-10` against the Python references. Local workstation: 24 CPU cores, ~15 GB visible WSL RAM, RTX 4070 12 GB (optional CUDA deferred until profiling justifies it).
+- **Strict Acyclic Import DAG (`[MINOR-3]`):**
+  `types -> masks -> io -> counting -> {ipf, priors, fibre} -> stats -> {calibration, contrasts, multiplicity} -> pipeline -> cli`
+  *(Pass pre-counted contiguous `k`-mer tables from `counting` into `priors` rather than importing `counting` inside `priors`; share `NullSpaceFisher` from `stats` to `calibration` and `contrasts`.)*
 
 ### 2.2 Repository Layout & Exclusive Ownership Map
 ```text
 Damask/
 ├── source_data/                  # Original proposal & claim-check script (immutable reference)
-├── docs/                         # GOVERNANCE, IMPLEMENTATION_PLAN, DEV_DATA_CATALOG, REVIEW_LOG, audit/, templates/
+├── docs/                         # GOVERNANCE, IMPLEMENTATION_PLAN, PLAN_REVIEW_CARBON, DEV_DATA_CATALOG, REVIEW_LOG, audit/, templates/
 ├── src/
 │   ├── damask/
 │   │   ├── __init__.py
-│   │   ├── types.py              # Phase 0 (frozen data contracts & config dataclasses)
-│   │   ├── masks.py              # Phase 0 (mask enumeration, anchoring, strand canonicalization)
-│   │   ├── io.py                 # Phase 1 [io-counter] (FASTA/plain loader, 2-bit encoding, N-handling)
-│   │   ├── counting.py           # Phase 1 [io-counter] (single/double-strand, block & E4 gap-stratified counts)
-│   │   ├── ipf.py                # Phase 1 [ipf-priors] (general d-dim IPF, prior q, blanking, face-zero checks)
-│   │   ├── priors.py             # Phase 1 [ipf-priors] (E2 uniform, E3 transfer-matrix Markov, C2 reference)
-│   │   ├── stats.py              # Phase 1 [stats-peel] (T1, T2a, T2b exact leverage, T2c, peeling)
-│   │   ├── fibre.py              # Phase 1 [fibre-exact] (2^r & 2^r x 2 collapse, Wald, exact 1D fibre, Tarone p_min)
+│   │   ├── types.py              # Phase 0 (frozen CSR, orbit, SoA, IPF, Fisher & config contracts)
+│   │   ├── masks.py              # Phase 0 (anchoring, odd/even palindromic & orbit canonicalization)
+│   │   ├── io.py                 # Phase 1 [io-counter] (.gz, FASTA/FASTQ, CRLF, RNA U->T, soft-mask, dedup, trim)
+│   │   ├── counting.py           # Phase 1 [io-counter] (mask-offset N-skip, single/both strand, macro-blocks)
+│   │   ├── ipf.py                # Phase 1 [ipf-priors] (margin-subset IPF, log-potentials, warm-start, boundary zeros)
+│   │   ├── priors.py             # Phase 1 [ipf-priors] (E2 uniform, E3 forward-DP Markov, C2 ref, pseudocounts)
+│   │   ├── fibre.py              # Phase 1 [fibre-exact] (2^r & 2^r x 2, binary mode search, tail bounds, Tarone)
+│   │   ├── stats.py              # Phase 1 [stats-peel] (NullSpaceFisher ker(B[S0]), T1/T2a/T2b/T2c, orbit peeling)
 │   │   ├── synth.py              # Phase 1 [synth-gen] (nulls, planted words, CpG/codon, GC mix, repeats, S9 contrast)
-│   │   ├── calibration.py        # Phase 2 [calibration] (block jackknife, Rao-Scott, self-conj, GC/E4 CMH, min-effect)
-│   │   ├── multiplicity.py       # Phase 2 [multiplicity] (Holm, BH, Tarone, Meinshausen, Westfall-Young max-T)
-│   │   ├── contrasts.py          # Phase 2 [contrasts-core] (C1, C2, 3-rung ladder, sequence-label perm max-T)
-│   │   ├── pipeline.py           # Phase 3 (end-to-end background & contrast scan orchestrator)
+│   │   ├── calibration.py        # Phase 2 [calibration] (linearized jackknife, Wishart-safe RS, GC/E4 CMH, min-effect)
+│   │   ├── multiplicity.py       # Phase 2 [multiplicity] (Holm, BH, Tarone, Meinshausen, WY max-T, MultiplicitySummary)
+│   │   ├── contrasts.py          # Phase 2 [contrasts-core] (C1/C2, nested Rungs 1-3, streaming permutation MaxT)
+│   │   ├── pipeline.py           # Phase 3 (background & contrast orchestrator, lowest_irreducible_order annotation)
 │   │   └── cli.py                # Phase 5 (CLI & Arrow/Parquet/TSV export)
 │   └── cpp/                      # Phase 2 [cpp-kernels] (C++20 + OpenMP via nanobind)
 │       ├── CMakeLists.txt
@@ -79,80 +109,86 @@ Damask/
 │       ├── ipf_kernels.cpp
 │       ├── fibre_kernels.cpp
 │       └── bindings.cpp
-├── tests/                        # Unit, parity, edge-case, and oracle-fail pytest suite
-└── sandbox/                      # Phase 3 validation experiments S1–S11 + summary report generator
+├── tests/                        # Unit, parity, edge-case, verifier-owned parity & oracle-fail suites
+└── sandbox/                      # Phase 3 validation experiments S1–S11 + summary report
 ```
 
-### 2.3 Frozen Phase-0 Data Contracts (`src/damask/types.py`)
-All parallel workers build strictly against these immutable dataclasses/contracts:
-- **Alphabet encoding:** `uint8` with `A=0, C=1, G=2, T=3` and `255` (or `>=4`) for ambiguous/`N` masked bases. Reverse complement map `rc(b) = 3 - b`.
-- **`Mask`:** frozen tuple `positions: tuple[int, ...]` with `positions[0] == 0`, strictly increasing; properties `order` ($r$), `span` ($s_r + 1$), `gaps`, `mirror()`, `is_palindromic()`.
-- **`CanonicalMaskMap`:** canonical masks plus reverse-complement pairing metadata (`self_conjugate_words` flag/indices for palindromic masks).
-- **`Corpus`:** list/array of encoded sequences, `seq_ids`, `lengths`, optional `labels` (int array), `covariates` (float array), `strata` (int array), `strand_mode` (`"single" | "both"`).
-- **`MaskCountTable`:** `mask: Mask`, `counts: np.ndarray` shape `(4,)*r` (float64/int64), `n_windows: int`, optional `label_levels: tuple[str, ...] | None` (when contrast table has shape `(4,)*r + (K,)`).
-- **`BlockCountTables`:** `mask: Mask`, `block_counts: np.ndarray` shape `(B,) + (4,)*r`, `block_windows: np.ndarray` shape `(B,)`, `block_unit: str` (`"chunk" | "sequence"`).
-- **`IPFResult`:** `expected: np.ndarray`, `converged: bool`, `n_iter: int`, `max_margin_err: float`, `max_rel_change: float`, `has_boundary_zeros: bool`, `disconnected: bool`, `effective_df: int`, `top_u_diff: float | None`.
-- **`MaskTestResult`:** `mask: Mask`, `g2: float`, `df: int`, `p_value: float`, `rs_scale: float | None`, `df_eff: float | None`, `ipf: IPFResult`.
-- **`WordTestResult`:** `mask: Mask`, `word: tuple[int, ...]`, `obs: float`, `exp: float`, `delta_hat: float`, `se_delta: float | None`, `z_score: float`, `g2_1: float | None`, `deviance_bound: float`, `leverage_1_minus_h: float`, `p_value: float`, `p_min_tarone: float | None`, `peel_step: int`, `is_self_conjugate: bool`, `test_kind: str`.
-- **`ContrastResult`:** `mask: Mask`, `word: tuple[int, ...]`, `rung1_p: float`, `rung2_p: float`, `rung3_p: float`, `delta_fg: float`, `delta_bg: float`, `delta_diff: float`, `se_diff: float`, `g2_contrast: float`, `df: int`, `irreducible_rung: int`.
-- **`ScanConfig`:** `max_span: int` ($w$), `orders: tuple[int, ...]` ($r$), `explainer: Literal["E1","E2","E3","E4"]`, `strand_mode`, `block_size`, `ipf_tol`, `ipf_max_iter`, `peel_alpha`, `min_effect_delta0`, `seed: int`.
+### 2.3 Frozen Phase-0 Data Contracts (`src/damask/types.py` — Complete 8-Item Checklist)
+All parallel workers build strictly against these immutable contracts:
+- **Alphabet encoding:** `uint8` with `A=0, C=1, G=2, T=3` (`U/u -> 3`), `255` for ambiguous/`N`/masked bases; `rc(b) = 3 - b`.
+- **`Mask`:** frozen tuple `positions: tuple[int, ...]` with `positions[0] == 0`, strictly increasing; properties `order` ($r$), `span` ($s_r + 1$), `gaps`, `mirror()`, `is_palindromic` (works for **both odd and even $r$**).
+- **`CanonicalMaskMap`:** canonical masks plus complete orbit metadata: `rc_word_perm: np.ndarray` (`uint16`, shape `(4**r,)`), `canonical_orbits` / index arrays, `is_self_conjugate: np.ndarray` (`bool`, shape `(4**r,)`).
+- **`Corpus` (Contiguous CSR):** `concat_bases: np.ndarray` (`uint8`), `offsets: np.ndarray` (`int64`, shape `(n_seqs + 1,)`), `seq_ids`, optional `labels`, `covariates`, `strata`, `strand_mode: Literal["single", "both"]`.
+- **`MaskCountTable`:** `mask: Mask`, `counts: np.ndarray` shape `(4,)*r` (or `(4,)*r + (K,)` for contrasts), `n_windows: int`, `n_loci: int` (distinct from `counts.sum()`), `strand_mode: Literal["single", "both"]`, optional `label_levels: tuple[str, ...] | None`.
+- **`BlockCountTables`:** `mask: Mask`, `block_counts: np.ndarray` (`int32`/`uint32`, shape `(B,) + (4,)*r`, capped at `max_blocks=256` macro-blocks), `block_windows: np.ndarray` (`int64`, shape `(B,)`), `block_unit: str` (`"chunk" | "sequence" | "macro_block"`), `n_loci: int`, `strand_mode: Literal["single", "both"]`, invariant `block_counts.sum(axis=0) == counts`.
+- **`IPFResult`:** `expected: np.ndarray`, `extrapolated_expected: np.ndarray`, `log_potentials: tuple[np.ndarray, ...] | None`, `converged: bool`, `n_iter: int`, `max_margin_err: float`, `max_rel_change: float`, `has_boundary_zeros: bool`, `disconnected: bool`, `effective_df: int`, `top_u_diff: float | None`.
+- **`NullSpaceFisher` (`stats.py` → `calibration.py`, `contrasts.py`):** frozen dataclass holding `active_mask`, `eff_basis` ($\tilde B_+ = B[S_+] N_0$ with $N_0 = \operatorname{null}(B[S_0])$), `chol_inv_fisher`, `diag_var` (already incorporating $\Sigma_{aa} + \Sigma_{a,\mathrm{rc}(a)}$ on palindromic double-strand tables), and `effective_df` ($d_+(r)$-adjusted when palindromic double-strand).
+- **`WordScanTable` & `ContrastScanTable` (Vectorized SoA) + scalar views:** Columnar arrays (`mask_idx: int32`, `order: uint8`, `word_code: uint16`, `obs`, `exp`, `delta_hat`, `delta_is_boundary: bool`, `se_delta`, `kirkwood_log_ratio`, `z_score`, `g2_1`, `deviance_bound`, `leverage_1_minus_h`, `p_value`, `p_min_tarone`, `peel_step`, `is_self_conjugate`, `test_kind`; contrast table adds `rung1_p`, `rung2_p`, `rung3_p`, `delta_fg`, `delta_bg`, `joint_delta_diff`, `quick_delta_diff`, `se_diff`, `g2_contrast`, `df`, `irreducible_rung`), zero-copy Arrow convertible; keep `WordTestResult` / `ContrastResult` for single-word helpers and top-hit iteration.
+- **`MaxTAccumulator`:** streaming permutation accumulator (`shape (n_perm,)`) updated one mask at a time.
+- **`MultiplicitySummary`:** `family_size_raw`, `family_size_tarone`, `bonferroni_p`, `holm_cutoff_p`, `bh_cutoff_p`, `order_budgets` (enables exploration-mode threshold overlays).
+- **`ScanConfig`:** `max_span: int`, `orders: tuple[int, ...]` (enforce `min(orders) >= 2`), `explainer: Literal["E1","E2","E3","E4"]`, `strand_mode`, `lowercase_policy: Literal["upper", "mask"] = "upper"`, `dedup_sequences: bool = False`, `trim_5p: int = 0`, `trim_3p: int = 0`, `prior_pseudocount: float = 0.5`, `t2a_screen_z: float = 2.5`, `max_blocks: int = 256`, `e4_max_span: int = 8`, `block_size`, `ipf_tol`, `ipf_max_iter`, `peel_alpha`, `min_effect_delta0`, `seed: int`.
 
 ---
 
 ## 3. Detailed Phased Roadmap (Early Phases 0–3)
 
+> **Operational note for swarm workers (`[MINOR-5]`):** Windows PowerShell 5.1 is the outer shell (do not use `&&`/`||` outside `wsl -- bash -c '...'`). Parallel pytest and benchmark workers should set `OMP_NUM_THREADS=4` to respect the 24-core / 15 GB WSL workstation budget (`GOVERNANCE.md` §6.2).
+
 ### Phase 0 — Project Scaffold & Frozen Contracts *(Sequential Gate, 1 worker + fresh review)*
-- **Deliverables:** `pyproject.toml`, Damask `.venv` (or pinned dependency manifest verified against existing wheel cache), `src/damask/__init__.py`, `src/damask/types.py`, `src/damask/masks.py`, `tests/test_masks.py`, `tests/test_claim_checks_parity.py` (locking Appendix A Checks A–D as automated pytest regressions).
-- **Key checks:** Exact mask count $\binom{w-1}{r-1}$; anchoring at 0; mirror/palindromic invariants; family sizes `(12, 5) -> 383,856` and `(13, 5) -> 567,616` (proposal §6 table); Claim Checks A–D exact parity.
-- **Review gate:** Fresh-context reviewer checks `types.py` contract completeness and `masks.py` canonicalization edge cases (`docs/REVIEW_LOG.md`).
+- **Deliverables:** `pyproject.toml`, Damask `.venv` (including `numpy`, `scipy`, `pytest`, `nanobind`, `scikit-build-core`, `cmake`, `ninja`, `matplotlib`, optional `pyarrow`), `src/damask/__init__.py`, `src/damask/types.py` (all §2.3 contracts), `src/damask/masks.py`, `tests/test_masks.py`, `tests/test_claim_checks_parity.py` (locking Appendix A Checks A–D as automated pytest regressions).
+- **Key checks:** Exact mask count $\binom{w-1}{r-1}$; anchoring at 0; odd & even palindromic orbit invariants; family sizes `(12, 5) -> 383,856` and `(13, 5) -> 567,616`; Claim Checks A–D exact parity.
+- **Review gate:** Fresh-context reviewer checks `types.py` contract completeness and `masks.py` canonicalization/orbit edge cases (`docs/REVIEW_LOG.md`).
 
 ### Phase 1 — Core Statistical Engine *(5 Parallel Swarm Workers + Fresh-Context Verifier)*
 
 | Swarm Worker | Exclusive Files | Scope & Core Responsibilities |
 |---|---|---|
-| `io-counter` | `src/damask/io.py`, `src/damask/counting.py`, `tests/test_io_and_counting.py` | FASTA/multi-FASTA/plain-text loader, 2-bit encoding (`A=0,C=1,G=2,T=3`), `N`/ambiguous window skipping, contiguous & arbitrary gapped mask counting, block-partitioned counts (fixed bp chunks or per-sequence), `E4` gap-stratified counts, single- & double-strand counting (with reverse-complement canonicalization checks), edge-effect-free table margins. |
-| `ipf-priors` | `src/damask/ipf.py`, `src/damask/priors.py`, `tests/test_ipf.py`, `tests/test_priors.py` | General $d$-dim IPF with arbitrary prior $q$, boolean structural-zero mask, convergence tolerance & max-iter guards, boundary/face-zero & disconnected-margin detection, `0 log(0/m) = 0`; `E2` uniform prior, `E3` exact transfer-matrix Markov contraction ($m = \min(r-1, \mathrm{span}-2)$) with configurable pseudocounts and stationary vs. empirical initial $m$-mer distribution, `C2` reference-corpus prior. |
-| `stats-peel` | `src/damask/stats.py`, `tests/test_stats_and_peeling.py` | `T1` mask-level $G^2$ ($\mathrm{df}=(|\Sigma|-1)^r$); `T2a` cell-indicator LR $G^2_1$ (signed by $n_a - \tilde m_a$) + $\hat\delta_a$ via blanked $\mathcal{M}_1$; `T2b` exact Haberman leverage $1-h_a$ via contrast basis $B = C^{\otimes r}$ with positive-support restriction + adjusted residual $z_a$; `T2c` deviance lower-bound screen $d(a)$; sequential peeling loop refitting after each rejected cell and recording `peel_step`. |
-| `fibre-exact` | `src/damask/fibre.py`, `tests/test_fibre.py` | $2^r$ match/mismatch collapse (direct and inclusion–exclusion) and $2^r \times 2$ contrast collapse; closed-form Wald $\hat u / \sqrt{\widehat{\mathrm{Var}}}$; exact log-space `-lgamma` 1D unimodal fibre PMF, two-sided / one-sided / mid-$p$ values, mode-centered truncation with rigorous tail bounds for large $N$; exact Tarone minimum attainable $p_{\min}$ from fixed $(r-1)$-margins. |
-| `synth-gen` | `src/damask/synth.py`, `tests/test_synth.py` | Deterministic RNG generators for: i.i.d. (arbitrary base probs), contiguous Markov order $m=1..5$, empirical Markov-preserving sequence shuffle, planted contiguous/gapped single words with exact log-fold excess $\lambda$ (preserving lower margins or adding excess), CpG-depleted & codon-structured corpora, multi-component GC mixtures, tandem & interspersed repeat families, and equal-frequency differential-interaction contrast corpora (`S9`). |
+| `io-counter` | `src/damask/io.py`, `src/damask/counting.py`, `tests/test_io_and_counting.py` | Transparent `.gz`, FASTA/FASTQ, `\r\n` stripping, RNA `U/u -> T`, `lowercase_policy` (`"upper"`/`"mask"`), `dedup_sequences`, `(trim_5p, trim_3p)` adapter trimming into CSR `Corpus`. **Frozen `N`-in-gap rule:** for `E1`–`E3`, window start `t` (`0 <= t <= L - span`) is valid iff `x[t + s_j] < 4` for all `s_j in S` (span-wide validity reserved for `E4`). Block assignment `t // block_size` within each contig guarantees `block_counts.sum(axis=0) == counts`. `int32`/`uint32` macro-blocking capped at `max_blocks=256`. *(Unconstrained `E4` moved to Phase 2 `calibration.py`.)* |
+| `ipf-priors` | `src/damask/ipf.py`, `src/damask/priors.py`, `tests/test_ipf.py`, `tests/test_priors.py` | Margin-subset IPF (`margins=...`), warm-starting (`init=m0`), cumulative log-scaling potentials (`extrapolated_expected`, `log_potentials`), scale-floored convergence + boundary/face-zero & disconnected-margin detection, `0 log(0/m) = 0`. `E2` uniform prior; `E3` exact forward-DP Markov contraction ($m = \min(r-1, \mathrm{span}-2)$) with `prior_pseudocount=0.5`, double-strand fitting + palindromic symmetrisation; `C2` smoothed reference-corpus prior (accepting pre-counted tables from `counting`). |
+| `stats-peel` | `src/damask/stats.py`, `tests/test_stats_and_peeling.py` | `NullSpaceFisher` using $\ker(B[S_0, :])$ (never naive `B[S_+, :]` slicing!) + palindromic $\Sigma_{aa} + \Sigma_{a,\mathrm{rc}(a)}$ and $d_+(r)$; `T1` (halved on palindromic double-strand); `T2b` exact Haberman score for all words; `T2a` warm-started orbit-blanked LR (`t2a_screen_z=2.5`, settable to `0.0` for exhaustive tests) + exact $\hat\delta_a$ via `extrapolated_expected` + `delta_is_boundary` fallback; `T2c` deviance screen (halved orbit sum); descriptive `kirkwood_log_ratio`; sequential orbit peeling with `1 - h_a > 10^{-10}` guard; outputs `WordScanTable`. |
+| `fibre-exact` | `src/damask/fibre.py`, `tests/test_fibre.py` | $2^r$ and $2^r \times 2$ collapse, closed-form Wald; log-space `-lgamma` 1D fibre with binary mode search & geometric remainder tail bounds (`< 1e-16`), minlike tie tolerance `+1e-12`, identical tail rule for `p_min_tarone` and `p_value` (forbidding `mid_p=True` with `tarone_mode="exact"`). Document exact validity on single-strand & asymmetric masks vs forward-strand-locus collapse / asymptotic fallback on palindromic double-strand tables. |
+| `synth-gen` | `src/damask/synth.py`, `tests/test_synth.py` | Deterministic CSR `Corpus` generators: i.i.d., contiguous Markov $m=1..5$, empirical Markov shuffle, planted contiguous/gapped words ($\lambda$), CpG-depleted & codon-structured, GC mixtures, tandem & interspersed repeats, and equal-frequency differential-interaction contrasts (`S9`). |
 
-- **Phase 1 Gate:** Fresh-context verifier (`verifier-p1`) independently audits math, edge cases, **IRLS / Newton–Raphson log-linear MLE parity on small tables** (confirming `ipf` + `stats` + `C1` blanking agree to machine precision), `E3` transfer-matrix parity against brute-force $4^{\mathrm{span}}$ enumeration for small spans, and fibre exactness against brute-force table enumeration. Logged in `docs/REVIEW_LOG.md`. Commit & push.
+- **Phase 1 Gate:** Fresh-context verifier (`verifier-p1`, exclusive file `tests/test_p1_verifier_parity.py`) independently audits math, edge cases, IRLS/Newton GLM parity on small tables (incl. `C1`/`C3` $K=3$ full-fibre blanking), $\ker(B_0)$ leverage under blanking, palindromic double-strand involution ($2\chi^2_{d_+(r)}$ and `AAT`/`ATT` pair-blanking), `E3` forward-DP parity vs brute-force $4^{\mathrm{span}}$, and exact fibre vs brute-force enumeration. Logged in `docs/REVIEW_LOG.md`. Commit & push.
 
 ### Phase 2 — Calibration, Multiplicity, Core Contrasts (`C1`–`C2`) & C++20 Hot Kernels *(4 Parallel Swarm Workers + Fresh-Context Verifier)*
 
 | Swarm Worker | Exclusive Files | Scope & Core Responsibilities |
 |---|---|---|
-| `calibration` | `src/damask/calibration.py`, `tests/test_calibration.py` | Block jackknife / sandwich per-word variance estimator on `BlockCountTables`; Rao–Scott 1st- and 2nd-order mask $G^2$ design-effect scaling (reusing $(B^\top W^{-1} B)^{-1}$ from `stats`); self-conjugate doubled-count variance factor (`2x` check vs empirical); GC/composition-stratified CMH score combination; `E4` gap-stratified CMH score combination; minimum-effect null $H_0: |\delta| \le \delta_0$ ($z = (|\hat\delta| - \delta_0)/\mathrm{SE}$); parametric bootstrap from $\tilde m$. |
-| `multiplicity` | `src/damask/multiplicity.py`, `tests/test_multiplicity.py` | Global Holm FWER & order-budgeted Holm ($\alpha = \sum_r \alpha_r$); Benjamini–Hochberg FDR; Tarone FWER pruning (strictly exact mode + clearly flagged asymptotic mode); Meinshausen mask-then-word hierarchical testing (explicitly forbidding order-$r$ gating on order-$(r-1)$); Westfall–Young max-T aggregator from bootstrap/permutation nulls. |
-| `contrasts-core` | `src/damask/contrasts.py`, `tests/test_contrasts.py` | `C1` binary contrast ($4^r \times 2$ lattice with full label-fibre blanking `mask[a, :] = False` and exact $2^r \times 2$ fibre test); `C2` background-corpus-as-prior one-sample test; quick estimator $\hat\Delta = \hat\delta_{\mathrm{fg}} - \hat\delta_{\mathrm{bg}}$; 3-rung contrast ladder (Rung 1 word Fisher → Rung 2 composition-adjusted → Rung 3 full lattice) reporting `irreducible_rung`; sequence-label permutation max-T (preserving overlap, repeats, within-sequence correlation). |
-| `cpp-kernels` | `src/cpp/*`, `tests/test_cpp_parity.py`, `bench/bench_kernels.py` | C++20 + OpenMP kernels exposed via `nanobind`: (1) bit-packed multi-mask + block counting, (2) batched IPF (uniform, prior, and structural-zero masked), (3) exact log-space 1D fibre PMF & Tarone $p_{\min}$. Strict `< 1e-10` parity against NumPy/SciPy references on edge cases (zeros, extreme counts, skewed priors). Benchmark target: $(w=12, k=5)$ on a 5 Mb genome in seconds (single-thread & OpenMP thread-invariance verified). |
+| `calibration` | `src/damask/calibration.py`, `tests/test_calibration.py` | Linearised block-jackknife per-word variance via single matrix product per mask $r^{(b)} = \tilde B_+ (\tilde B_+^\top W_+^{-1} \tilde B_+)^{-1} u_b$ (optional LOO-IPF check for top hits); Wishart-safe Rao–Scott (unequal-length block centering, 1st-order when $B-1 < 2d$, unbiased U-statistic 2nd-order when $B-1 \ge 2d$); `E3` leave-one-block-out $\hat q^{(-b)}$ diagnostic for `S2`; GC-stratified CMH score; **`E4` gap-stratified CMH** via single contiguous $L_{\mathrm{span}}$-mer table reshape capped at `e4_max_span=8`; minimum-effect null $H_0: |\delta| \le \delta_0$ (safe on `delta_is_boundary`); parametric bootstrap from $\tilde m$. |
+| `multiplicity` | `src/damask/multiplicity.py`, `tests/test_multiplicity.py` | Global & order-budgeted Holm FWER; BH FDR; Tarone FWER pruning (strictly exact mode rejecting `mid_p=True`, plus clearly flagged asymptotic mode); Meinshausen mask-then-word hierarchical gate (forbidding order-$r$ gating on order $r-1$); Westfall–Young max-T consuming `MaxTAccumulator`; returns `MultiplicitySummary` for exploration-mode cutoff plots. |
+| `contrasts-core` | `src/damask/contrasts.py`, `tests/test_contrasts.py` | `C1` binary $4^r \times 2$ lattice (full label-fibre blanking `mask[a, :] = False` + exact $2^r \times 2$ fibre); `C2` smoothed reference-corpus prior; nested Rung 1–3 contrast ladder via `ipf(..., margins=...)` (plus per-sequence $2\times 2$ Fisher on Rung 1 when $\min_\ell N_{\mathrm{seq},\ell} \ge 20$); `joint_delta_diff` vs `quick_delta_diff`; streaming per-mask sequence-label permutation max-T via `MaxTAccumulator`; outputs `ContrastScanTable`. |
+| `cpp-kernels` | `src/cpp/*`, `tests/test_cpp_parity.py`, `bench/bench_kernels.py` | C++20 + OpenMP kernels exposed via `nanobind`: (1) bit-packed multi-mask + macro-block counting (rolling `uint16_t` invalid-base bitmask matching frozen `N`-in-gap rule!), (2) batched margin-subset IPF with log-potentials & warm-starting, (3) exact log-space 1D fibre with binary mode search & Tarone $p_{\min}$. Strict `< 1e-10` parity vs NumPy/SciPy on edge cases. Target: $(w=12, k=5)$ on 5 Mb genome in seconds (thread-invariant across `OMP_NUM_THREADS=1` vs `4`). |
 
-- **Phase 2 Gate:** Fresh-context verifier (`verifier-p2`) audits calibration, multiplicity, contrast-ladder, and C++ memory/UB/parity safety + runs **`tests/test_oracle_fail.py`**, proving naive/broken estimators actually fail:
-  - Uncalibrated naive variance fails on overlapping/repeat-rich nulls (`S6` oracle-fail).
-  - `E2` uniform prior rejects gapped Markov nulls (`S2` oracle-fail).
-  - Unpeeled testing flags Hamming-neighbour false positives around a strong planted word (`S8` oracle-fail).
-  - Rung-1 Fisher misses an equal-frequency differential interaction (`S9` oracle-fail).
+- **Phase 2 Gate:** Fresh-context verifier (`verifier-p2`, exclusive file `tests/test_oracle_fail.py`) audits calibration, multiplicity, contrast-ladder, and C++ UB/memory/parity safety + runs **oracle-fail tests**:
+  - Naive uncalibrated variance fails on overlapping/repeat-rich nulls (`S6`).
+  - Naive `T1` $\chi^2_{3^r}$ & single-cell blanking fail on palindromic double-strand tables (`[CRITICAL-1]`).
+  - Naive `B[S_+, :]` slicing fails leverage under blanking (`[CRITICAL-2]`).
+  - Naive plug-in 2nd-order Rao–Scott fails DF calibration when $B=50, d=243$ (`[CRITICAL-4]`).
+  - `E2` uniform prior rejects gapped Markov nulls (`S2`).
+  - Unpeeled testing flags Hamming-neighbour false positives (`S8`).
+  - Rung-1 Fisher misses an equal-frequency differential interaction (`S9`).
   - Naive $1 - h_a = (3/4)^r$ miscalibrates skewed tables vs exact Haberman leverage.
   - Logged in `docs/REVIEW_LOG.md`. Commit & push.
 
 ### Phase 3 — Pipeline Integration & Sandbox Validation Suite (`S1`–`S11`)
-- Wire `src/damask/pipeline.py` (clean API for single-corpus background scan and two-corpus `C1`/`C2` contrast scan, returning structured results & diagnostics) + unit/integration tests.
-- Run all 11 proposal §8 validation experiments (`sandbox/run_s01_*.py` … `sandbox/run_s11_*.py`) in parallel across swarm workers (using real local datasets selected from [`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) for `S4`, `S5`, `S6`, `S10`, `S11`).
+- Wire `src/damask/pipeline.py` (end-to-end background scan & `C1`/`C2` contrast scan, returning `WordScanTable`/`ContrastScanTable` + `MultiplicitySummary`, plus descriptive post-scan **`lowest_irreducible_order`** annotation — strictly descriptive, never gating order-$r$ tests on order $r-1$).
+- Run all 11 proposal §8 validation experiments (`sandbox/run_s01_*.py` … `sandbox/run_s11_*.py`) in parallel across swarm workers using the starter smoke pack in [`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) §4 (noting caveats: SELEX PCR duplicates, CRLF in `promos_with_randoms`, 61% soft-masked lowercase in *P. falciparum* 3D7, fixed adapters in Vaishnav MPRA).
 - Generate `sandbox/VALIDATION_SUMMARY.md` (with 1–2 concise diagnostic plots per milestone) settling the proposal's **`[open]`** design questions:
 
 | Experiment | Real/Synth Input | Pass Criterion (Proposal §8) | `[open]` Design Choice Settled |
 |---|---|---|---|
-| **S1** | i.i.d. & Markov orders 1–5 nulls | QQ plots on diagonal per order; empirical FWER $\le$ nominal | Baseline calibration; self-conjugate variance factor; exact vs approx leverage |
-| **S2** | Gapped masks on Markov nulls (`E2` vs `E3` vs `E4`) | `E2` rejects (gap shadows); `E3` and `E4` do not | `E3` vs `E4` default; estimated Markov-prior variance correction |
+| **S1** | i.i.d. & Markov orders 1–5 nulls | QQ plots on diagonal per order; empirical FWER $\le$ nominal | Baseline calibration; palindromic double-strand orbit/variance check; exact vs approx leverage |
+| **S2** | Gapped masks on Markov nulls (`E2` vs `E3` vs `E4` + span-ordered gapped explainers) | `E2` rejects (gap shadows); `E3` and `E4` do not | `E3` vs `E4` default; Pierce estimated-prior variance correction; smaller-span gapped explainer question (`[MINOR-1]`) |
 | **S3** | Planted contiguous & gapped words ($\lambda, E, r$) | Power tracks $\lambda^2 E (3/4)^r$; lowest irreducible order recovered | Power/sample-size guidance & reporting threshold |
-| **S4** | CpG-depleted, codon-structured & real genome (`2^r` vs `4^r`) | Quantifies real-genome alphabet-collapse leak vs $N$ | Role of §4.4 exact $2^r$ test vs primary $4^r$ table |
-| **S5** | GC mixtures (synthetic & multi-genome/chromosomal) | Stratification or $\delta_0$ restores calibration | Default GC-stratification bin width & $\delta_0$ recommendation |
-| **S6** | Self-overlapping words, tandem & planted repeat families | Design-effect / block-jackknife scaling restores calibration | Default block size; Rao–Scott vs block jackknife vs repeat masking |
+| **S4** | CpG-depleted, codon-structured & real vertebrate (`2^r` vs `4^r`) | Quantifies real-genome alphabet-collapse leak vs $N$ | Role of §4.4 exact $2^r$ test vs primary $4^r$ table |
+| **S5** | GC mixtures (synthetic & multi-species/chromosomal) | Stratification or $\delta_0$ restores calibration | Default GC-stratification bin width & $\delta_0$ recommendation |
+| **S6** | Self-overlapping words, tandem & planted repeat families + SELEX dups | Design-effect / block-jackknife scaling restores calibration | Default block size; Rao–Scott vs block jackknife vs repeat masking/dedup |
 | **S7** | Tarone on vs off across $r$ | Reports effective family size & power gain | Exact vs asymptotic Tarone validity & default status |
 | **S8** | Peeling on vs off around strong planted word | Hamming-neighbour false positives removed | Stopping alpha & max-peel-depth defaults |
 | **S9** | Planted differential interaction at equal word frequency | Detected by `C1`, missed by Rung-1 Fisher | Confirms core contrast value proposition |
-| **S10** | Label permutation with composition mismatch | Calibrated after matching/stratification | Default matching/stratification policy for contrasts |
-| **S11** | Real genome sanity check (from `DEV_DATA_CATALOG.md`) | Recovers known over-/under-represented words (e.g., CpG, restriction motifs, Chi/DUS/etc.) | Real-data biological sanity & runtime profile |
+| **S10** | Label permutation with composition mismatch (`data/e5`, `e6`, `chip`) | Calibrated after matching/stratification | Default matching/stratification policy for contrasts |
+| **S11** | Real genome sanity check (*E. coli* Dam/Dcm/Chi, *H. influenzae* USS, *N. meningitidis* DUS, RBFOX2 `UGCAUG`) | Recovers canonical over-/under-represented words | Real-data biological sanity & runtime profile |
 
 - **Phase 3 Gate:** Fresh-context review agent audits `pipeline.py` and `sandbox/` scripts for zero hard-coded outputs, leakage, or misconfigured null generators. Commit & push.
 
@@ -160,25 +196,25 @@ All parallel workers build strictly against these immutable dataclasses/contract
 
 ## 4. Adaptive Later Phases (Phases 4–6 — Intentionally Less Detailed)
 
-> Exact priorities, defaults, and engineering details in Phases 4–6 will be locked **after** Phase 3 (`S1`–`S11`) resolves the `[open]` questions above and `docs/DEV_DATA_CATALOG.md` identifies the best real datasets.
+> Exact priorities, defaults, and engineering details in Phases 4–6 will be locked **after** Phase 3 (`S1`–`S11`) resolves the `[open]` questions above.
 
 ### Phase 4 — Statistical Design Lock & Extended Contrasts (`C3`–`C10`)
-- Lock default statistical policy (`E3` vs `E4`, variance scaling, peeling, Tarone mode, `2^r` role, self-conjugate fix) based on `S1`–`S11` evidence.
-- Prioritize and implement remaining contrast contexts from proposal §7.2 based on real datasets available in `docs/DEV_DATA_CATALOG.md`:
-  - `C3`: $K$-class homogeneity ($\mathrm{df} = K-1$ per word + pairwise follow-up).
-  - `C4`: Matched/stratified pairs (CMH score + exact convolved fibres).
-  - `C5`: Quantitative covariate score ($\delta_a + \beta y_j$ with label-permutation variance).
-  - `C6`: Ordered position bins relative to a landmark (trend test).
+- Lock default statistical policy (`E3` vs `E4`, variance scaling, peeling, Tarone mode, `2^r` role, palindromic/self-conjugate policy) based on `S1`–`S11` evidence.
+- Prioritize and implement remaining contrast contexts backed by local data in [`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md):
+  - `C3`: $K$-class homogeneity ($\mathrm{df} = K-1$ per word + pairwise follow-up; e.g., multi-species bacterial promoters, Exd-Hox).
+  - `C4`: Matched/stratified pairs (CMH score + exact convolved fibres; e.g., GC-matched ChIP).
+  - `C5`: Quantitative covariate score ($\delta_a + \beta y_j$ with label-permutation variance; e.g., Vaishnav yeast MPRA, Dimont ChIP signal, Sample 5'UTR MPRA).
+  - `C6`: Ordered position bins relative to a landmark (trend test; e.g., ChIP summits, RegulonDB TSS, nucleosome maps).
   - `C7`: Strand/orientation paired contrast (word vs reverse complement paired by locus).
-  - `C8`: Multi-genome random-effects meta-analysis (+ phylogenetic correlation correction, currently `[open]`).
-  - `C9`: Ordered selection rounds / sorted bins (e.g., SELEX rounds from `/home/oliver/data/selex`).
-  - `C10`: Corpus vs generative-model samples (reveals higher-order structure missed by generative models).
+  - `C8`: Multi-genome random-effects meta-analysis (+ phylogenetic correlation strategy using `FastTree`/`iqtree3` in `envs/phylo`, currently `[open]`).
+  - `C9`: Ordered selection rounds / sorted bins (e.g., CTCF/MAX HT-SELEX multi-round `0→1→3`/`0→3→4`, Sample polysome bins).
+  - `C10`: Corpus vs generative-model samples (local Markov-$m$ / dinucleotide-shuffled controls).
 - Optionally add CUDA acceleration only if profiling shows CPU OpenMP bottlenecks on target workloads.
 - **Review gate:** Fresh-context review agent pass on every newly added contrast context (`docs/REVIEW_LOG.md`).
 
 ### Phase 5 — Production CLI, Packaging, Incumbent Benchmarks & Full External Model Audit
-- Build `src/damask/cli.py` (clean commands for background scan, contrast scan, calibration diagnostics, and TSV/Arrow/Parquet export) and polish packaging/docs (`README.md`, API reference).
-- Run fair matched-input benchmarks against locally available incumbents identified in [`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) (e.g., `STREME`/`DREME`, `HOMER`, `gkm-SVM`) plus background comparators (`R'MES`, `RSAT dyad-analysis`, `YMF`) where available or feasible.
+- Build `src/damask/cli.py` (background scan, contrast scan, calibration diagnostics, TSV/Arrow/Parquet export) and polish packaging/docs (`README.md`, API reference).
+- Run fair matched-input benchmarks against **locally installed** incumbents ([`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) §3): `STREME`/`DREME`/`MEME 5.5.9` (`envs/meme`), `HOMER v5.1` (`envs/homer`), and `lsgkm v0.1.1` (`envs/gkm`). Note that background comparators **`R'MES`, `RSAT dyad-analysis`, and `YMF` are not installed locally** — either build open-source `R'MES` in an isolated scratch directory or benchmark contiguous-word performance against an exact analytical Kleffe–Borodovsky / compound-Poisson baseline.
 - Complete literature novelty check on open claims `O1`–`O7` (proposal §10) and cache key full texts in gitignored `scratch/literature/` + `docs/LITERATURE_INDEX.md`.
 - Freeze tagged release candidate, write `docs/audit/HANDOFF_FEATURE_COMPLETE_AUDIT.md`, and run the **Full External Model Audit** (`docs/GOVERNANCE.md` §2.2) focused on technical accuracy and statistical correctness. Resolve and re-verify all `[BLOCKING]` steers in `docs/audit/AUDIT_LOG.md` before Phase 6.
 
