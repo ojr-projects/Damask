@@ -31,6 +31,9 @@ find_package(OpenMP REQUIRED COMPONENTS CXX)
 # ---------------------------------------------------------------------------
 add_library(damask_core STATIC
   src/cpp/core.cpp
+  src/cpp/count_kernels.cpp
+  src/cpp/ipf_kernels.cpp
+  src/cpp/fibre_kernels.cpp
 )
 target_include_directories(damask_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp)
 target_compile_options(damask_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${DAMASK_CXX_FLAGS}>")
@@ -50,6 +53,9 @@ find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(_core NB_STATIC
   src/cpp/bindings.cpp
+  src/cpp/count_bindings.cpp
+  src/cpp/ipf_bindings.cpp
+  src/cpp/fibre_bindings.cpp
 )
 target_compile_options(_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${DAMASK_CXX_FLAGS}>")
 target_link_libraries(_core PRIVATE damask_core)

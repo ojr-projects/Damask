@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from damask import masks, types
+from damask import counting, fibre, io, ipf, masks, priors, stats, synth, types
 from damask.masks import (
     build_canonical_mask_map,
     build_rc_word_perm,
@@ -97,12 +97,19 @@ __all__ = [
     "build_rc_word_perm",
     "core_available",
     "core_info",
+    "counting",
     "enumerate_masks",
     "family_size",
+    "fibre",
     "format_sparse_word",
+    "io",
+    "ipf",
     "masks",
     "palindromic_sym_df",
+    "priors",
+    "stats",
     "str_to_word_code",
+    "synth",
     "tuple_to_word_code",
     "types",
     "word_code_to_str",

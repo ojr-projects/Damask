@@ -6,10 +6,9 @@
 
 namespace nb = nanobind;
 
-// Phase 1 workers add their kernel binders here after completion:
-// void bind_count_kernels(nb::module_ &m);
-// void bind_ipf_kernels(nb::module_ &m);
-// void bind_fibre_kernels(nb::module_ &m);
+void bind_count_kernels(nb::module_ &m);
+void bind_ipf_kernels(nb::module_ &m);
+void bind_fibre_kernels(nb::module_ &m);
 
 NB_MODULE(_core, m) {
     m.doc() = "Damask C++20/OpenMP accelerated core kernels";
@@ -36,8 +35,7 @@ NB_MODULE(_core, m) {
         nb::arg("bases").noconvert(),
         "Count valid DNA bases (< 4) in a contiguous uint8 array via OpenMP.");
 
-    // Phase 1 kernel hooks wired here:
-    // bind_count_kernels(m);
-    // bind_ipf_kernels(m);
-    // bind_fibre_kernels(m);
+    bind_count_kernels(m);
+    bind_ipf_kernels(m);
+    bind_fibre_kernels(m);
 }
