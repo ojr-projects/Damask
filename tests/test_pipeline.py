@@ -754,3 +754,85 @@ def test_validation_errors() -> None:
     tbl = _make_word_table([(0, 2, 0)])
     with pytest.raises(ValueError, match="rejected"):
         annotate_lowest_irreducible_order([Mask((0, 1))], tbl, np.array([True, False]))
+
+
+def test_pass4_c1_max_t_uses_exact_t2b_obs_stats() -> None:
+    """Pass 4 [IMPORTANT-1]: C1 max_t obs_stats must match permutation_max_t_c1(stat='t2b')."""
+    from damask import contrasts, multiplicity
+
+    mask = Mask((0, 1, 2))
+    corpus = synth.generate_gc_mixture(
+        40, 200, gc_probs=(0.2, 0.2), weights=(1.0, 0.0), seed=901, strand_mode="single"
+    )
+    # Assign balanced random binary labels so sparse boundary cells differ between T2b and T2a.
+    rng = np.random.default_rng(902)
+    labels = rng.permutation(np.array([0] * 20 + [1] * 20, dtype=np.int32))
+    labeled = Corpus(
+        concat_bases=corpus.concat_bases,
+        offsets=corpus.offsets,
+        seq_ids=corpus.seq_ids,
+        strand_mode="single",
+        labels=labels,
+    )
+    cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", t2a_screen_z=2.5, seed=903)
+    res = run_contrast_scan(
+        labeled, cfg, masks=[mask], mode="C1", multiplicity_mode="max_t", n_perm=49
+    )
+    ctbl = contrasts.build_contrast_table(labeled, mask)
+    _, c_t2b = contrasts.test_contrast_c1_mask(
+        ctbl, mask_idx=0, t2a_screen_z=1e9, compute_rungs=False
+    )
+    acc = contrasts.permutation_max_t_c1(
+        labeled, [mask], n_perm=49, seed=903, stratified=True, stat="t2b"
+    )
+    p_expected, _, _ = multiplicity.westfall_young_max_t(
+        np.sqrt(np.maximum(0.0, c_t2b.g2_contrast)), acc, alpha=0.05
+    )
+    assert np.allclose(res.p_adj, p_expected, atol=1e-12, rtol=1e-12, equal_nan=True)
+
+
+def test_pass4_block_jackknife_prevents_uncalibrated_null_peeling() -> None:
+    """Pass 4 [IMPORTANT-2]: block_jackknife gates peeling on calibrated M_0 p-values."""
+    base = synth.generate_iid(40, 2000, seed=911, strand_mode="single")
+    # Build a 4x local tandem segmental duplication null (zero true interaction, ~4x variance).
+    dup_chunks = [np.tile(base.seq_view(i), 4) for i in range(base.n_seqs)]
+    concat = np.concatenate(dup_chunks)
+    offsets = np.zeros(len(dup_chunks) + 1, dtype=np.int64)
+    offsets[1:] = np.cumsum([len(c) for c in dup_chunks])
+    dup_corpus = Corpus(
+        concat_bases=concat,
+        offsets=offsets,
+        seq_ids=base.seq_ids,
+        strand_mode="single",
+    )
+    mask = Mask((0, 1, 2))
+    cfg = ScanConfig(
+        max_span=3,
+        orders=(3,),
+        explainer="E2",
+        strand_mode="single",
+        block_size=8000,
+        peel_alpha=1e-3,
+    )
+    res_cal = run_background_scan(
+        dup_corpus,
+        cfg,
+        masks=[mask],
+        calibration_mode="block_jackknife",
+        max_peel=16,
+    )
+    assert int(np.sum(res_cal.words.peel_step > 0)) == 0
+    assert int(np.sum(res_cal.rejected)) == 0
+
+
+def test_pass4_gc_cmh_n_strata_forwarded() -> None:
+    """Pass 4 [MINOR-1]: n_strata=8 default is forwarded to stratified_cmh_scan."""
+    corpus = synth.generate_gc_mixture(
+        40, 1000, gc_probs=(0.25, 0.75), weights=(0.5, 0.5), seed=921, strand_mode="single"
+    )
+    mask = Mask((0, 1, 2))
+    cfg = ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single")
+    res = run_background_scan(
+        corpus, cfg, masks=[mask], calibration_mode="gc_cmh", n_strata=8
+    )
+    assert int(np.sum(res.rejected)) == 0

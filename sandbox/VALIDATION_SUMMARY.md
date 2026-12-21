@@ -17,8 +17,8 @@
 | **S7** | Exact E1 Tarone pruning ON vs OFF across r=2..5 & sparsity | [`results/s07_tarone.json`](results/s07_tarone.json) | 62.8 KB | 97.1 s | `20261227` | **`PASS`** |
 | **S8** | Sequential orbit peeling ON vs OFF around strong planted words | [`results/s08_peeling.json`](results/s08_peeling.json) | 253.7 KB | 4.5 s | `fixed` | **`PASS`** |
 | **S9** | Equal-frequency differential interaction vs Rung-1 Fisher | [`results/s09_equal_freq_contrast.json`](results/s09_equal_freq_contrast.json) | 24.5 KB | 16.4 s | `fixed` | **`PASS`** |
-| **S10** | Contrast calibration under GC mismatch, e5/e6 nulls & CTCF ChIP | [`results/s10_contrast_calibration.json`](results/s10_contrast_calibration.json) | 32.9 KB | 10.9 s | `fixed` | **`PASS`** |
-| **S11** | Real-genome sanity (E. coli, H. influenzae, N. meningitidis, promoters, RBFOX2) | [`results/s11_real_genomes.json`](results/s11_real_genomes.json) | 154.7 KB | 76.9 s | `fixed` | **`CAVEAT`** |
+| **S10** | Contrast calibration under GC mismatch, e5/e6 nulls & CTCF ChIP | [`results/s10_contrast_calibration.json`](results/s10_contrast_calibration.json) | 32.9 KB | 11.0 s | `fixed` | **`PASS`** |
+| **S11** | Real-genome sanity (E. coli, H. influenzae, N. meningitidis, promoters, RBFOX2) | [`results/s11_real_genomes.json`](results/s11_real_genomes.json) | 154.7 KB | 63.3 s | `fixed` | **`CAVEAT`** |
 
 ## 2. Verbatim Key Findings from Result JSONs
 
@@ -88,11 +88,11 @@
 - Real GC-matched K562 CTCF ChIP-seq (fg vs bg1x, GC=57.8%/57.8%): 814 Holm-rejected words in r=2..4 (max_span=6); 8/10 top r=2..4 enriched words and 0/10 top r=5 contiguous words match canonical CTCF core CCACCAGGGGGCGC.
 
 ### S11 — Real-genome sanity (E. coli, H. influenzae, N. meningitidis, promoters, RBFOX2) (`CAVEAT`)
-- E. coli K-12 MG1655 (4.64 Mbp, E3 scan 5.42s): CCAG/CTGG (Dcm/Chi core) ranked #1 in r=4 (E3 z=68.4, BJ z=51.6); Chi sub-words GCTG (E3 z=18.1) and GGTG (z=9.8) Holm-rejected; CTAG strongly depleted unpeeled (obs=1770 vs exp=5875.6, z=-46.5, BJ z=-48.9), while aggressive max_peel=16 triggers a step-10 C*AG 2-cell alias (CTAG vs CAAG) under E3; Dam GATC (obs=38248 vs 3-mer lattice exp=41270.0, z=-20.1) is absorbed by codon-enriched 3-mer sub-masks (GAT/ATC/GA.C/G.TC).
-- H. influenzae USS (AAGTGCGGT, E3 10.44s): 9/20 top E3 hits match USS (best global rank #5 ACCG, best gapped rank #7 AG..CG).
-- N. meningitidis DUS (GCCGTCTGAA, E3 21.54s): 5/20 top E3 hits match DUS (best global rank #4 CTGA, best gapped rank #7 C.TCT.A).
-- E. coli promoters vs randoms (CRLF verified=True, 7513 pos / 7513 neg, C1 9.55s): -10 core TAT is rank #11 globally at Rung 3 (G2=315.7, p_adj=7.82e-67, R1 p=0.089), while longer -10/-35 4-mers (TAAT R1 p=7.98e-04, TTGA R1 p=7.11e-15, TGAC R1 p=1.65e-08) peak at Rung 1-2 and cancel at Rung 3.
-- RBFOX2 RNA Bind-n-Seq (50k bound vs 50k input, single-strand RNA, 13.24s): ENCFF002DHC on disk has raw GCATG fold-enrichment 1.026x (0.0400 vs 0.0390, matching the ~14 nM low-conc RBNS point); GCAT r=4 shows nominal Rung-3 enrichment (p=0.018, delta=+0.069) and GCATG r=5 is positive (delta=+0.116) vs revcomp CATGC (delta=-0.038).
+- E. coli K-12 MG1655 (4.64 Mbp, E3 scan 4.14s): CCAG/CTGG (Dcm/Chi core) ranked #1 in r=4 (E3 z=68.4, BJ z=51.6); Chi sub-words GCTG (E3 z=18.1) and GGTG (z=9.8) Holm-rejected; CTAG strongly depleted unpeeled (obs=1770 vs exp=5875.6, z=-46.5, BJ z=-48.9), while aggressive max_peel=16 triggers a step-10 C*AG 2-cell alias (CTAG vs CAAG) under E3; Dam GATC (obs=38248 vs 3-mer lattice exp=41270.0, z=-20.1) is absorbed by codon-enriched 3-mer sub-masks (GAT/ATC/GA.C/G.TC).
+- H. influenzae USS (AAGTGCGGT, E3 7.83s): 9/20 top E3 hits match USS (best global rank #5 ACCG, best gapped rank #7 AG..CG).
+- N. meningitidis DUS (GCCGTCTGAA, E3 16.90s): 5/20 top E3 hits match DUS (best global rank #4 CTGA, best gapped rank #7 C.TCT.A).
+- E. coli promoters vs randoms (CRLF verified=True, 7513 pos / 7513 neg, C1 9.03s): -10 core TAT is rank #11 globally at Rung 3 (G2=315.7, p_adj=7.82e-67, R1 p=0.089), while longer -10/-35 4-mers (TAAT R1 p=7.98e-04, TTGA R1 p=7.11e-15, TGAC R1 p=1.65e-08) peak at Rung 1-2 and cancel at Rung 3.
+- RBFOX2 RNA Bind-n-Seq (50k bound vs 50k input, single-strand RNA, 12.32s): ENCFF002DHC on disk has raw GCATG fold-enrichment 1.026x (0.0400 vs 0.0390, matching the ~14 nM low-conc RBNS point); GCAT r=4 shows nominal Rung-3 enrichment (p=0.018, delta=+0.069) and GCATG r=5 is positive (delta=+0.116) vs revcomp CATGC (delta=-0.038).
 
 ## 3. Empirical Resolution of Proposal `[open]` Questions & Phase-4 Defaults
 

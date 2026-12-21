@@ -765,6 +765,32 @@ def main() -> None:
     else:
         status = "FAIL"
 
+    top_hinf_global = min(
+        (h for h in hinf["top20_e3_enriched"] if h["matches_uptake_motif"]),
+        key=lambda h: h["rank"],
+        default={"pattern": "none"},
+    )
+    top_hinf_gapped = min(
+        (h for h in hinf["top20_e3_enriched"] if h["matches_uptake_motif"] and h["is_gapped"]),
+        key=lambda h: h["rank"],
+        default={"pattern": "none"},
+    )
+    top_nmen_global = min(
+        (h for h in nmen["top20_e3_enriched"] if h["matches_uptake_motif"]),
+        key=lambda h: h["rank"],
+        default={"pattern": "none"},
+    )
+    top_nmen_gapped = min(
+        (h for h in nmen["top20_e3_enriched"] if h["matches_uptake_motif"] and h["is_gapped"]),
+        key=lambda h: h["rank"],
+        default={"pattern": "none"},
+    )
+    tat_top15 = next(
+        (h for h in promos["top15_enriched_c1"] if h["pattern"] == "TAT"),
+        None,
+    )
+    tat_global_rank = tat_top15["rank"] if tat_top15 is not None else "unranked"
+
     key_findings = [
         (
             f"E. coli K-12 MG1655 (4.64 Mbp, E3 scan {ecoli['e3_elapsed_sec']:.2f}s): "
@@ -772,28 +798,29 @@ def main() -> None:
             f"BJ z={ec_sig['Dcm_4mer_CCAG_CTGG']['E3_unpeeled_block_jackknife']['z_score']:.1f}); "
             f"Chi sub-words GCTG (E3 z={ec_sig['Chi_4mer_GCTG']['E3_peel16']['z_score']:.1f}) and "
             f"GGTG (z={ec_sig['Chi_4mer_GGTG']['E3_peel16']['z_score']:.1f}) Holm-rejected; "
-            f"CTAG strongly depleted unpeeled (obs=1770 vs exp={ec_sig['Depleted_CTAG']['E3_unpeeled']['exp']:.1f}, "
+            f"CTAG strongly depleted unpeeled (obs={int(ec_sig['Depleted_CTAG']['E3_unpeeled']['obs'])} vs exp={ec_sig['Depleted_CTAG']['E3_unpeeled']['exp']:.1f}, "
             f"z={ec_sig['Depleted_CTAG']['E3_unpeeled']['z_score']:.1f}, BJ z={ec_sig['Depleted_CTAG']['E3_unpeeled_block_jackknife']['z_score']:.1f}), "
             f"while aggressive max_peel=16 triggers a step-10 C*AG 2-cell alias (CTAG vs CAAG) under E3; "
-            f"Dam GATC (obs=38248 vs 3-mer lattice exp={ec_sig['Dam_GATC']['E3_unpeeled']['exp']:.1f}, z={ec_sig['Dam_GATC']['E3_unpeeled']['z_score']:.1f}) "
+            f"Dam GATC (obs={int(ec_sig['Dam_GATC']['E3_unpeeled']['obs'])} vs 3-mer lattice exp={ec_sig['Dam_GATC']['E3_unpeeled']['exp']:.1f}, z={ec_sig['Dam_GATC']['E3_unpeeled']['z_score']:.1f}) "
             f"is absorbed by codon-enriched 3-mer sub-masks (GAT/ATC/GA.C/G.TC)."
         ),
         (
             f"H. influenzae USS (AAGTGCGGT, E3 {hinf['e3_elapsed_sec']:.2f}s): "
             f"{hinf['n_top20_e3_matching_motif']}/20 top E3 hits match USS "
-            f"(best global rank #{hinf['best_motif_rank_e3_global']} ACCG, "
-            f"best gapped rank #{hinf['best_gapped_motif_rank_e3_global']} AG..CG)."
+            f"(best global rank #{hinf['best_motif_rank_e3_global']} {top_hinf_global['pattern']}, "
+            f"best gapped rank #{hinf['best_gapped_motif_rank_e3_global']} {top_hinf_gapped['pattern']})."
         ),
         (
             f"N. meningitidis DUS (GCCGTCTGAA, E3 {nmen['e3_elapsed_sec']:.2f}s): "
             f"{nmen['n_top20_e3_matching_motif']}/20 top E3 hits match DUS "
-            f"(best global rank #{nmen['best_motif_rank_e3_global']} CTGA, "
-            f"best gapped rank #{nmen['best_gapped_motif_rank_e3_global']} C.TCT.A)."
+            f"(best global rank #{nmen['best_motif_rank_e3_global']} {top_nmen_global['pattern']}, "
+            f"best gapped rank #{nmen['best_gapped_motif_rank_e3_global']} {top_nmen_gapped['pattern']})."
         ),
         (
             f"E. coli promoters vs randoms (CRLF verified={promos['crlf_clean_parse_verified']}, "
             f"{promos['n_promoters_1']} pos / {promos['n_randoms_0']} neg, C1 {promos['elapsed_sec']:.2f}s): "
-            f"-10 core TAT is rank #11 globally at Rung 3 (G2={promos['promoter_box_signals']['minus10_r3_TAT']['g2_contrast']:.1f}, "
+            f"-10 core TAT is rank #{tat_global_rank} globally at Rung 3 "
+            f"(G2={promos['promoter_box_signals']['minus10_r3_TAT']['g2_contrast']:.1f}, "
             f"p_adj={promos['promoter_box_signals']['minus10_r3_TAT']['p_adj_holm']:.2e}, R1 p={promos['promoter_box_signals']['minus10_r3_TAT']['rung1_p']:.3f}), "
             f"while longer -10/-35 4-mers (TAAT R1 p={promos['promoter_box_signals']['minus10_TAAT']['rung1_p']:.2e}, "
             f"TTGA R1 p={promos['promoter_box_signals']['minus35_TTGA']['rung1_p']:.2e}, "

@@ -1,7 +1,7 @@
 {
   "experiment": "S10_contrast_calibration",
   "status": "PASS",
-  "elapsed_sec": 10.925840720999986,
+  "elapsed_sec": 10.987390793998202,
   "parameters": {
     "alpha": 0.05,
     "seeds": [
@@ -42,7 +42,7 @@
     },
     "unstratified_perm_max_t": {
       "fwer": 1.0,
-      "mean_rejections": 81.4
+      "mean_rejections": 81.3
     },
     "stratified_perm_max_t_true_strata": {
       "fwer": 0.1,
@@ -74,7 +74,7 @@
       "mean_holm_rejections": 0.2,
       "note": "Large GC-matched reference (10:1 bg:fg) matches Proposal \u00a77.2 C2 regime."
     },
-    "elapsed_sec": 4.4172854680000455
+    "elapsed_sec": 4.553232140999171
   },
   "part2_pf3d7_at_rich_null": {
     "dataset": "/home/oliver/data/e5/units/pf3d7_n100__r0",
@@ -114,7 +114,7 @@
       "n_holm_rejections": 1,
       "min_p_adj_holm": 0.0002654710527824048
     },
-    "elapsed_sec": 0.9313983229949372
+    "elapsed_sec": 0.9485415329982061
   },
   "part3_ecoli_e6_null_screens": {
     "units_root": "/home/oliver/data/e6/units",
@@ -147,7 +147,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 0.5157551931307764,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.5247524752475248
+        "min_p_adj_perm": 0.5445544554455446
       },
       {
         "unit": "s010__ArcA",
@@ -159,7 +159,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 0.06338720755165854,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.10891089108910891
+        "min_p_adj_perm": 0.1188118811881188
       },
       {
         "unit": "s020__ArcA",
@@ -171,7 +171,7 @@
         "n_holm_rejections": 1,
         "min_p_adj_holm": 0.00554548819618242,
         "n_perm_rejections": 1,
-        "min_p_adj_perm": 0.019801980198019802
+        "min_p_adj_perm": 0.0297029702970297
       },
       {
         "unit": "s030__ArcA",
@@ -183,7 +183,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 1.0,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.8910891089108911
+        "min_p_adj_perm": 0.900990099009901
       },
       {
         "unit": "s040__ArcA",
@@ -195,7 +195,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 0.14149496362920436,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.15841584158415842
+        "min_p_adj_perm": 0.1782178217821782
       },
       {
         "unit": "s050__ArcA",
@@ -219,7 +219,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 0.47007315546267386,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.45544554455445546
+        "min_p_adj_perm": 0.4752475247524752
       },
       {
         "unit": "s070__ArcA",
@@ -231,7 +231,7 @@
         "n_holm_rejections": 0,
         "min_p_adj_holm": 0.3414546970698383,
         "n_perm_rejections": 0,
-        "min_p_adj_perm": 0.37623762376237624
+        "min_p_adj_perm": 0.38613861386138615
       },
       {
         "unit": "s080__ArcA",
@@ -258,7 +258,7 @@
         "min_p_adj_perm": 0.2376237623762376
       }
     ],
-    "elapsed_sec": 1.3780897199976607
+    "elapsed_sec": 1.410622711002361
   },
   "part4_ctcf_chip_positive": {
     "dataset": "/home/oliver/data/chip/CTCF",
@@ -1097,17 +1097,17 @@
         {
           "query_5mer": "GGGGC",
           "canonical_5mer": "GCCCC",
-          "joint_delta_diff": 0.0665036268261809,
-          "g2_contrast": 1.4909034808151738,
+          "joint_delta_diff": 0.06650362682618088,
+          "g2_contrast": 1.490903480815173,
           "rung1_p": 2.0048649069079684e-28,
           "rung2_p": 4.5990254702324775e-05,
-          "rung3_p": 0.22207633260287463,
+          "rung3_p": 0.22207633260287474,
           "p_adj_holm": 1.0,
           "rejected_holm": false,
           "irreducible_rung": 2
         }
       ]
     },
-    "elapsed_sec": 4.18776079199597
+    "elapsed_sec": 4.062073328001134
   }
 }

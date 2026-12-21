@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from scipy import special
+from scipy import special, stats as scipy_stats
 
 from damask import (
     calibration,
@@ -33,6 +33,7 @@ from damask import (
 from damask.masks import build_canonical_mask_map, build_rc_word_perm
 from damask.types import (
     ALPHABET_SIZE,
+    BlockCountTables,
     ContrastScanTable,
     Corpus,
     Mask,
@@ -392,6 +393,7 @@ def _apply_block_jackknife_to_word_table(
         v_emp = float(bvar.var_emp[c])
         if v_emp <= 0.0:
             if int(word_tbl.peel_step[i]) == 0:
+                word_tbl.se_delta[i] = np.nan
                 word_tbl.z_score[i] = 0.0
                 word_tbl.p_value[i] = 1.0
             continue
@@ -590,6 +592,7 @@ def run_background_scan(
     rao_scott: bool = False,
     compute_exact_fibre: bool = False,
     max_peel: int = 16,
+    n_strata: int = 8,
 ) -> BackgroundScanResult:
     """Run a full Damask background scan across canonical masks and orders.
 
@@ -599,6 +602,10 @@ def run_background_scan(
     testing (``config.min_effect_delta0 > 0``), all five multiplicity
     controllers (``"holm"``, ``"order_holm"``, ``"bh"``, ``"tarone"``,
     ``"meinshausen"``), and post-scan ``lowest_irreducible_order`` annotation.
+
+    Note: under ``explainer="E4"`` or ``calibration_mode="gc_cmh"``, per-word
+    statistics are stratified CMH while ``mask_results`` (``T1``) reports the
+    unstratified marginal mask statistic as a diagnostic.
     """
     t0 = time.perf_counter()
 
@@ -743,6 +750,7 @@ def run_background_scan(
             w_tbl = calibration.stratified_cmh_scan(
                 work_corpus,
                 m,
+                n_strata=n_strata,
                 prior_mode=cfg.explainer,
                 pseudocount=cfg.prior_pseudocount,
                 mask_idx=idx,
@@ -781,17 +789,8 @@ def run_background_scan(
             else:
                 q_prior = None
 
-            m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
-                tbl,
-                prior=q_prior,
-                mask_idx=idx,
-                t2a_screen_z=cfg.t2a_screen_z,
-                peel_alpha=cfg.peel_alpha,
-                max_peel=max_peel_i,
-                tol=cfg.ipf_tol,
-                max_iter=cfg.ipf_max_iter,
-            )
-
+            block_tbl: BlockCountTables | None = None
+            bvar: calibration.BlockVarianceResult | None = None
             if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
                 block_tbl = counting.count_mask_blocks(
                     work_corpus,
@@ -799,13 +798,66 @@ def run_background_scan(
                     block_size=cfg.block_size,
                     max_blocks=cfg.max_blocks,
                 )
-                if calibration_mode == "block_jackknife":
-                    bvar = calibration.block_jackknife_variance(
-                        tbl, block_tbl, m_res.ipf, fisher0
+
+            if calibration_mode == "block_jackknife" and block_tbl is not None:
+                # Gate peeling on jackknife-calibrated M_0 variance so overdispersed
+                # nulls never trigger spurious pre-calibration orbit peeling (Pass 4 fix).
+                m_res0, w_tbl0, fisher0 = stats.scan_mask_with_peeling(
+                    tbl,
+                    prior=q_prior,
+                    mask_idx=idx,
+                    t2a_screen_z=cfg.t2a_screen_z,
+                    peel_alpha=cfg.peel_alpha,
+                    max_peel=0,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                )
+                bvar = calibration.block_jackknife_variance(
+                    tbl, block_tbl, m_res0.ipf, fisher0
+                )
+                valid_p = bvar.p_calibrated[np.isfinite(bvar.p_calibrated)]
+                has_cal_peel = bool(
+                    max_peel_i > 0 and valid_p.size > 0 and np.any(valid_p < cfg.peel_alpha)
+                )
+                if has_cal_peel:
+                    valid_deff = bvar.design_effect[
+                        np.isfinite(bvar.design_effect) & (bvar.var_nom > 0.0)
+                    ]
+                    deff_scale = (
+                        max(1.0, float(np.median(valid_deff))) if valid_deff.size > 0 else 1.0
                     )
-                    _apply_block_jackknife_to_word_table(w_tbl, bvar)
-                if rao_scott:
-                    m_res = calibration.rao_scott_scale_t1(m_res, tbl, block_tbl, fisher0)
+                    z_peel_crit = math.sqrt(float(scipy_stats.chi2.isf(cfg.peel_alpha, 1)))
+                    peel_alpha_cal = float(
+                        special.erfc(z_peel_crit * math.sqrt(deff_scale) * _INV_SQRT2)
+                    )
+                    peel_alpha_cal = min(cfg.peel_alpha, max(peel_alpha_cal, 1e-300))
+                    m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
+                        tbl,
+                        prior=q_prior,
+                        mask_idx=idx,
+                        t2a_screen_z=cfg.t2a_screen_z,
+                        peel_alpha=peel_alpha_cal,
+                        max_peel=max_peel_i,
+                        tol=cfg.ipf_tol,
+                        max_iter=cfg.ipf_max_iter,
+                    )
+                else:
+                    m_res, w_tbl = m_res0, w_tbl0
+                _apply_block_jackknife_to_word_table(w_tbl, bvar)
+            else:
+                m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
+                    tbl,
+                    prior=q_prior,
+                    mask_idx=idx,
+                    t2a_screen_z=cfg.t2a_screen_z,
+                    peel_alpha=cfg.peel_alpha,
+                    max_peel=max_peel_i,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                )
+
+            if rao_scott and block_tbl is not None:
+                m_res = calibration.rao_scott_scale_t1(m_res, tbl, block_tbl, fisher0)
 
         # Optional exact 1D fibre Tarone p_min population on single-strand / asymmetric masks.
         if need_pmin_non_e1 and not is_pal_both and len(w_tbl) > 0:
@@ -1108,6 +1160,7 @@ def run_contrast_scan(
     mask_results_c1: list[MaskTestResult] = []
     contrast_tables_list: list[ContrastScanTable] = []
     p_min_parts: list[np.ndarray] = []
+    max_t_obs_parts: list[np.ndarray] = []
 
     for idx, m in enumerate(resolved_masks):
         ctbl = contrasts.build_contrast_table(work_corpus, m)
@@ -1126,6 +1179,19 @@ def run_contrast_scan(
         )
         mask_results_c1.append(m_res)
         contrast_tables_list.append(c_tbl)
+
+        if multiplicity_mode == "max_t":
+            # Use exact T2b statistic matching permutation_max_t_c1(..., stat="t2b")
+            # so observed and null max-T distributions share an identical scale (Pass 4 fix).
+            _, c_t2b = contrasts.test_contrast_c1_mask(
+                ctbl,
+                mask_idx=idx,
+                t2a_screen_z=1e9,
+                compute_rungs=False,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+            max_t_obs_parts.append(np.sqrt(np.maximum(0.0, c_t2b.g2_contrast)))
 
         if multiplicity_mode == "tarone":
             is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
@@ -1177,7 +1243,11 @@ def run_contrast_scan(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
         )
-        obs_stats = np.sqrt(np.maximum(0.0, contrasts_table.g2_contrast))
+        obs_stats = (
+            np.concatenate(max_t_obs_parts)
+            if max_t_obs_parts
+            else np.empty(0, dtype=np.float64)
+        )
         p_adj, rejected, mult_summary = multiplicity.westfall_young_max_t(
             obs_stats, acc, alpha=a
         )

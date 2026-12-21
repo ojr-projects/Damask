@@ -23,6 +23,7 @@ import json
 import math
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,20 @@ def _lambda_gc_from_g2(g2_vals: np.ndarray, df_vals: np.ndarray | None = None) -
     if vals.size == 0:
         return float("nan")
     return float(np.median(vals) / CHI2_MEDIAN_DF1)
+
+
+def _obs_t2b_stats(corpus: Corpus, cfg: ScanConfig, masks: tuple[Mask, ...]) -> np.ndarray:
+    """Compute exact T2b sqrt(G^2) observed stats matching permutation_max_t_c1(..., stat='t2b')."""
+    res_t2b = pipeline.run_contrast_scan(
+        corpus,
+        replace(cfg, t2a_screen_z=1e9),
+        masks=masks,
+        mode="C1",
+        multiplicity_mode="holm",
+        alpha=0.05,
+        compute_rungs=False,
+    )
+    return np.sqrt(np.maximum(0.0, res_t2b.contrasts.g2_contrast))
 
 
 def _lambda_gc_from_p(p_vals: np.ndarray) -> float:
@@ -256,7 +271,7 @@ def run_part1_synthetic_gc_mismatch() -> dict[str, Any]:
         unstrat_r1_holm_rejs.append(int(r1_rej.sum()))
 
         # 1b. Unstratified permutation max-T (stratified=False)
-        obs_stats = np.sqrt(np.maximum(0.0, ct.g2_contrast))
+        obs_stats = _obs_t2b_stats(corpus, rep_cfg, res_unstrat.masks)
         acc_unstrat = contrasts.permutation_max_t_c1(
             corpus, res_unstrat.masks, n_perm=n_perm, seed=seed + 1000, stratified=False, stat="t2b"
         )
@@ -403,7 +418,7 @@ def run_part2_pf3d7_null() -> dict[str, Any]:
         corpus, cfg, mode="C1", multiplicity_mode="holm", alpha=0.05, compute_rungs=True
     )
     ct = res_c1.contrasts
-    obs_stats = np.sqrt(np.maximum(0.0, ct.g2_contrast))
+    obs_stats = _obs_t2b_stats(corpus, cfg, res_c1.masks)
 
     n_perm = 150
     acc_unstrat = contrasts.permutation_max_t_c1(
@@ -494,7 +509,7 @@ def run_part3_e6_null_screens() -> dict[str, Any]:
             corpus, cfg, mode="C1", multiplicity_mode="holm", alpha=0.05, compute_rungs=False
         )
         ct = res.contrasts
-        obs_stats = np.sqrt(np.maximum(0.0, ct.g2_contrast))
+        obs_stats = _obs_t2b_stats(corpus, cfg, res.masks)
         acc = contrasts.permutation_max_t_c1(
             corpus, res.masks, n_perm=n_perm, seed=10400 + idx, stratified=True, stat="t2b"
         )
