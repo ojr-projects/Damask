@@ -34,7 +34,11 @@ CoreInfo get_core_info() {
     info.avx512f = false;
 #endif
 
-    info.version = "0.1.0";
+#ifndef DAMASK_VERSION
+#define DAMASK_VERSION "0.1.0"
+#endif
+
+    info.version = DAMASK_VERSION;
     return info;
 }
 

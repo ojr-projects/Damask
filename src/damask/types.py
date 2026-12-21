@@ -14,10 +14,16 @@ Bit-order convention (MSB-first, C-order NumPy compatible):
     which equals the C-order flat index of a shape-(4,)*r NumPy array.
     The matching 1-bit invalid-base mask places offset s_j at bit
         (span - 1 - s_j).
+
+Frozen N-in-gap validity rule:
+    - For E1-E3, window start t (0 <= t <= L - span) is valid iff x[t + s_j] < 4
+      for every mask offset s_j in S (i.e. (n_bits & mask.bitmask_1bit) == 0).
+    - For E4, all bases in [t, t + span) must be < 4.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -124,8 +130,8 @@ class CanonicalMaskMap:
     mask_is_mirrored: np.ndarray        # bool,  shape (len(all_masks),)
     mask_is_palindromic: np.ndarray     # bool,  shape (len(canonical_masks),)
     rc_word_perm: np.ndarray            # uint16 (or uint32 if r>8), shape (4**r,)
-    canonical_word_indices: np.ndarray  # uint16, shape (n_orbits,) — min code per orbit
-    word_to_orbit_id: np.ndarray        # uint16, shape (4**r,)
+    canonical_word_indices: np.ndarray  # uint16 (or uint32 if r>8), shape (n_orbits,)
+    word_to_orbit_id: np.ndarray        # uint16 (or uint32 if r>8), shape (4**r,)
     orbit_sizes: np.ndarray             # uint8,  shape (n_orbits,) — 1 (self-conj) or 2
     is_self_conjugate: np.ndarray       # bool,   shape (4**r,) — rc(a) == a
     palindromic_sym_df: int             # d_+(r) for palindromic both-strand T1
@@ -161,6 +167,8 @@ class Corpus:
             raise ValueError("Corpus.concat_bases must be C-contiguous")
         if self.offsets.ndim != 1 or self.offsets.dtype != np.int64:
             raise ValueError("Corpus.offsets must be 1D int64")
+        if not self.offsets.flags.c_contiguous:
+            raise ValueError("Corpus.offsets must be C-contiguous")
         if len(self.offsets) != len(self.seq_ids) + 1:
             raise ValueError("len(offsets) must equal len(seq_ids) + 1")
         if len(self.offsets) == 0 or self.offsets[0] != 0:
@@ -193,12 +201,19 @@ class Corpus:
         return np.diff(self.offsets)
 
     def seq_view(self, i: int) -> np.ndarray:
+        if i < 0 or i >= self.n_seqs:
+            raise IndexError(f"Sequence index {i} out of range [0, {self.n_seqs})")
         return self.concat_bases[self.offsets[i] : self.offsets[i + 1]]
 
 
 @dataclass(frozen=True)
 class MaskCountTable:
-    """Count tensor on a single mask S: shape (4,)*r or (4,)*r + (K,) for contrasts."""
+    """Count tensor on a single mask S: shape (4,)*r or (4,)*r + (K,) for contrasts.
+
+    ``n_windows`` is the total number of valid counted windows (== ``counts.sum()``,
+    so in ``both``-strand mode ``n_windows == 2 * n_loci``). ``n_loci`` is the
+    number of distinct valid genomic window start positions.
+    """
 
     mask: Mask
     counts: np.ndarray
@@ -215,11 +230,17 @@ class MaskCountTable:
                     f"Expected counts shape {expected_base}, got {self.counts.shape}"
                 )
         else:
+            if len(self.label_levels) < 2:
+                raise ValueError(
+                    f"label_levels must have length >= 2, got {self.label_levels}"
+                )
             expected_contrast = expected_base + (len(self.label_levels),)
             if self.counts.shape != expected_contrast:
                 raise ValueError(
                     f"Expected contrast counts shape {expected_contrast}, got {self.counts.shape}"
                 )
+        if np.any(self.counts < 0):
+            raise ValueError("MaskCountTable.counts must be non-negative")
         if self.strand_mode not in ("single", "both"):
             raise ValueError(f"Invalid strand_mode: {self.strand_mode}")
         if self.n_windows < 0 or self.n_loci < 0:
@@ -231,6 +252,9 @@ class BlockCountTables:
     """Macro-blocked count tensor for jackknife and Rao-Scott calibration.
 
     Invariant: ``block_counts.sum(axis=0)`` equals the full ``MaskCountTable.counts``.
+    ``block_windows[b]`` is the number of valid counted windows in block ``b``
+    (== ``block_counts[b].sum()``; cast ``block_counts`` to int64/float64 before
+    subtraction to avoid uint32 underflow).
     Stored in int32/uint32 (capped at ``max_blocks=256``) to bound RAM cleanly.
     """
 
@@ -252,8 +276,14 @@ class BlockCountTables:
                 f"Expected block_counts shape (B,) + {expected_tail}, got {self.block_counts.shape}"
             )
         n_blocks = self.block_counts.shape[0]
-        if self.block_windows.shape != (n_blocks,):
-            raise ValueError("block_windows length must match block_counts.shape[0]")
+        if self.block_windows.shape != (n_blocks,) or self.block_windows.dtype != np.int64:
+            raise ValueError("block_windows must be int64 with length block_counts.shape[0]")
+        if np.any(self.block_windows < 0):
+            raise ValueError("block_windows must be non-negative")
+        if self.block_unit not in ("chunk", "sequence", "macro_block"):
+            raise ValueError(f"Invalid block_unit: {self.block_unit}")
+        if self.n_loci < 0:
+            raise ValueError("n_loci must be non-negative")
         if self.strand_mode not in ("single", "both"):
             raise ValueError(f"Invalid strand_mode: {self.strand_mode}")
 
@@ -293,12 +323,22 @@ class NullSpaceFisher:
     ker(B[S_0, :]). On palindromic both-strand tables, ``diag_var`` already
     incorporates ``Sigma_{a,a} + Sigma_{a, rc(a)}`` and ``effective_df`` is
     restricted to the tau-symmetric subspace V_+.
+
+    Exact contract:
+    - ``active_mask``: bool, shape ``(prod(table_shape),)`` (``4**r`` for
+      background tables, ``4**r * K`` for flattened contrast tables).
+    - ``eff_basis``: float64, shape ``(|S_+|, effective_df)``.
+    - ``chol_inv_fisher``: float64 lower-triangular Cholesky factor ``L`` of
+      the information matrix ``F = B_+^T W_+^{-1} B_+`` (so solving
+      ``F v = rhs`` uses ``scipy.linalg.cho_solve((L, True), rhs)`` and
+      ``inv(F)`` is obtained via ``cho_solve`` against ``I``).
+    - ``diag_var``: float64, shape ``(prod(table_shape),)`` (0 on inactive cells).
     """
 
-    active_mask: np.ndarray           # bool, shape (4**r,)
+    active_mask: np.ndarray           # bool, shape (prod(table_shape),)
     eff_basis: np.ndarray             # float64, shape (|S_+|, effective_df)
-    chol_inv_fisher: np.ndarray       # float64, Cholesky/factor of (B+^T W+^-1 B+)^-1
-    diag_var: np.ndarray              # float64, shape (4**r,) (0 on inactive cells)
+    chol_inv_fisher: np.ndarray       # float64, lower Cholesky L of F = B+^T W+^-1 B+
+    diag_var: np.ndarray              # float64, shape (prod(table_shape),)
     effective_df: int
     is_palindromic_both_strand: bool
 
@@ -364,7 +404,7 @@ class WordScanTable:
 
     mask_idx: np.ndarray              # int32
     order: np.ndarray                 # uint8
-    word_code: np.ndarray             # uint16 (MSB-first C-order word index)
+    word_code: np.ndarray             # uint16 (or uint32 if r>8; MSB-first C-order)
     obs: np.ndarray                   # float64
     exp: np.ndarray                   # float64
     delta_hat: np.ndarray             # float64
@@ -442,7 +482,7 @@ class ContrastScanTable:
 
     mask_idx: np.ndarray            # int32
     order: np.ndarray               # uint8
-    word_code: np.ndarray           # uint16
+    word_code: np.ndarray           # uint16 (or uint32 if r>8)
     rung1_p: np.ndarray             # float64
     rung2_p: np.ndarray             # float64
     rung3_p: np.ndarray             # float64
@@ -511,23 +551,34 @@ class MaxTAccumulator:
         return int(len(self.max_stats))
 
     def update(self, perm_stats: np.ndarray) -> None:
-        """Element-wise max update with shape (n_perm,) statistics for one mask/word."""
+        """Element-wise max update with shape (n_perm,) statistics for one mask/word.
+
+        NaN values are rejected to prevent permanently poisoning ``max_stats``;
+        callers should map invalid/skipped statistics to ``-np.inf``.
+        """
         arr = np.asarray(perm_stats, dtype=np.float64)
         if arr.shape != self.max_stats.shape:
             raise ValueError(
                 f"Expected perm_stats shape {self.max_stats.shape}, got {arr.shape}"
             )
+        if np.isnan(arr).any():
+            raise ValueError("MaxTAccumulator.update received NaN; map invalid stats to -np.inf")
         np.maximum(self.max_stats, arr, out=self.max_stats)
         self.n_updates += 1
 
     def empirical_p(self, obs_stats: np.ndarray) -> np.ndarray:
         """Phipson-Smyth (2010) valid permutation p-values: (count >= obs + 1) / (n_perm + 1)."""
+        if self.n_updates == 0:
+            raise RuntimeError("MaxTAccumulator.empirical_p called before any update()")
         obs = np.asarray(obs_stats, dtype=np.float64)
+        is_nan = np.isnan(obs)
+        safe_obs = np.where(is_nan, 0.0, obs)
         sorted_null = np.sort(self.max_stats)
         # Number of null values strictly less than obs
-        idx_left = np.searchsorted(sorted_null, obs, side="left")
+        idx_left = np.searchsorted(sorted_null, safe_obs, side="left")
         ge_count = self.n_perm - idx_left
-        return (ge_count + 1.0) / (self.n_perm + 1.0)
+        p = (ge_count + 1.0) / (self.n_perm + 1.0)
+        return np.where(is_nan, np.nan, p)
 
 
 @dataclass(frozen=True)
@@ -568,6 +619,10 @@ class ScanConfig:
     def __post_init__(self) -> None:
         if len(self.orders) == 0:
             raise ValueError("orders must be non-empty")
+        if any(isinstance(r, bool) or not isinstance(r, (int, np.integer)) for r in self.orders):
+            raise TypeError(f"All orders must be integers, got {self.orders}")
+        if len(set(int(r) for r in self.orders)) != len(self.orders):
+            raise ValueError(f"Duplicate entries in orders: {self.orders}")
         if min(self.orders) < 2:
             raise ValueError(f"All orders must be >= 2, got {self.orders}")
         if self.max_span < max(self.orders):
@@ -584,6 +639,15 @@ class ScanConfig:
             raise ValueError(f"Invalid lowercase_policy: {self.lowercase_policy}")
         if self.trim_5p < 0 or self.trim_3p < 0:
             raise ValueError("trim_5p and trim_3p must be non-negative")
+        for name, val in (
+            ("prior_pseudocount", self.prior_pseudocount),
+            ("t2a_screen_z", self.t2a_screen_z),
+            ("ipf_tol", self.ipf_tol),
+            ("peel_alpha", self.peel_alpha),
+            ("min_effect_delta0", self.min_effect_delta0),
+        ):
+            if not math.isfinite(val):
+                raise ValueError(f"{name} must be finite, got {val}")
         if self.prior_pseudocount < 0.0:
             raise ValueError("prior_pseudocount must be >= 0")
         if self.t2a_screen_z < 0.0:

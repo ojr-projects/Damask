@@ -26,12 +26,14 @@ NB_MODULE(_core, m) {
         return d;
     }, "Return compile-time CPU ISA and OpenMP capabilities for damask._core.");
 
+    // Zero-copy contract: ALWAYS attach .noconvert() on ndarray arguments
+    // in Phase 1 bind_*_kernels (especially mutable output buffers!).
     m.def(
         "smoke_count_valid",
         [](nb::ndarray<const std::uint8_t, nb::ndim<1>, nb::c_contig, nb::device::cpu> bases) {
             return damask::smoke_count_valid(bases.data(), bases.shape(0));
         },
-        nb::arg("bases"),
+        nb::arg("bases").noconvert(),
         "Count valid DNA bases (< 4) in a contiguous uint8 array via OpenMP.");
 
     // Phase 1 kernel hooks wired here:

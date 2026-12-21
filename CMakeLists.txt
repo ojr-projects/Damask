@@ -35,6 +35,7 @@ add_library(damask_core STATIC
 target_include_directories(damask_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp)
 target_compile_options(damask_core PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${DAMASK_CXX_FLAGS}>")
 target_link_libraries(damask_core PUBLIC OpenMP::OpenMP_CXX)
+target_compile_definitions(damask_core PRIVATE DAMASK_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
 # Python extension damask._core (nanobind)

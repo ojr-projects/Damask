@@ -256,3 +256,57 @@ def test_cpp_core_smoke() -> None:
     rng = np.random.default_rng(123)
     large = rng.choice(np.array([0, 1, 2, 3, 255], dtype=np.uint8), size=200_000)
     assert _core.smoke_count_valid(large) == int(np.sum(large < 4))
+
+    # .noconvert() enforces zero-copy contiguous uint8 input
+    with pytest.raises(TypeError):
+        _core.smoke_count_valid(large[::2])
+
+
+def test_review_hardening_guards() -> None:
+    # MaxTAccumulator: 0-update, NaN update, NaN obs
+    acc0 = MaxTAccumulator(n_perm=4)
+    with pytest.raises(RuntimeError):
+        acc0.empirical_p(np.array([1.0]))
+    with pytest.raises(ValueError):
+        acc0.update(np.array([1.0, np.nan, 2.0, 3.0]))
+    acc0.update(np.array([1.0, 2.0, 3.0, 4.0]))
+    p_nan = acc0.empirical_p(np.array([2.5, np.nan, 5.0]))
+    assert np.isclose(p_nan[0], 3 / 5)
+    assert np.isnan(p_nan[1])
+    assert np.isclose(p_nan[2], 1 / 5)
+
+    # ScanConfig: NaN/inf and duplicate/non-int orders rejected
+    with pytest.raises(ValueError):
+        ScanConfig(prior_pseudocount=float("nan"))
+    with pytest.raises(ValueError):
+        ScanConfig(ipf_tol=float("inf"))
+    with pytest.raises(ValueError):
+        ScanConfig(orders=(2, 2))
+    with pytest.raises(TypeError):
+        ScanConfig(orders=(2.5, 3))  # type: ignore[arg-type]
+
+    # Rolling 64-bit register (stale high bits) + rc_word_perm exact check incl. r=8/9
+    m = Mask((0, 3, 7, 11))
+    m2 = m.bitmask_2bit
+    assert Mask((0, 31)).bitmask_2bit == 0xC000000000000003
+    assert Mask((0, 63)).bitmask_1bit == 0x8000000000000001
+    with pytest.raises(ValueError):
+        _ = Mask((0, 32)).bitmask_2bit
+    rng = np.random.default_rng(99)
+    seq = rng.integers(0, 4, size=40, dtype=np.uint8)
+    w_bits = 0
+    for t in range(len(seq)):
+        w_bits = ((w_bits << 2) | int(seq[t])) & 0xFFFFFFFFFFFFFFFF
+        if t + 1 >= m.span:
+            start = t + 1 - m.span
+            expected = tuple_to_word_code([int(seq[start + p]) for p in m.positions])
+            assert _pext_ref(w_bits, m2) == expected
+
+    # Exact rc_word_perm check against reverse-complement tuple for r=3 and r=8/9 dtypes
+    p3 = build_rc_word_perm(3)
+    for code in range(4 ** 3):
+        w = word_code_to_tuple(code, 3)
+        rc_w = tuple(3 - b for b in reversed(w))
+        assert int(p3[code]) == tuple_to_word_code(rc_w)
+    assert build_rc_word_perm(8).dtype == np.uint16
+    assert build_rc_word_perm(9).dtype == np.uint32
