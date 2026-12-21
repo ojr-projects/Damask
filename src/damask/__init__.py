@@ -4,7 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from damask import counting, fibre, io, ipf, masks, priors, stats, synth, types
+from damask import (
+    calibration,
+    contrasts,
+    counting,
+    fibre,
+    io,
+    ipf,
+    masks,
+    multiplicity,
+    priors,
+    stats,
+    synth,
+    types,
+)
 from damask.masks import (
     build_canonical_mask_map,
     build_rc_word_perm,
@@ -95,6 +108,8 @@ __all__ = [
     "WordTestResult",
     "build_canonical_mask_map",
     "build_rc_word_perm",
+    "calibration",
+    "contrasts",
     "core_available",
     "core_info",
     "counting",
@@ -105,6 +120,7 @@ __all__ = [
     "io",
     "ipf",
     "masks",
+    "multiplicity",
     "palindromic_sym_df",
     "priors",
     "stats",
