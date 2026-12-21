@@ -1,0 +1,104 @@
+% Canonical Classic-LaTeX Preprint Preamble (`docs/templates/MANUSCRIPT_PREAMBLE.tex`)
+% Compile deterministically with XeLaTeX via `tectonic` (SOURCE_DATE_EPOCH pinned).
+% Visual standard: classic arXiv/bioRxiv Computer Modern / Latin Modern look, NO margin line numbers.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,top=24mm,bottom=24mm,left=24mm,right=24mm,footskip=10mm]{geometry}
+% Load amsmath before unicode-math; omit amssymb (unicode-math provides every AMS symbol and clashes on \eth).
+\usepackage{amsmath}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+% Load Latin Modern by OpenType filename so tectonic resolves faces directly from its TeX bundle.
+\setmainfont{lmroman10}[Extension=.otf,UprightFont=*-regular,ItalicFont=*-italic,BoldFont=*-bold,BoldItalicFont=*-bolditalic]
+\setmathfont{latinmodern-math.otf}
+\setmonofont{lmmono10}[Extension=.otf,UprightFont=*-regular,ItalicFont=*-italic,Scale=MatchLowercase]
+
+\usepackage{graphicx,booktabs,xltabular,longtable,array,pdflscape,enumitem,caption,titlesec,microtype,xcolor,colortbl,xurl}
+\usepackage[hidelinks,colorlinks=true,linkcolor=NavyBlue,citecolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+\definecolor{NavyBlue}{RGB}{22,60,115}
+
+% Clean classic spacing (1.12 leading, modest paragraph spacing, no lineno on preprints)
+\linespread{1.12}\selectfont
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt}
+
+% Anti-widow, anti-orphan, and anti-runt typography guards (§2.4 / §6.4)
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+\finalhyphendemerits=5000
+
+% Classic numbered serif headings (Sentence case; no hyphenation inside headings)
+\titleformat{\section}{\normalfont\large\bfseries\raggedright\hyphenpenalty=10000\exhyphenpenalty=10000}{}{0pt}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries\raggedright\hyphenpenalty=10000\exhyphenpenalty=10000}{}{0pt}{}
+\titleformat{\subsubsection}{\normalfont\normalsize\itshape\raggedright\hyphenpenalty=10000\exhyphenpenalty=10000}{}{0pt}{}
+\titlespacing*{\section}{0pt}{14pt plus 3pt minus 2pt}{5pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{10pt plus 2pt minus 1pt}{3pt plus 1pt}
+\titlespacing*{\subsubsection}{0pt}{8pt plus 2pt}{2pt}
+
+% Crisp booktabs table styling (bold `Table N | Title.` / `Supplementary Table SN | Title.`; no hyphenation in captions)
+\captionsetup[table]{font=small,labelformat=empty,justification=raggedright,singlelinecheck=false,skip=4pt}
+\setlist{leftmargin=1.6em,itemsep=2pt,topsep=3pt}
+
+% Vertically center-align wrapped cell content in all X columns (tabularx / xltabular);
+% build scripts MUST also use m{...} (never p{...}) for fixed-width wrapped body columns.
+\renewcommand{\tabularxcolumn}[1]{m{#1}}
+
+% Thin grey row separator for busy/multi-line tables (insert between body rows whenever max(body_lines) > 1)
+\newcommand{\busyrowsep}{\arrayrulecolor{black!22}\specialrule{0.3pt}{0.6pt}{0.6pt}\arrayrulecolor{black}}
+
+% Reference list environment: bracketed hanging-indent [1], never split an entry across a page break
+\newenvironment{preprintrefs}{%
+  \begingroup\small\interlinepenalty=10000
+  \begin{enumerate}[label={[\arabic*]},leftmargin=2.4em,itemsep=3pt,parsep=0pt,topsep=4pt]
+}{%
+  \end{enumerate}\endgroup
+}
+
+% Full-width figure page macro (figure carries its own baked-in canonical `Fig. N | Title.` + hanging-indent a) b) c) legend)
+\newcommand{\fullpagefigure}[1]{%
+  \clearpage
+  \newgeometry{top=12mm,bottom=14mm,left=15mm,right=15mm,footskip=6mm}%
+  \thispagestyle{plain}%
+  \vspace*{\fill}%
+  \begin{center}%
+    \includegraphics[width=180mm,height=\textheight,keepaspectratio]{#1}%
+  \end{center}%
+  \vspace*{\fill}%
+  \clearpage
+  \restoregeometry
+}
+
+% Full-width figure page with top banner (e.g. `Extended Data` cleanly atop a scientific Extended Data Fig. 1 — never an orphan stub page)
+\newcommand{\fullpagefigurebanner}[2]{%
+  \clearpage
+  \newgeometry{top=12mm,bottom=14mm,left=15mm,right=15mm,footskip=6mm}%
+  \thispagestyle{plain}%
+  {\normalfont\large\bfseries #1\par}\vspace{4pt}%
+  \vspace*{\fill}%
+  \begin{center}%
+    \includegraphics[width=180mm,height=0.93\textheight,keepaspectratio]{#2}%
+  \end{center}%
+  \vspace*{\fill}%
+  \clearpage
+  \restoregeometry
+}
+
+% Standard metadata (build script substitutes __TITLE__ and __DATE__)
+\hypersetup{
+  pdftitle={__TITLE__},
+  pdfauthor={Oliver J. Rimington},
+  pdfcreator={scripts/build\_manuscript\_pdf.py (tectonic/XeLaTeX)}
+}
+
+% Standard classic LaTeX title & author block macro (no hyphenation; avoid 1-word final title line)
+\newcommand{\preprinttitleblock}[2]{%
+  \begin{center}
+    {\LARGE\bfseries\hyphenpenalty=10000\exhyphenpenalty=10000 #1\par}
+    \vspace{10pt}
+    {\large Oliver J. Rimington\par}
+    \vspace{4pt}
+    {\small\color{black!65} #2\par}
+  \end{center}
+  \vspace{8pt}\hrule height 0.4pt\vspace{10pt}
+}

@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Damask local scratch, build outputs, and compiled extensions
+scratch/
+build/
+build-wheel/
+*.so
+*.dylib
+*.pyd
+sandbox/outputs/
+figures/*.aux
+figures/*.log
+manuscript/*.aux
+manuscript/*.log
+manuscript/*.out
+manuscript/*.toc
+
