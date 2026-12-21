@@ -1,9 +1,9 @@
-# Damask Implementation Plan (`docs/IMPLEMENTATION_PLAN.md` — v1.2)
+# Damask Implementation Plan (`docs/IMPLEMENTATION_PLAN.md` — v1.3)
 
 > *Drafted 2026-12-21 from [`source_data/sparse_kmer_lattice_tests_proposal.md`](../source_data/sparse_kmer_lattice_tests_proposal.md) and [`source_data/sparse_kmer_claim_checks.py`](../source_data/sparse_kmer_claim_checks.py).*
 > ***v1.1 revision (2026-12-21):** Incorporates all `4 [CRITICAL]`, `8 [IMPORTANT]`, and `5 [MINOR]` findings and the 8-item Phase-0 contract checklist from Carbon's independent review ([`docs/PLAN_REVIEW_CARBON.md`](PLAN_REVIEW_CARBON.md), verdict: `APPROVE WITH REVISIONS`).*
 > ***v1.2 revision (2026-12-21):** Adds **§1.4 Hardware Architecture & Early-Optimization Proviso** — pulls the C++20/OpenMP/`nanobind` scaffold into **Phase 0** and the three hot kernels (`count_kernels`, `ipf_kernels`, `fibre_kernels`) directly into **Phase 1** alongside compact pure-NumPy reference oracles (`< 1e-10` parity).*
-> *Early phases (Phases 0–3) are specified tightly for parallel swarm execution. Later phases (Phases 4–6) are intentionally higher-level and adaptive because their exact defaults and scope depend on empirical results from validation experiments `S1`–`S11` and the local dataset catalog ([`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md)).*
+> ***v1.3 revision (2026-12-21):** Locks **Phase 3 validated defaults** (post-`S1`–`S11`, Opus interim audit `79ab1da`, and Carbon Pass 5 `2aee1a1`, **`349/349`** bare pytest at `OMP=4` & `OMP=1`) and specifies **Phase 4** in full parallel-swarm detail, integrating [`docs/DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md`](DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md) (`v0.2`), **Gemini Carbon's** review ([`docs/DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md)), and **Claude Fable 5.2's** review & §3 Order of Work ([`docs/audit/DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](audit/DIFFUSE_OUTCOMES_REVIEW_FABLE.md)). **Nucleosome positioning/phasing remains strictly excluded** from Phase 4 applications and benchmarks.*
 > *All substantial new legs require a **fresh-context review agent** pass logged in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md), and feature completeness requires a **full external model audit** logged in [`docs/audit/AUDIT_LOG.md`](audit/AUDIT_LOG.md) before Manuscript Stage `M1` ([`docs/GOVERNANCE.md`](GOVERNANCE.md) §2).*
 
 ---
@@ -93,9 +93,9 @@ $$\tilde m^{\,q} = \arg\min_m \mathrm{KL}(m \,\|\, q) \quad \text{s.t.} \quad m_
 ### 2.1 Technology Stack & Strict Acyclic Module DAG
 - **Package & Build:** Python $\ge 3.10$, `pyproject.toml` with `scikit-build-core` + `nanobind` (matching neighbor `HGSSE`), `numpy`, `scipy`, `pytest`, `cmake`, `ninja`, `matplotlib`; optional `pyarrow` for Parquet export. Note: ensure `.venv/bin` (where `cmake`/`ninja` live in `HGSSE/.venv`) is on `PATH` during native builds.
 - **Reference-First + Compiled Hot Kernels:** Pure-NumPy/SciPy reference implementations for every module PLUS C++20 + OpenMP compiled hot kernels (`src/cpp/`) parity-tested to `< 1e-10` against the Python references. Local workstation: 24 CPU cores, ~15 GB visible WSL RAM, RTX 4070 12 GB (optional CUDA deferred until profiling justifies it).
-- **Strict Acyclic Import DAG (`[MINOR-3]`):**
-  `types -> masks -> io -> counting -> {ipf, priors, fibre} -> stats -> {calibration, contrasts, multiplicity} -> pipeline -> cli`
-  *(Pass pre-counted contiguous `k`-mer tables from `counting` into `priors` rather than importing `counting` inside `priors`; share `NullSpaceFisher` from `stats` to `calibration` and `contrasts`.)*
+- **Strict Acyclic Import DAG (`[MINOR-3]`, updated v1.3):**
+  `types -> masks -> io -> counting -> {ipf, priors, fibre} -> stats -> {calibration, contrasts, surrogates} -> {decomposition, contrasts_ext, contrasts_meta, multiplicity} -> pipeline -> cli`
+  *(Pass pre-counted contiguous `k`-mer tables from `counting` into `priors` rather than importing `counting` inside `priors`; share `NullSpaceFisher` from `stats` to `calibration`, `contrasts`, `decomposition`, and `contrasts_ext`. `surrogates` depends only on `types`/`masks`/`io`/`counting`/`priors` and sits cleanly upstream of `decomposition`, `contrasts_ext`, and `pipeline`.)*
 
 ### 2.2 Repository Layout & Exclusive Ownership Map
 ```text
@@ -119,10 +119,14 @@ Damask/
 │   │   ├── fibre.py              # Phase 1 [fibre-exact] (NumPy oracle + C++ fibre_kernels dispatch)
 │   │   ├── stats.py              # Phase 1 [stats-peel] (cached B, BLAS dsyrk/dpotrf, NullSpaceFisher, T1/T2, peeling)
 │   │   ├── synth.py              # Phase 1 [synth-gen] (nulls, planted words, CpG/codon, GC mix, repeats, S9 contrast)
-│   │   ├── calibration.py        # Phase 2 [calibration] (single-dgemm jackknife, Wishart-safe RS, GC/E4 CMH, min-effect)
+│   │   ├── calibration.py        # Phase 2 [calibration] (single-dgemm jackknife, t_{df_t}, Wishart-safe RS, GC/E4 CMH, Q_CMH, min-effect)
 │   │   ├── multiplicity.py       # Phase 2 [multiplicity] (Holm, BH, Tarone, Meinshausen, WY max-T, MultiplicitySummary)
-│   │   ├── contrasts.py          # Phase 2 [contrasts-core] (C1/C2, nested Rungs 1-3, sparse perm MaxT)
-│   │   ├── pipeline.py           # Phase 3 (background & contrast orchestrator, lowest_irreducible_order annotation)
+│   │   ├── contrasts.py          # Phase 2 [contrasts-core] (C1/C2, nested Rungs 1-3, sparse perm MaxT, g2_mask_z)
+│   │   ├── surrogates.py         # Phase 4A [surrogates-ctrl] (local-block Markov-m, dinuc/codon-junction shuffles, spike-in, split-sample)
+│   │   ├── decomposition.py      # Phase 4A [decomp-core] (tau-WH, f*_peel, N_eff_wh, rank-1 peakedness, G8, post-peel Rao, 8-leaf card)
+│   │   ├── contrasts_ext.py      # Phase 4B [contrasts-ext] (C3 K-class, C4 CMH matched, C5 covariate, C6 landmark, C7 strand, C9 rounds, C10)
+│   │   ├── contrasts_meta.py     # Phase 4B [contrasts-meta] (C8 multi-genome random-effects meta-analysis + phylo correlation)
+│   │   ├── pipeline.py           # Phase 3/4A (background & contrast orchestrator, lowest_irreducible_order, diffuse card + suppression)
 │   │   └── cli.py                # Phase 5 (CLI & Arrow/Parquet/TSV export)
 │   └── cpp/                      # C++20 + OpenMP via nanobind
 │       ├── core.hpp              # Phase 0 (CPU feature detection & shared helpers)
@@ -132,8 +136,8 @@ Damask/
 │       ├── ipf_kernels.hpp/cpp   # Phase 1 [ipf-priors] (L1 batched IPF, log-potentials, warm-start)
 │       └── fibre_kernels.hpp/cpp # Phase 1 [fibre-exact] (lgamma LUT, binary mode search, Tarone p_min)
 ├── bench/                        # Phase 2 [contrasts-core] (realistic 5 Mb genome + 10k ChIP benchmarks)
-├── tests/                        # Unit, parity, edge-case, verifier-owned parity & oracle-fail suites
-└── sandbox/                      # Phase 3 validation experiments S1–S11 + summary report
+├── tests/                        # Unit, parity, edge-case, verifier-owned parity & oracle-fail suites (incl. P4A 18-test suite & P4B)
+└── sandbox/                      # Phase 3 S1–S11 validation + Phase 4B repaired case studies CS1–CS5 + summaries
 ```
 
 ### 2.3 Frozen Phase-0 Data Contracts (`src/damask/types.py` — Complete 8-Item Checklist)
@@ -218,27 +222,81 @@ All parallel workers build strictly against these immutable contracts:
 
 ---
 
-## 4. Adaptive Later Phases (Phases 4–6 — Intentionally Less Detailed)
+## 4. Phase 4 (Design-Locked v1.3) & Remaining Phases (Phases 5–6)
 
-> Exact priorities, defaults, and engineering details in Phases 4–6 will be locked **after** Phase 3 (`S1`–`S11`) resolves the `[open]` questions above.
+> Phases 0–3 are **complete and verified** at `2aee1a1` (`349/349` bare pytest at `OMP=4` and `OMP=1`; `S1`–`S11` remediated under strict un-loosened Clopper–Pearson gates: `4 PASS / 2 CAVEAT / 5 FAIL`; Carbon Pass 5: `PASS`). Phase 4 is now **design-locked** from [`DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md`](DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md) (`v0.2`), integrating both **Gemini Carbon** ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md)) and **Claude Fable 5.2** ([`audit/DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](audit/DIFFUSE_OUTCOMES_REVIEW_FABLE.md)) in **Fable's §3 Order of Work**.
 
-### Phase 4 — Statistical Design Lock & Extended Contrasts (`C3`–`C10`)
-- Lock default statistical policy (`E3` vs `E4`, variance scaling, peeling, Tarone mode, `2^r` role, palindromic/self-conjugate policy) based on `S1`–`S11` evidence.
-- Prioritize and implement remaining contrast contexts backed by local data in [`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md):
-  - `C3`: $K$-class homogeneity ($\mathrm{df} = K-1$ per word + pairwise follow-up; e.g., multi-species bacterial promoters, Exd-Hox).
-  - `C4`: Matched/stratified pairs (CMH score + exact convolved fibres; e.g., GC-matched ChIP).
-  - `C5`: Quantitative covariate score ($\delta_a + \beta y_j$ with label-permutation variance; e.g., Vaishnav yeast MPRA, Dimont ChIP signal, Sample 5'UTR MPRA).
-  - `C6`: Ordered position bins relative to a landmark (trend test; e.g., ChIP summits, RegulonDB TSS, nucleosome maps).
-  - `C7`: Strand/orientation paired contrast (word vs reverse complement paired by locus).
+### 4.0 Locked Phase-3 Statistical Defaults (Baseline for Phase 4)
+
+| Design Choice | Locked Default | Evidence / Audit Basis |
+|---|---|---|
+| **Palindromic double-strand correction** | `0.5 * G^2` on `d_+(r)` (`T1`), orbit blanking `{a, rc(a)}` (`T2a`/peeling), `Sigma_aa + Sigma_{a,rc(a)}` (`T2b`) | `S1`, `S8`, Pass 1/5 |
+| **Haberman leverage** | Exact `NullSpaceFisher` (`ker(B[S_0])`); never `(3/4)^r` | `S1` (`0.5085` off-i.i.d. divergence) |
+| **Block jackknife** | Finite-sample Student-`t_{df_t}` (`df_t = max(B_eff - 1, 1)`), `min_blocks_warn=20` (`-1e-9` ULP tol), `_LEVERAGE_GUARD=1e-10`, `v_emp<=0 -> NaN` on peeled & unpeeled rows | `S1`, `S6`, `P3-C1`, Pass 5 |
+| **Background `E3` & `E4`** | Mixture-aware `markov_mixture_prior_for_mask` for `both`-strand `E3`; composable `E4 + gc_cmh` (`e4_max_span=8`) | `S2`, `P3-M2`, `P3-M6` |
+| **GC stratification** | Automatic chunking `gc_window_bp=5_000`, equal-width `n_strata=8` bins | `S5`, `P3-M1` (`8864.2 -> 1.66`) |
+| **Full `4^r` & sparse policy** | Full `4^r` primary; `min_expected_cell=5.0`, `sparse_policy="mask_nan"` (Cochran + per-cell guard in `E2`/`E3`/`C2`); exact `E1`/Tarone reserved for sparse-cell confirmation | `S1` 1E, `S4`, `S7`, `P3-C3`, Pass 5 |
+| **Peeling & alias classes** | `peel_alpha=1e-4`, `max_peel=8`, joint `init=None` `delta_hat` refit; collinear Z + exact `d_H == 1` tie guard emitting `T2a_aliased`/`T2b_aliased` (`NaN`, unique cross-mask `alias_group`, excluded from `family_size`) | `S8`, `S11`, `P3-C2`, `P3-W6`, Pass 5 |
+| **Binary `C1` & `C2` defaults** | Binary `C1`: auto-GC-stratified `max_t` (`n_perm=500`, `n_strata=8`); `C2`: warn when `n_bg < 10 * n_fg`, preserve `NaN` across `min_effect_delta0`, defaults `(1e-4, 8)` | `S9`, `S10` (`e5` `0.050`, `e6` `0.055`), `P3-C3`, Pass 5 |
+| **Runtime baseline** | Idle *E. coli* K-12 full default (`max_span=12, orders=2..5, E3, both, OMP=4`): **`46.248 s`** (`306` masks, `192,150` words) | `S11`, `P3-W15` |
+
+### 4.1 Phase 4A — Diffuse Outcome Core & Prerequisite Hooks *(Fable §3 Order of Work)*
+
+#### Wave 4A-0 — Sequential Contract & Prerequisite Hook Gate *(1 worker)*
+Freeze contracts and add the minimal upstream hooks required by `decomposition.py` and `G0`–`G8` before fanning out:
+- **`src/damask/types.py`:** Add frozen `MaskDecompositionCard` (with all `v0.2` §3.5 fields: `epsilon_rms`, `epsilon_rms_ci`, `p_min_effect`, `downsampling_stable`, `amari_order_kl`, `f_peel_star_1`, `f_peel_star_kmax`, `k_peeled`, `n_aliased_peels`, `alias_flag`, `g2_res_kmax`, `p_res_cal`, `k_max_used`, `n_eff_wh`, `n_eff_wh_ci`, `n_eff_cell`, `rank1_var_frac`, `pos_peakedness`, `pred_best_word_share`, `top_phys_*`, `wh_max_*`, `relational_sector_p`, `global_epistasis_r2`, `regime` [8-leaf enum], `diffuse_subtype`, `geometry_family`, `geometry_concentration`, `admissibility_flags`), `DecompositionSummary`, and `suppressed_diffuse_mask` flag plumbing.
+- **`src/damask/stats.py`:**
+  - Optional `return_post_peel_fit: bool = False` in `scan_mask_with_peeling` returning `(cur_m0, cur_fisher, blank_mask, g2_init, g2_res_trace, peel_g2_trace, n_aliased_peels)`.
+  - **1-df Fisher-collinear alias-class peeling option** for the mask decay curve (`|cos| >= 1 - 1e-8`, blanking one representative drops 1 df cleanly while keeping word-level `NaN`/`alias_group` intact; `Carbon [CRITICAL-4]`).
+- **`src/damask/calibration.py`:**
+  - Expose `v_mat: np.ndarray | None = None` (`L^{-1} U_tilde`, shape `(d_eff, B)`) on `BlockVarianceResult` for $O(d_{\text{eff}} B)$ template jackknife variance (`Carbon [IMPORTANT-6]`).
+  - Switch `rao_scott_scale_t1(..., order="auto")` to **2nd-order unbiased Wishart Satterthwaite** whenever `nu >= 10` (removing the `nu < 2*d` 1st-order collapse on anisotropic genome confounders; `Carbon [CRITICAL-3]`).
+  - Add stratified omnibus **Mantel–Haenszel null-space quadratic form `stratified_q_cmh`** ($Q_{\text{CMH}} = u_{\text{CMH}}^\top \Sigma_{\text{CMH}}^+ u_{\text{CMH}}$ on global canonical $B_0$) composable with `block_jackknife`/2nd-order RS for both `gc_cmh` and `E4` (`[Q2]`, `P3-M6`).
+- **`src/damask/contrasts.py`:**
+  - Add **df-pivotalized `stat="g2_mask_z"`** (Wilson–Hilferty normal score using $\hat c_S = \mathrm{mean}(G^2_{\text{perm}})/\mathrm{df}_{\text{eff}}$) and optional **`return_perm_matrix: bool = False`** returning `(n_masks, n_perm)` `float64` matrix to `permutation_max_t_c1` (`Carbon [CRITICAL-1]`).
+  - Raise `ValueError` in `permutation_max_t_c1` when `stratified=True` and `corpus.strata is None` (unless `auto_gc_strata=True`), and support optional **within-sequence GC variance** joint stratification (`DC-F6`).
+  - Return optional `fisher_m0` from `test_contrast_c1_mask`, add **generalized $K \ge 2$ `peel_contrast_mask_curve`** (`[Q3]`, calibrated peel gate `min(1e-4, 0.05/|O|)`, order-adaptive `K_max(S) = min(8, max(2, d_base // 3))`), add binary `C1` gap-stratified `E4` CMH (`span <= 8`), and add an optional **Behrens–Fisher per-class block-covariance dispersion check** (`DC-F7`).
+
+#### Wave 4A-1 — Two Parallel Swarm Workers *(Disjoint Files, Fable §3 Steps 1–5)*
+
+| Swarm Worker | Exclusive Files | Scope (Mapped to Fable §3 Order of Work) |
+|---|---|---|
+| `decomp-core` | `src/damask/decomposition.py`, `tests/test_decomposition.py` | **Step 1 (`DC-F1`–`DC-F4`, `DC-A1`):** mask-level $\hat\epsilon^2_{\text{rms}}(S)$ + non-central $\chi^2$ minimum-effect test + 4×/16× down-sampling stability; noise-debiased $f^*_{\text{peel}}(k)$ + order-adaptive `K_max` + 1-df alias-class peeling; unbiased moment $\hat N_{\text{eff}}^{\text{WH}}$ (w/ CI & zero-denom suppression) + full-$4^r$ `n_eff_cell`. **Step 2 (`DC-F6`/`DC-A5`):** `G8` equal-order geometry-exchangeability test + `SW_all` cumulant sign check (`compositional_domain`). **Step 3 (`DC-F5`/`DC-A3`):** exact closed-form $\tau$-adapted WH basis $B_{\text{WH},\tau}$ + Löwdin whitening + rank-1 (and rank-$R$) ALS/HOSVD factor fit returning `rank1_var_frac`, `pos_peakedness` $(\pi_1\dots\pi_r)$, `pred_best_word_share` (no `svd_top1_share`, `rho_spread`, or $\tilde H$). **Step 5 (`DC-A2`, `DC-A4`, `DC-A6`, `DC-F8`, `DC-F11`):** post-peel exact 1-df Rao projections ($\kappa=2$ unconditionally when palindromic `both`, $\chi^2_{\text{score,adj}} = \frac{1}{\kappa}\|u_{\text{dual}}\|_2^2$, $\|w_v\|_2 > 10^{-10}\|v_+\|_2$ guard, $t_{df_t}$ JK via `v_mat`): `SW_all`/`RY_all`/`KM_all` ($r$-way parity), `global_epistasis_diag` ($a^{\otimes r}$), $r=2$ `WC_pair`/`GU_wobble_orth`/`ID_pair`, $r=4$ `WC_stack`/`GU_stack_orth`/`CpG_coupling`; WH-coordinate max scan + relational-sector test (`3/6/21/60` df); Amari Pythagorean order-decomposition profile; direct 1–2 df 3-bp phase-class contrast on corrected $\mathcal{E}(S)$; explicit 8-leaf decision tree + 2D word × geometry aggregator + order-balanced closed-testing FWER (`per-family` default + optional `joint_fwer_split=(0.75, 0.25)`). |
+| `surrogates-ctrl` | `src/damask/surrogates.py`, `tests/test_surrogates.py` | **Step 4 (`DC-A7`, `Carbon [CRITICAL-5]`):** (a) **local `5–10 kb` block Markov-$m$ (`m=1..5`)** surrogate generator (preserving GC isochores and `+`/`-` block skew); (b) **dinucleotide-preserving shuffle** wrapper/pure-NumPy Altschul–Erikson Eulerian sampler (cross-checked vs `fasta-dinucleotide-shuffle` in `envs/meme`); (c) **synonymous-codon shuffle** generator keeping protein sequence & codon usage fixed (both **free-junction** and **junction-dinucleotide-preserving** modes); (d) **importance-resampling spike-in** generator (`w ∝ exp(ε v(x))`) on real background; (e) **split-sample** block/chromosome half-split helper; (f) **`lsgkm` classifier two-sample test wrapper** (`held-out AUC + label-perm p-value`, `DC-F9`). |
+
+#### Wave 4A-2 — Pipeline Integration & Fresh-Context Non-Neon Verifier (`verifier-p4a`)
+- Wire optional `compute_decomposition=False` (or `decomposition_config`) into `src/damask/pipeline.py`, enforcing **diffuse-mask word suppression** (`suppressed_diffuse_mask=True`, `DC-F4`) whenever a mask hits leaf `"diffuse"` under `meinshausen_mask_then_word`, plus exposing `Q_CMH` in `mask_results` under `gc_cmh`/`E4`.
+- Fresh-context **non-Neon** verifier (`verifier-p4a`, exclusive file `tests/test_p4_diffuse_oracle_fail.py`) implements and runs **all 18 mandatory adversarial oracle-fail tests** (`#1`–`#18` in [`DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md`](DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md) §7.2), verifying mathematical parity, `OMP=1` vs `4`, and zero regressions across the existing `349+` suite. Log **Pass 6** in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md). Commit & push.
+
+### 4.2 Phase 4B — Extended Contrasts (`C3`–`C10`) & Repaired Empirical Case Studies (`CS1`–`CS5`)
+
+*(Runs only after Phase 4A passes `verifier-p4a` so every case study runs on verified `G0`–`G8` gates, `surrogates.py` controls, and the `lsgkm` two-sample baseline.)*
+
+#### Wave 4B-1 — Parallel Extended Contrast Workers *(Disjoint Files)*
+- **`contrasts-ext` (`src/damask/contrasts_ext.py`, `tests/test_contrasts_ext.py`):**
+  - `C3`: $K$-class homogeneity ($\mathrm{df} = K-1$ full-fibre blanking + pairwise follow-up; multi-species bacterial promoters, Exd-Hox).
+  - `C4`: Matched/stratified pairs (CMH score + exact convolved fibres; GC-matched ChIP).
+  - `C5`: Quantitative covariate score ($\delta_a + \beta y_j$ with label-permutation variance; Vaishnav yeast MPRA, Dimont ChIP signal, `GSM3130436` `rl`).
+  - `C6`: Ordered position bins relative to a landmark (trend test; ChIP summits, RegulonDB TSS, splice junctions — *nucleosome maps excluded!*).
+  - `C7`: Strand/orientation paired contrast (word vs reverse complement paired by locus; RNA, oriented promoters).
+  - `C9`: Ordered selection rounds / sorted bins (`CTCF`/`MAX` HT-SELEX `0→1→3` / `0→3→4`, `GSM3130436` polysome bins `00`–`011`).
+  - `C10`: Real corpus vs generative-model samples (directly consuming `surrogates.py` local-block Markov-$m$, dinucleotide shuffle, and synonymous-codon ± junction-dinucleotide controls).
+- **`contrasts-meta` (`src/damask/contrasts_meta.py`, `tests/test_contrasts_meta.py`):**
   - `C8`: Multi-genome random-effects meta-analysis (+ phylogenetic correlation strategy using `FastTree`/`iqtree3` in `envs/phylo`, currently `[open]`).
-  - `C9`: Ordered selection rounds / sorted bins (e.g., CTCF/MAX HT-SELEX multi-round `0→1→3`/`0→3→4`, Sample polysome bins).
-  - `C10`: Corpus vs generative-model samples (local Markov-$m$ / dinucleotide-shuffled controls).
-- Optionally add CUDA acceleration only if profiling shows CPU OpenMP bottlenecks on target workloads.
-- **Review gate:** Fresh-context review agent pass on every newly added contrast context (`docs/REVIEW_LOG.md`).
+- **Review gate:** Fresh-context **non-Neon** verifier (`verifier-p4b`, `tests/test_p4b_contrasts_oracle_fail.py`) audits `C3`–`C10` math, edge cases, and oracle-fail coverage. Log **Pass 7** in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md). Commit & push.
+
+#### Wave 4B-2 — Repaired Empirical Case Studies (`CS1`–`CS5`, Parallel Drivers)
+Run `sandbox/run_cs01..cs05_*.py` + programmatic `sandbox/DIFFUSE_CASE_STUDIES_SUMMARY.md` on verified local paths ([`DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md)) using split-sample confirmation:
+- **`CS1` (Lead causal):** `GSM3130436_egfp_unmod_2.csv.gz` (`trim_3p=9`, `total >= 100`, `strand_mode="single"`, symmetric top/bottom `rl` deciles, `a^{\otimes r}` check).
+- **`CS2` (Lead causal):** Vaishnav yeast random promoters (`trim_5p=17, trim_3p=13`, `strand_mode="single"`, symmetric quantiles, Amari order-decomposition vs `lsgkm` classifier two-sample test; no nucleosome/NDR framing).
+- **`CS3`:** `C10` local `5–10 kb` Markov-$m$ (`m=1..5`) + *E. coli* 5'→3' CDS vs synonymous-codon shuffle (± junction dinucleotides) + dinucleotide-shuffle control + **all 80 deduped `e5`** & **≥200 module-diverse `e6`** units (`n_perm >= 500`, CP95 gates).
+- **`CS4`:** Repaired Focal (`USS`, `DUS`, `CTAG`, deduped 20-bp HT-SELEX `CTCF`/`MAX`) / Hybrid (oriented RegulonDB promoters vs real intergenic non-promoters, NOT `promos_with_randoms`) / Diffuse (5'→3' *E. coli* CDS) triad + semi-synthetic spike-in recovery + 201-bp `chip/CTCF` CpG-flank diagnostic + sparse `e1` NAP (`r <= 3`).
+- **`CS5`:** Junction-cropped human 5'/3' splice sites (`chr7_chr9_{5ss,3ss}_L40.tsv.gz`, deduplicated, gene+GC-stratified, unanchored recovery of aligned MaxEnt epistasis; no `GT`-peels-first claim).
+- Optionally add CUDA acceleration only if profiling shows CPU OpenMP bottlenecks on large permutation sweeps (`P = 1,000–10,000`).
 
 ### Phase 5 — Production CLI, Packaging, Incumbent Benchmarks & Full External Model Audit
-- Build `src/damask/cli.py` (background scan, contrast scan, calibration diagnostics, TSV/Arrow/Parquet export) and polish packaging/docs (`README.md`, API reference).
-- Run fair matched-input benchmarks against **locally installed** incumbents ([`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) §3): `STREME`/`DREME`/`MEME 5.5.9` (`envs/meme`), `HOMER v5.1` (`envs/homer`), and `lsgkm v0.1.1` (`envs/gkm`). Note that background comparators **`R'MES`, `RSAT dyad-analysis`, and `YMF` are not installed locally** — either build open-source `R'MES` in an isolated scratch directory or benchmark contiguous-word performance against an exact analytical Kleffe–Borodovsky / compound-Poisson baseline.
+- Build `src/damask/cli.py` (background scan, contrast scan, `MaskDecompositionCard`, surrogates, calibration diagnostics, TSV/Arrow/Parquet export) and polish packaging/docs (`README.md`, API reference).
+- Run fair matched-input benchmarks against **locally installed** motif incumbents ([`docs/DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md) §3): `STREME`/`DREME`/`MEME 5.5.9` (`envs/meme`), `HOMER v5.1` (`envs/homer`), and `lsgkm v0.1.1` (`envs/gkm`) — **PLUS real diffuse comparators (`DC-F9`):** wrapped `lsgkm` classifier two-sample test (held-out AUC + label-perm p-value), mutual-information lag profile baseline, dinucleotide-shuffle RNA / synonymous-codon junction-dinucleotide controls, and $k$-mer spectrum divergence for `C10`. Note that **`R'MES`, `RSAT dyad-analysis`, and `YMF` are not installed locally** — either build open-source `R'MES` in an isolated scratch directory or benchmark against an analytical Kleffe–Borodovsky / compound-Poisson baseline.
 - Complete literature novelty check on open claims `O1`–`O7` (proposal §10) and cache key full texts in gitignored `scratch/literature/` + `docs/LITERATURE_INDEX.md`.
 - Freeze tagged release candidate, write `docs/audit/HANDOFF_FEATURE_COMPLETE_AUDIT.md`, and run the **Full External Model Audit** (`docs/GOVERNANCE.md` §2.2) focused on technical accuracy and statistical correctness. Resolve and re-verify all `[BLOCKING]` steers in `docs/audit/AUDIT_LOG.md` before Phase 6.
 

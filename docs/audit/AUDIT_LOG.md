@@ -1,6 +1,6 @@
 # Damask External Model Audit Log (`docs/audit/AUDIT_LOG.md`)
 
-> Canonical ledger for external model audits ([`docs/GOVERNANCE.md`](GOVERNANCE.md) §2.2), including the **Full External Model Audit at Feature Completeness** (technical accuracy & statistical correctness) and `M1b` / `M0.1` editorial calibration steers.
+> Canonical ledger for external model audits ([`docs/GOVERNANCE.md`](../GOVERNANCE.md) §2.2), including the **Full External Model Audit at Feature Completeness** (technical accuracy & statistical correctness) and `M1b` / `M0.1` editorial calibration steers.
 >
 > **Steer ID convention:**
 > - `[DMK-S#]` — Technical / statistical correctness steer
@@ -16,7 +16,8 @@
 | Pass | Date | Scope / Trigger | Commit Audited | Auditor Model | Blocking | Wording | Waived | Verdict |
 |---|---|---|---|---|---|---|---|---|
 | 0 (Interim, advisory) | 2026-12-21 | Pre-Phase-4 interim audit of Phase 3 `S1`–`S11` ([`PHASE3_INTERIM_AUDIT.md`](PHASE3_INTERIM_AUDIT.md), `79ab1da`) | `906443a` | 7× Claude Opus 5.5 (read-only fleet) | 11 (`P3-C1..C4`, `P3-M1..M7`) | 17 (`P3-W1..W17`) | 0 | `REMEDIATED (Pass 5: PASS)` — `bd141ee`, `419404d`, `9a76140` |
-| — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md)); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `REVISE BEFORE PHASE-4 LOCK` — promotion to `[DMK-*]` pending O.J.R. |
+| — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
+| — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
 
 ---
@@ -52,3 +53,25 @@
 | `P3-W16` | Pass 4 hash (`906443a`) & non-Neon Pass 5 review | `9a76140` + this commit | `FIXED` (`REVIEW_LOG.md` updated) |
 | `P3-W17` | `S11` caveat framing | `419404d` | `FIXED` (`CAAG` fixed, false claims retracted, `CAVEAT` explicit) |
 | Tier-3 (`DMK-S9-7`, `DMK-S10-5/10`, `F8`, `F12`, `F17`) | Analytic depletion note, `C2` `n_bg < 10*n_fg` warning + `NaN`/sparse parity, `C1` auto-GC warning, `S1` 400-rep `r=2,3` check, bare pytest `PYTHONPATH`, generic-only `S11` masks | `bd141ee`, `419404d`, `9a76140` | `FIXED` (`349/349` bare pytest at `OMP=4` & `OMP=1`) |
+
+---
+
+## Diffuse Outcomes Design Reviews Cross-Reference (`v0.2` / Plan `v1.3`)
+
+> **Advisory notice:** Carbon (`c6aa42e`) and Fable (`fed5149`) reviewed [`DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md`](../DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md) `v0.1` (`f9e5e0a`). Per O.J.R.'s instruction (2026-12-21), Fable's §3 order of work and both Carbon's and Fable's findings are integrated into `v0.2` and [`IMPLEMENTATION_PLAN.md`](../IMPLEMENTATION_PLAN.md) `v1.3`. Formal promotion to `[DMK-S#]`/`[DMK-D#]` remains O.J.R.'s decision.
+
+| Review ID(s) | Core Requirement | Phase-4 Deliverable / Target |
+|---|---|---|
+| `Carbon [CRITICAL-1]` | df-pivotalized `g2_mask_z` + `(n_masks, n_perm)` matrix + fix double-`df` $\mathcal{E}(S)$ | Wave 4A-0 (`contrasts.py`), Wave 4A-1 (`decomposition.py`), Oracle `#7` |
+| `Carbon [CRITICAL-2]` + `[IMPORTANT-3]` | Closed-form $\tau$-adapted WH + Löwdin whitening, unconditional `κ=2` palindromic, exact $\chi^2_{\text{score,adj}}$, post-peel Rao, `r=2` `GU_wobble_orth`, `r=4` `WC_stack`/`GU_stack_orth`, `||w_v||` guard | Wave 4A-1 (`decomposition.py`), Oracles `#6`, `#9`, `#10` |
+| `Carbon [CRITICAL-3]` + `[IMPORTANT-5,6]` | 2nd-order unbiased Wishart RS (`nu >= 10`), stratified omnibus `Q_CMH`, contrast `E4` (`span<=8`), `post_peel_fit`/`fisher_m0`/`v_mat` hooks, `ValueError` on `stratified=True, strata=None`, sparse floor | Wave 4A-0 (`stats.py`, `calibration.py`, `contrasts.py`), Oracle `#11` |
+| `Carbon [CRITICAL-4]` + `[IMPORTANT-2]` | 1-df Fisher-collinear alias-class peeling in `f*_peel`, calibrated gate `min(1e-4, 0.05/|O|)`, order-adaptive `K_max(S)` | Wave 4A-0 (`stats.py`, `contrasts.py`), Wave 4A-1 (`decomposition.py`), Oracle `#8` |
+| `Carbon [CRITICAL-5]` + `[MINOR-1,4]` | Repaired `CS1`–`CS5` (`trim_3p=9` & `total>=100` `GSM3130436`, junction-cropped splice + gene/GC perm, RegulonDB vs intergenic, 20-bp HT-SELEX `CTCF`, 5'→3' CDS, local `5–10 kb` Markov-$m$, 80 `e5` + ≥200 `e6`), delete linker histones / NDR creep, note `R'MES` absent | Wave 4A-1 (`surrogates.py`), Wave 4B-2 (`CS1`–`CS5`), Oracle `#12` |
+| `Carbon [IMPORTANT-1,4,7]` + `[MINOR-2,3]` | Full-$4^r$ `n_eff_cell`, drop uncalibrated SVD, `$r$-way parity` wording, drop `rho_spread` gate, per-family closed testing + optional `joint_fwer_split=(0.75, 0.25)` | Proposal `v0.2` §§3.2, 3.4, 3.5; Wave 4A-1 (`decomposition.py`) |
+| `Fable DC-F1`, `DC-A1` *(Order #1)* | Mask-level RMS effect size $\hat\epsilon^2_{\text{rms}}(S)$ + non-central $\chi^2$ min-effect null + 4×/16× down-sampling stability | Wave 4A-0 (`types.py`), Wave 4A-1 (`decomposition.py`), Oracle `#13`, `SPECIALIST_QUESTIONS.md Q3` |
+| `Fable DC-F2`, `DC-F3`, `DC-F4` *(Order #1)* | Debiased $f^*_{\text{peel}}$, explicit 8-leaf partition tree, unbiased moment $\hat N_{\text{eff}}^{\text{WH}}$ (drop $\tilde H$), non-flaky #2 + **diffuse-mask word suppression** | Wave 4A-1 (`decomposition.py`), Wave 4A-2 (`pipeline.py`), Oracles `#2`, `#14`, `#18` |
+| `Fable DC-F6`, `DC-A5` *(Order #2)* | Gate **`G8`** equal-order geometry exchangeability + `SW_all` cumulant sign check (`compositional_domain`); within-seq GC variance stratification | Wave 4A-0 (`contrasts.py`), Wave 4A-1 (`decomposition.py`), Oracle `#15` |
+| `Fable DC-F5`, `DC-A3` *(Order #3)* | Unified rank-1 product-tensor peakedness theorem; drop `svd_top1_share`; rank-1 ALS/HOSVD `pos_peakedness` $(\pi_1\dots\pi_r)$ & `degenerate_iupac` flag | Proposal `v0.2` §§1.2, 3.2; Wave 4A-1 (`decomposition.py`), Oracle `#17` |
+| `Fable DC-A7`, `DC-F9` *(Order #4)* | `surrogates.py` (local-block Markov-$m$, dinuc shuffle, synonymous-codon shuffle ± junction dinucleotides, spike-in resampler, split-sample) + **`lsgkm` classifier two-sample test** + MI/potts/WH/spectrum incumbent table | Wave 4A-1 (`surrogates.py`), Wave 4B-2 (`CS1`–`CS5`), Phase 5, `SPECIALIST_QUESTIONS.md Q4` |
+| `Fable DC-F7`, `DC-F8`, `DC-F10`, `DC-F11` | Behrens–Fisher dispersion flag/check; 1–2 df 3-bp phase-class contrast (drop DFT/Nyquist claim); separate Rung 1–2 signals from Rung 3; symmetric quantiles + $a^{\otimes r}$ diagnostic | Wave 4A-0 (`contrasts.py`), Wave 4A-1 (`decomposition.py`), Oracle `#16` |
+| `Fable DC-A2`, `DC-A4`, `DC-A6`, `DC-A8` *(Order #5)* | Amari hierarchical order decomposition; WH max scan + `ID_pair` + relational-sector test (`3/6/21/60` df); 2D word × geometry axis; causal MPRAs lead, codon-pair vs junction dinucleotides, variable-spacer dyads, bacterial repeats, G4 spacing | Wave 4A-1 (`decomposition.py`), Wave 4B-1/4B-2 (`C3`–`C10`, `CS1`–`CS5`) |
