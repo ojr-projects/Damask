@@ -18,7 +18,43 @@
 | 0 (Interim, advisory) | 2026-12-21 | Pre-Phase-4 interim audit of Phase 3 `S1`–`S11` ([`PHASE3_INTERIM_AUDIT.md`](PHASE3_INTERIM_AUDIT.md), `79ab1da`) | `906443a` | 7× Claude Opus 5.5 (read-only fleet) | 11 (`P3-C1..C4`, `P3-M1..M7`) | 17 (`P3-W1..W17`) | 0 | `REMEDIATED (Pass 5: PASS)` — `bd141ee`, `419404d`, `9a76140` |
 | — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
+| 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `OPEN` — pause Phase 4B; simplify, then fix |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
+
+---
+
+## Interim Audit Pass 1 Steers (`P4-*`, Opus 5.6, Phase 3 + 4A)
+
+> **Advisory notice:** IDs come from [`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md), which holds the evidence and fixes. Promotion to `[DMK-S#]`/`[DMK-D#]` or `[WAIVED — O.J.R.]` is O.J.R.'s decision. "Reproduced" means the coordinator re-tested it with a separate script.
+
+| ID | Severity | Summary | Reproduced | Status |
+|---|---|---|---|---|
+| `P4-B1` | `[BLOCKING]` | Post-peel residual is never tested under `gc_cmh`/`E4`; `focal` is unreachable | Yes | `OPEN` |
+| `P4-B2` | `[BLOCKING]` | Mask-level contrast max-T scores observed and permuted data differently on sparse tables | Yes | `OPEN` |
+| `P4-B3` | `[BLOCKING]` | Default word max-T ignores unequal class dispersion | Yes | `OPEN` |
+| `P4-B4` | `[BLOCKING]` | `gc_cmh` invalid at r = 2 when isochores do not align with windows | Yes | `OPEN` |
+| `P4-B5` | `[BLOCKING]` | Minimum-effect test drops the jackknife t reference | Yes | `OPEN` |
+| `P4-B6` | `[BLOCKING]` | Background scans are uncalibrated by default; no word mode handles GC and repeats together | No | `OPEN` |
+| `P4-B7` | `[BLOCKING]` | `rao_scott=True` has no effect on `E4`/`gc_cmh` scans | Yes | `OPEN` |
+| `P4-B8` | `[BLOCKING]` | `Q_CMH` skips one-block strata and does not centre block scores | No | `OPEN` |
+| `P4-B9` | `[BLOCKING]` | `E4` has no sparse-cell guard | Yes | `OPEN` |
+| `P4-B10` | `[BLOCKING]` | `exact_e1` overwrites calibrated p-values | No | `OPEN` |
+| `P4-B11` | `[BLOCKING]` | K ≥ 3 contrasts default to unguarded asymptotic Holm | No | `OPEN` |
+| `P4-B12` | `[BLOCKING]` | Raw jackknife function is anticonservative on sparse cells (pipeline guards it) | No | `OPEN` |
+| `P4-B13` | `[BLOCKING]` | G8 labels ordinary motifs `compositional_domain` | Yes | `OPEN` |
+| `P4-B14` | `[BLOCKING]` | `epsilon_rms` biased low under overdispersion and on palindromic masks | Yes | `OPEN` |
+| `P4-B15` | `[BLOCKING]` | Minimum-effect gate compares a point estimate; its p-value is unused | No | `OPEN` |
+| `P4-B16` | `[BLOCKING]` | Admissibility gates fail open or are hard-coded | No | `OPEN` |
+| `P4-B17` | `[BLOCKING]` | Diffuse suppression can hide real words | Yes | `OPEN` |
+| `P4-B18` | `[BLOCKING]` | Regime labels change with sequencing depth | No | `OPEN` |
+| `P4-B19` | `[BLOCKING]` | High-order Markov surrogates drift towards uniform composition | Yes | `OPEN` |
+| `P4-B20` | `[BLOCKING]` | Spike-in at ε = 0 is not a null | Yes | `OPEN` |
+| `P4-B21` | `[BLOCKING]` | `lsgkm` two-sample p-value invalid | No | `OPEN` |
+| `P4-B22` | `[BLOCKING]` | Second-order Rao–Scott misses its level with one dominant direction | No | `OPEN` |
+| `P4-B23` | `[BLOCKING]` | Oracle tests are tuned to their seeds | No | `OPEN` |
+| `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous or stale experiments, unsupported benchmark, misnamed checks (audit §2) | `W1`, `W8` | `OPEN` |
+
+**Simplification plan (`P4-X1`–`P4-X10`):** audit §3. Suggested order of work: audit §5.
 
 ---
 
