@@ -24,6 +24,7 @@ from damask import (
     calibration,
     contrasts,
     counting,
+    decomposition as decomp_mod,
     fibre,
     ipf,
     multiplicity,
@@ -36,8 +37,11 @@ from damask.types import (
     BlockCountTables,
     ContrastScanTable,
     Corpus,
+    DecompositionConfig,
+    GeometryFamilySummary,
     Mask,
     MaskCountTable,
+    MaskDecompositionCard,
     MaskTestResult,
     MultiplicitySummary,
     ScanConfig,
@@ -70,6 +74,8 @@ class BackgroundScanResult:
     lowest_irreducible_order: np.ndarray
     calibration_applied: str
     elapsed_sec: float
+    decomposition_cards: tuple[MaskDecompositionCard, ...] | None = None
+    geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,9 @@ class ContrastScanResult:
     rejected: np.ndarray
     multiplicity: MultiplicitySummary
     elapsed_sec: float
+    decomposition_cards: tuple[MaskDecompositionCard, ...] | None = None
+    geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
+    suppressed_diffuse_mask: np.ndarray | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -642,6 +651,7 @@ def run_background_scan(
     max_peel: int = 8,
     n_strata: int = 8,
     gc_window_bp: int | None = 5_000,
+    decomposition: DecompositionConfig | None = None,
 ) -> BackgroundScanResult:
     """Run a full Damask background scan across canonical masks and orders.
 
@@ -755,6 +765,7 @@ def run_background_scan(
 
     mask_results_list: list[MaskTestResult] = []
     word_tables_list: list[WordScanTable] = []
+    raw_decomp_cards: list[MaskDecompositionCard] = []
     e1_pal_both_warned = False
     sparse_warned = False
     n_sparse_masked_total = 0
@@ -964,6 +975,59 @@ def run_background_scan(
             )
             w_tbl.p_min_tarone[:] = p_min
 
+        # Phase 4A: optional mask-level diffuse/focal decomposition card.
+        if decomposition is not None:
+            if calibration_mode == "gc_cmh" or cfg.explainer == "E4":
+                q_mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = (
+                    "e4_gc_cmh"
+                    if (cfg.explainer == "E4" and calibration_mode == "gc_cmh")
+                    else ("e4" if cfg.explainer == "E4" else "gc_cmh")
+                )
+                m_res = calibration.stratified_q_cmh(
+                    work_corpus,
+                    m,
+                    mode=q_mode,
+                    n_strata=int(n_strata),
+                    gc_window_bp=gc_window_bp,
+                    explainer="E3" if cfg.explainer == "E3" else "E2",
+                    prior_pseudocount=cfg.prior_pseudocount,
+                    e4_max_span=cfg.e4_max_span,
+                    block_size=cfg.block_size if rao_scott else None,
+                    max_blocks=cfg.max_blocks,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                )
+            d_prior: np.ndarray | None = None
+            if cfg.explainer == "E3":
+                m_ord_d = priors.markov_order_for_mask(m)
+                k_arr_d = None if m_ord_d == 0 else kmer_counts_by_k[m_ord_d + 1]
+                d_prior = priors.markov_mixture_prior_for_mask(
+                    m, k_arr_d, pseudocount=cfg.prior_pseudocount, strand_mode=cfg.strand_mode
+                )
+            d_blk: BlockCountTables | None = None
+            if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
+                d_blk = counting.count_mask_blocks(
+                    work_corpus, m, block_size=cfg.block_size, max_blocks=cfg.max_blocks
+                )
+            overrides_bg: dict[str, bool | None] = {
+                "g5_full_4r": cfg.explainer != "E1",
+                "g4_e4_or_c10": True if cfg.explainer == "E4" else None,
+                "g3_strat_jk": (
+                    True if (calibration_mode == "gc_cmh" or d_blk is not None) else None
+                ),
+            }
+            card = decomp_mod.decompose_background_mask(
+                tbl,
+                prior=d_prior,
+                block_tables=d_blk,
+                config=decomposition,
+                alpha=a,
+                admissibility_overrides=overrides_bg,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+            raw_decomp_cards.append(card)
+
         mask_results_list.append(m_res)
         word_tables_list.append(w_tbl)
 
@@ -995,14 +1059,40 @@ def run_background_scan(
         words.z_score = z_me
         words.p_value = p_me
 
+    alpha_word = (
+        a * float(decomposition.joint_fwer_split[0])
+        if (decomposition is not None and decomposition.joint_fwer_split is not None)
+        else a
+    )
     tarone_exact = (cfg.explainer == "E1") and (cfg.min_effect_delta0 == 0.0)
     p_adj, rejected, mult_summary = _apply_background_multiplicity(
         words,
         mask_results_list,
         multiplicity_mode=multiplicity_mode,
-        alpha=a,
+        alpha=alpha_word,
         tarone_exact=tarone_exact,
     )
+
+    decomp_cards_out: tuple[MaskDecompositionCard, ...] | None = None
+    geom_summaries_out: tuple[GeometryFamilySummary, ...] | None = None
+    if decomposition is not None and raw_decomp_cards:
+        decomp_cards_out = decomp_mod.apply_decomposition_fwer(
+            raw_decomp_cards,
+            alpha=a,
+            joint_fwer_split=decomposition.joint_fwer_split,
+        )
+        geom_summaries_out = decomp_mod.aggregate_geometry_families(decomp_cards_out)
+        if decomposition.suppress_diffuse_words and len(words) > 0:
+            diffuse_idxs = {
+                idx_c for idx_c, c in enumerate(decomp_cards_out) if c.regime == "diffuse"
+            }
+            supp = np.array(
+                [int(mi) in diffuse_idxs for mi in words.mask_idx.tolist()], dtype=bool
+            )
+            words.suppressed_diffuse_mask = supp
+            if multiplicity_mode == "meinshausen":
+                rejected = rejected.copy()
+                rejected[supp] = False
 
     lowest_order = annotate_lowest_irreducible_order(
         resolved_masks,
@@ -1022,6 +1112,8 @@ def run_background_scan(
         lowest_irreducible_order=lowest_order,
         calibration_applied=cal_label,
         elapsed_sec=float(time.perf_counter() - t0),
+        decomposition_cards=decomp_cards_out,
+        geometry_summaries=geom_summaries_out,
     )
 
 
@@ -1041,6 +1133,7 @@ def run_contrast_scan(
     stratified_perm: bool = True,
     n_strata: int = 8,
     max_peel: int = 8,
+    decomposition: DecompositionConfig | None = None,
 ) -> ContrastScanResult | BackgroundScanResult:
     """Run a full Damask contrast scan (``C1`` extra-coordinate or ``C2`` reference prior).
 
@@ -1339,11 +1432,14 @@ def run_contrast_scan(
 
     mask_results_c1: list[MaskTestResult] = []
     contrast_tables_list: list[ContrastScanTable] = []
+    contrast_raw_tables: list[MaskCountTable] = []
     p_min_parts: list[np.ndarray] = []
     max_t_obs_parts: list[np.ndarray] = []
 
     for idx, m in enumerate(resolved_masks):
         ctbl = contrasts.build_contrast_table(work_corpus, m)
+        if decomposition is not None:
+            contrast_raw_tables.append(ctbl)
         seq_pres = (
             contrasts.count_seq_presence_by_label(work_corpus, m) if use_seq_pres else None
         )
@@ -1387,17 +1483,23 @@ def run_contrast_scan(
 
     contrasts_table = _concat_contrast_scan_tables(contrast_tables_list)
 
+    alpha_word_c1 = (
+        a * float(decomposition.joint_fwer_split[0])
+        if (decomposition is not None and decomposition.joint_fwer_split is not None)
+        else a
+    )
+    perm_matrix_g2: np.ndarray | None = None
     if multiplicity_mode == "holm":
         p_adj, rejected, mult_summary = multiplicity.holm_adjust(
-            contrasts_table.rung3_p, alpha=a
+            contrasts_table.rung3_p, alpha=alpha_word_c1
         )
     elif multiplicity_mode == "order_holm":
         p_adj, rejected, mult_summary = multiplicity.order_budget_holm(
-            contrasts_table.rung3_p, contrasts_table.order, alpha=a
+            contrasts_table.rung3_p, contrasts_table.order, alpha=alpha_word_c1
         )
     elif multiplicity_mode == "bh":
         p_adj, rejected, mult_summary = multiplicity.bh_adjust(
-            contrasts_table.rung3_p, alpha=a
+            contrasts_table.rung3_p, alpha=alpha_word_c1
         )
     elif multiplicity_mode == "tarone":
         p_min_all = (
@@ -1408,7 +1510,7 @@ def run_contrast_scan(
         p_adj, rejected, mult_summary = multiplicity.tarone_fwer(
             contrasts_table.rung3_p,
             p_min_all,
-            alpha=a,
+            alpha=alpha_word_c1,
             mode="asymptotic",
         )
     else:
@@ -1438,14 +1540,62 @@ def run_contrast_scan(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
         )
+        if decomposition is not None and is_binary_01:
+            _, perm_matrix_g2 = contrasts.permutation_max_t_c1(
+                perm_corpus,
+                resolved_masks,
+                n_perm=n_perm_i,
+                seed=cfg.seed,
+                stratified=stratified_perm,
+                stat="g2_mask_z",
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+                return_perm_matrix=True,
+            )
         obs_stats = (
             np.concatenate(max_t_obs_parts)
             if max_t_obs_parts
             else np.empty(0, dtype=np.float64)
         )
         p_adj, rejected, mult_summary = multiplicity.westfall_young_max_t(
-            obs_stats, acc, alpha=a
+            obs_stats, acc, alpha=alpha_word_c1
         )
+
+    c1_decomp_cards: tuple[MaskDecompositionCard, ...] | None = None
+    c1_geom_summaries: tuple[GeometryFamilySummary, ...] | None = None
+    c1_supp_mask: np.ndarray | None = None
+    if decomposition is not None and contrast_raw_tables:
+        raw_c1_cards = [
+            decomp_mod.decompose_contrast_mask(
+                ctbl_i,
+                perm_g2_null=(
+                    perm_matrix_g2[i_c]
+                    if (perm_matrix_g2 is not None and i_c < perm_matrix_g2.shape[0])
+                    else None
+                ),
+                config=decomposition,
+                alpha=a,
+                tol=cfg.ipf_tol,
+                max_iter=cfg.ipf_max_iter,
+            )
+            for i_c, ctbl_i in enumerate(contrast_raw_tables)
+        ]
+        c1_decomp_cards = decomp_mod.apply_decomposition_fwer(
+            raw_c1_cards,
+            alpha=a,
+            joint_fwer_split=decomposition.joint_fwer_split,
+        )
+        c1_geom_summaries = decomp_mod.aggregate_geometry_families(c1_decomp_cards)
+        if decomposition.suppress_diffuse_words and len(contrasts_table) > 0:
+            diff_idxs = {
+                i_c for i_c, c in enumerate(c1_decomp_cards) if c.regime == "diffuse"
+            }
+            c1_supp_mask = np.array(
+                [int(mi) in diff_idxs for mi in contrasts_table.mask_idx.tolist()],
+                dtype=bool,
+            )
+            rejected = rejected.copy()
+            rejected[c1_supp_mask] = False
 
     return ContrastScanResult(
         config=cfg,
@@ -1456,6 +1606,9 @@ def run_contrast_scan(
         rejected=rejected,
         multiplicity=mult_summary,
         elapsed_sec=float(time.perf_counter() - t0),
+        decomposition_cards=c1_decomp_cards,
+        geometry_summaries=c1_geom_summaries,
+        suppressed_diffuse_mask=c1_supp_mask,
     )
 
 
