@@ -1,0 +1,404 @@
+{
+  "experiment": "CS1_utr5_mpra",
+  "status": "PASS",
+  "n_raw_filtered": 245504,
+  "n_unique": 245504,
+  "n_decile_per_group": 6000,
+  "disc_n_rejected_words": 20,
+  "conf_n_rejected_words": 22,
+  "c5_n_sig_masks": 4,
+  "c5_n_sig_words": 21,
+  "lsgkm": {
+    "auc": 0.9139893333333333,
+    "p_value": 1.2505284766313446e-169,
+    "n_train": 1500,
+    "n_test": 1500,
+    "n_clusters_train": 1500,
+    "n_clusters_test": 1500,
+    "n_dedup_dropped": 0,
+    "available": true,
+    "backend": "lsgkm"
+  },
+  "cards": [
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "order": 2,
+      "disc_regime": "hybrid",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.5202129964896455,
+      "disc_top_axis": "RY_all",
+      "disc_top_share": 0.1895927285391516,
+      "disc_bf_flag": false,
+      "conf_regime": "hybrid",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "RY_all",
+      "conf_top_share": 0.185262380739551
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "order": 2,
+      "disc_regime": "multi_motif",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.8989988284608204,
+      "disc_top_axis": "KM_all",
+      "disc_top_share": 0.11581493051088966,
+      "disc_bf_flag": false,
+      "conf_regime": "hybrid",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "KM_all",
+      "conf_top_share": 0.1274023366945221
+    },
+    {
+      "mask": [
+        0,
+        3
+      ],
+      "order": 2,
+      "disc_regime": "hybrid",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.7438371819523345,
+      "disc_top_axis": "SW_all",
+      "disc_top_share": 0.47961920685865583,
+      "disc_bf_flag": false,
+      "conf_regime": "multi_motif",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "conf_top_share": 0.3641313067546742
+    },
+    {
+      "mask": [
+        0,
+        4
+      ],
+      "order": 2,
+      "disc_regime": "multi_motif",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.3546174776104356,
+      "disc_top_axis": "GU_wobble_orth",
+      "disc_top_share": 0.4819929120507718,
+      "disc_bf_flag": false,
+      "conf_regime": "focal",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "WC_pair",
+      "conf_top_share": 0.5144788649242138
+    },
+    {
+      "mask": [
+        0,
+        5
+      ],
+      "order": 2,
+      "disc_regime": "multi_motif",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.4888702454453862,
+      "disc_top_axis": "GU_wobble_orth",
+      "disc_top_share": 0.5981627333735008,
+      "disc_bf_flag": false,
+      "conf_regime": "focal",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "GU_wobble_orth",
+      "conf_top_share": 0.4307457536451059
+    },
+    {
+      "mask": [
+        0,
+        6
+      ],
+      "order": 2,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.775,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_pair",
+      "disc_top_share": 0.7194516026620764,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.29,
+      "conf_top_axis": "WC_pair",
+      "conf_top_share": 0.7086981850458339
+    },
+    {
+      "mask": [
+        0,
+        7
+      ],
+      "order": 2,
+      "disc_regime": "diffuse",
+      "disc_subtype": "degenerate_iupac",
+      "disc_p_mask_adj": 0.005,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_pair",
+      "disc_top_share": 0.12970002515313625,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.185,
+      "conf_top_axis": "RY_all",
+      "conf_top_share": 0.8598323274474489
+    },
+    {
+      "mask": [
+        0,
+        8
+      ],
+      "order": 2,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 1.0,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_pair",
+      "disc_top_share": 1.0,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.715,
+      "conf_top_axis": "GU_wobble_orth",
+      "conf_top_share": 0.3863953915944614
+    },
+    {
+      "mask": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "order": 4,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.02,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_stack",
+      "disc_top_share": 0.015586604891880664,
+      "disc_bf_flag": false,
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.01,
+      "conf_top_axis": "SW_all",
+      "conf_top_share": 0.04309614907540413
+    },
+    {
+      "mask": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "order": 4,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 1.0,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_stack",
+      "disc_top_share": 0.0,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.235,
+      "conf_top_axis": "SW_all",
+      "conf_top_share": 0.0
+    },
+    {
+      "mask": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "order": 4,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 1.0,
+      "disc_f1": 0.0,
+      "disc_top_axis": "RY_all",
+      "disc_top_share": 0.0,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.78,
+      "conf_top_axis": "GU_stack_orth",
+      "conf_top_share": 0.32213416120469035
+    },
+    {
+      "mask": [
+        0,
+        1,
+        5,
+        6
+      ],
+      "order": 4,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.985,
+      "disc_f1": 0.0,
+      "disc_top_axis": "CpG_coupling",
+      "disc_top_share": 0.011487862854264478,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 1.0,
+      "conf_top_axis": "SW_all",
+      "conf_top_share": 1.0
+    },
+    {
+      "mask": [
+        0,
+        1,
+        6,
+        7
+      ],
+      "order": 4,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 1.0,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_stack",
+      "disc_top_share": 0.0,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.95,
+      "conf_top_axis": "KM_all",
+      "conf_top_share": 0.0
+    },
+    {
+      "mask": [
+        0,
+        1,
+        7,
+        8
+      ],
+      "order": 4,
+      "disc_regime": "null",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": 0.69,
+      "disc_f1": 0.0,
+      "disc_top_axis": "WC_stack",
+      "disc_top_share": 0.1927419249565012,
+      "disc_bf_flag": false,
+      "conf_regime": "null",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": 0.525,
+      "conf_top_axis": "SW_all",
+      "conf_top_share": 0.012208542194965876
+    }
+  ],
+  "top_disc_words": [
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "AT",
+      "delta_diff": -0.5452917805520328,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "TG",
+      "delta_diff": -0.5686162771214929,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "AG",
+      "delta_diff": 0.3876696434478969,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "word": "AG",
+      "delta_diff": -0.3617146000095627,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "TT",
+      "delta_diff": 0.37179527637589166,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "word": "CG",
+      "delta_diff": 0.19921265731773677,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "word": "AC",
+      "delta_diff": 0.19056720644761937,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "TC",
+      "delta_diff": 0.20501128258751322,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "word": "GT",
+      "delta_diff": 0.17794609308496076,
+      "p_adj": 0.005
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "word": "GG",
+      "delta_diff": 0.1622521247299967,
+      "p_adj": 0.005
+    }
+  ],
+  "key_findings": [
+    "CS1 unique UTRs (total>=100, trim_3p=9): 245504; decile C1 disc rej=20, conf rej=22",
+    "Confirmed mask regimes: [([0, 1], 'hybrid', 'hybrid', 'RY_all'), ([0, 2], 'multi_motif', 'hybrid', 'KM_all'), ([0, 3], 'hybrid', 'multi_motif', 'SW_all'), ([0, 4], 'multi_motif', 'focal', 'WC_pair'), ([0, 5], 'multi_motif', 'focal', 'GU_wobble_orth'), ([0, 7], 'diffuse', 'null', 'RY_all'), ([0, 1, 2, 3], 'diffuse', 'diffuse', 'SW_all')]",
+    "C5 continuous rl trend: 4/7 sig masks",
+    "lsgkm (cluster-split): available=True, auc=0.9139893333333333, p=1.2505284766313446e-169"
+  ],
+  "elapsed_sec": 12.304856399000073,
+  "omp_num_threads": "4",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "timestamp_utc": "2026-12-22T15:19:19Z"
+}

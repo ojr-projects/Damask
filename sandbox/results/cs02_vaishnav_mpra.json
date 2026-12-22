@@ -1,0 +1,245 @@
+{
+  "experiment": "CS2_vaishnav_mpra",
+  "status": "PASS",
+  "n_unique": 71103,
+  "n_decile_per_group": 5000,
+  "disc_n_rejected_words": 33,
+  "conf_n_rejected_words": 35,
+  "disc_rung_counts": {
+    "1": 0,
+    "2": 0,
+    "3": 33
+  },
+  "c5_n_sig_masks": 7,
+  "lsgkm": {
+    "auc": 0.9953463234248329,
+    "p_value": 7.497823947412262e-136,
+    "n_train": 1349,
+    "n_test": 1364,
+    "n_clusters_train": 839,
+    "n_clusters_test": 840,
+    "n_dedup_dropped": 287,
+    "available": true,
+    "backend": "lsgkm"
+  },
+  "cards": [
+    {
+      "mask": [
+        0,
+        1
+      ],
+      "order": 2,
+      "disc_regime": "hybrid",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.003296007697364465,
+        0.009997890079100399
+      ],
+      "conf_regime": "hybrid",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "ID_pair",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        2
+      ],
+      "order": 2,
+      "disc_regime": "diffuse",
+      "disc_subtype": "structured_low_rank",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.003177581663682898,
+        0.005366725283553404
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "structured_low_rank",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "ID_pair",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        3
+      ],
+      "order": 2,
+      "disc_regime": "hybrid",
+      "disc_subtype": "degenerate_iupac",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.003132871440616627,
+        0.001177722391527007
+      ],
+      "conf_regime": "hybrid",
+      "conf_subtype": "degenerate_iupac",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        5
+      ],
+      "order": 2,
+      "disc_regime": "diffuse",
+      "disc_subtype": "degenerate_iupac",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.003275591975786958,
+        0.00039239924235802295
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "degenerate_iupac",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "RY_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        1,
+        2
+      ],
+      "order": 3,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.004610541483170591,
+        0.024207383124020498,
+        0.0022075876206390874
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        1,
+        3
+      ],
+      "order": 3,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.004566992179572773,
+        0.016019620663196264,
+        0.0013776076421912829
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        2,
+        4
+      ],
+      "order": 3,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.0046045520181518555,
+        0.011145093437758399,
+        0.0005223564617496902
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "order": 4,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.00583451844055804,
+        0.03771808603814126,
+        0.006044894009277925,
+        0.0024553814513131847
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "SW_all",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "order": 4,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.005904552806739714,
+        0.026285606264370175,
+        0.003285651588052635,
+        0.002291357681154898
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "CpG_coupling",
+      "disc_bf_flag": false
+    },
+    {
+      "mask": [
+        0,
+        1,
+        4,
+        5
+      ],
+      "order": 4,
+      "disc_regime": "diffuse",
+      "disc_subtype": "isotropic_cloud",
+      "disc_p_mask_adj": 0.005,
+      "disc_amari_kl": [
+        0.006013478856564206,
+        0.022308170072809788,
+        0.0024302020332790854,
+        0.0011033161810167665
+      ],
+      "conf_regime": "diffuse",
+      "conf_subtype": "isotropic_cloud",
+      "conf_p_mask_adj": 0.005,
+      "conf_top_axis": "KM_all",
+      "disc_bf_flag": false
+    }
+  ],
+  "key_findings": [
+    "CS2 unique 80-bp promoters: 71103; decile C1 disc rej=33, conf rej=35",
+    "C5 continuous expression trend: 7/7 sig masks",
+    "Confirmed regimes: [([0, 1], 'hybrid', 'hybrid'), ([0, 2], 'diffuse', 'diffuse'), ([0, 3], 'hybrid', 'hybrid'), ([0, 5], 'diffuse', 'diffuse'), ([0, 1, 2], 'diffuse', 'diffuse'), ([0, 1, 3], 'diffuse', 'diffuse'), ([0, 2, 4], 'diffuse', 'diffuse'), ([0, 1, 2, 3], 'diffuse', 'diffuse')]",
+    "lsgkm (cluster-split): available=True, auc=0.9953463234248329, p=7.497823947412262e-136"
+  ],
+  "elapsed_sec": 8.166552963999948,
+  "omp_num_threads": "4",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "timestamp_utc": "2026-12-22T15:19:28Z"
+}
