@@ -269,30 +269,35 @@ Freeze contracts and add the minimal upstream hooks required by `decomposition.p
 - Wire optional `compute_decomposition=False` (or `decomposition_config`) into `src/damask/pipeline.py`, enforcing **diffuse-mask word suppression** (`suppressed_diffuse_mask=True`, `DC-F4`) whenever a mask hits leaf `"diffuse"` under `meinshausen_mask_then_word`, plus exposing `Q_CMH` in `mask_results` under `gc_cmh`/`E4`.
 - Fresh-context **non-Neon** verifier (`verifier-p4a`, exclusive file `tests/test_p4_diffuse_oracle_fail.py`) implements and runs **all 18 mandatory adversarial oracle-fail tests** (`#1`–`#18` in [`DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md`](DIFFUSE_CONTRAST_OUTCOMES_PROPOSAL.md) §7.2), verifying mathematical parity, `OMP=1` vs `4`, and zero regressions across the existing `349+` suite. Log **Pass 6** in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md). Commit & push.
 
-### 4.2 Phase 4B — Extended Contrasts (`C3`–`C10`) & Repaired Empirical Case Studies (`CS1`–`CS5`)
+### 4.2 Phase 4B — Simplified Contrasts (`C3`–`C10`) & Pre-Registered Empirical Case Studies (`CS1`–`CS5`)
 
-*(Runs only after Phase 4A passes `verifier-p4a` so every case study runs on verified `G0`–`G8` gates, `surrogates.py` controls, and the `lsgkm` two-sample baseline.)*
+*(Updated 2026-12-22 per [`docs/audit/PHASE4A_OPUS56_PASS2.md`](audit/PHASE4A_OPUS56_PASS2.md) §3. Replaces the pre-simplification `contrasts_ext.py` / `contrasts_meta.py` split with two new statistical functions reusing existing calibrated cores.)*
 
-#### Wave 4B-1 — Parallel Extended Contrast Workers *(Disjoint Files)*
-- **`contrasts-ext` (`src/damask/contrasts_ext.py`, `tests/test_contrasts_ext.py`):**
-  - `C3`: $K$-class homogeneity ($\mathrm{df} = K-1$ full-fibre blanking + pairwise follow-up; multi-species bacterial promoters, Exd-Hox).
-  - `C4`: Matched/stratified pairs (CMH score + exact convolved fibres; GC-matched ChIP).
-  - `C5`: Quantitative covariate score ($\delta_a + \beta y_j$ with label-permutation variance; Vaishnav yeast MPRA, Dimont ChIP signal, `GSM3130436` `rl`).
-  - `C6`: Ordered position bins relative to a landmark (trend test; ChIP summits, RegulonDB TSS, splice junctions — *nucleosome maps excluded!*).
-  - `C7`: Strand/orientation paired contrast (word vs reverse complement paired by locus; RNA, oriented promoters).
-  - `C9`: Ordered selection rounds / sorted bins (`CTCF`/`MAX` HT-SELEX `0→1→3` / `0→3→4`, `GSM3130436` polysome bins `00`–`011`).
-  - `C10`: Real corpus vs generative-model samples (directly consuming `surrogates.py` local-block Markov-$m$, dinucleotide shuffle, and synonymous-codon ± junction-dinucleotide controls).
-- **`contrasts-meta` (`src/damask/contrasts_meta.py`, `tests/test_contrasts_meta.py`):**
-  - `C8`: Multi-genome random-effects meta-analysis (+ phylogenetic correlation strategy using `FastTree`/`iqtree3` in `envs/phylo`, currently `[open]`).
-- **Review gate:** Fresh-context **non-Neon** verifier (`verifier-p4b`, `tests/test_p4b_contrasts_oracle_fail.py`) audits `C3`–`C10` math, edge cases, and oracle-fail coverage. Log **Pass 7** in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md). Commit & push.
+#### Wave 4B-1 — Contrast Coverage (`contrasts.py` & `pipeline.py`, Zero Bloat)
 
-#### Wave 4B-2 — Repaired Empirical Case Studies (`CS1`–`CS5`, Parallel Drivers)
-Run `sandbox/run_cs01..cs05_*.py` + programmatic `sandbox/DIFFUSE_CASE_STUDIES_SUMMARY.md` on verified local paths ([`DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md)) using split-sample confirmation:
-- **`CS1` (Lead causal):** `GSM3130436_egfp_unmod_2.csv.gz` (`trim_3p=9`, `total >= 100`, `strand_mode="single"`, symmetric top/bottom `rl` deciles, `a^{\otimes r}` check).
-- **`CS2` (Lead causal):** Vaishnav yeast random promoters (`trim_5p=17, trim_3p=13`, `strand_mode="single"`, symmetric quantiles, Amari order-decomposition vs `lsgkm` classifier two-sample test; separates Rung-1/2 composition & `poly(dA:dT)` accessibility effects from irreducible Rung-3 cis-regulatory / billboard TF grammar).
-- **`CS3`:** `C10` local `5–10 kb` Markov-$m$ (`m=1..5`) + *E. coli* 5'→3' CDS vs synonymous-codon shuffle (± junction dinucleotides) + dinucleotide-shuffle control + **all 80 deduped `e5`** & **≥200 module-diverse `e6`** units (`n_perm >= 500`, CP95 gates).
-- **`CS4`:** Repaired Focal (`USS`, `DUS`, `CTAG`, deduped 20-bp HT-SELEX `CTCF`/`MAX`) / Hybrid (oriented RegulonDB promoters vs real intergenic non-promoters, NOT `promos_with_randoms`) / Diffuse (5'→3' *E. coli* CDS) triad + semi-synthetic spike-in recovery + 201-bp `chip/CTCF` CpG-flank diagnostic + sparse `e1` NAP (`r <= 3`).
-- **`CS5`:** Junction-cropped human 5'/3' splice sites (`chr7_chr9_{5ss,3ss}_L40.tsv.gz`, deduplicated, gene+GC-stratified, unanchored recovery of aligned MaxEnt epistasis; no `GT`-peels-first claim).
+| Contrast | Implementation | Calibration & Null Check |
+|---|---|---|
+| **`C3`** ($K \ge 3$ classes) | **Pairwise binary `C1` + Bonferroni** inside `permutation_max_t_c1` (`P4R-2`) | Reuses exact binary `C1` `c_BF` & `max_t`; `n=400` single-class `4×` tandem repeat null |
+| **`C4`** (matched / stratified pairs) | **Already works:** put pair ID in `corpus.strata` and call `scan_contrast` | Documented & tested; `n=400` pair-specific GC null |
+| **`C10`** (real vs generated) | **Already works:** binary `C1` (`scan_contrast`) with real/surrogate label | Consumes `surrogates.py` local-block Markov-$m$, dinuc shuffle, synonymous-codon ± junction dinucleotides. Note: real repeats vs repeat-free surrogates trigger `behrens_fisher_flag` (`P4R-3`). |
+| **`C5` / `C9`** (continuous covariate / ordered rounds) | **One new function:** `permutation_trend_c5` (+ `pipeline.scan_trend`) — 1-df HC0 studentized trend score permuting `y` within strata | `n=400` nulls: i.i.d. continuous `y`, `4×` tandem repeats in round 4, GC-correlated `y` (stratified) |
+| **`C6` / `C7`** (position bins / strand) | **One new function:** `_within_sequence_rademacher_core` wrapped by `within_sequence_strand_c7` and `within_sequence_bins_c6` (+ `pipeline.scan_within_sequence`) — exact Rung-3 influence-score studentized Rademacher wild bootstrap (unit = sequence/block) | `n=400` nulls: `C7` strong G-skew (`0.35`/`0.15`) + `4×` tandem; `C6` steep GC gradient (`0.30 → 0.70`) ± `4×` tandem |
+| **`C8`** (multi-genome meta-analysis) | **Deferred** (`[open]`; no `CS1`–`CS5` case study uses it) | Revisit post-Phase 4B if needed |
+
+- **Review gate:** Fresh-context **`Gemini Neon (High)`** audit agent reviews all Pass-2 fixes (`P4R-1..P4R-7`), `C5/C9`, `C6/C7`, `C4`, `mut2.py` (`16/16`), `24/24` seeds, `n=400` validation suite, and `CS1`–`CS5` results. Log **Pass 8** in [`docs/REVIEW_LOG.md`](REVIEW_LOG.md). Commit & push.
+
+#### Wave 4B-2 — Pre-Registered Empirical Case Studies (`CS1`–`CS5`)
+
+Every case study runs read-only on verified local paths ([`DEV_DATA_CATALOG.md`](DEV_DATA_CATALOG.md)), uses **split-sample confirmation** (discover on half, confirm on held-out half), reports cluster-split `lsgkm_two_sample_test` alongside Damask (`P4R-4`), and records `skipped`/`error` honestly (never `passed=True` on missing data, `P4R-5`). **Important (`P4-B4`):** any GC-stratified background test needing `r=2` must set `min_effect_delta0 > 0`.
+
+| ID | Dataset & Prep | Pre-Registered Primary Mask(s) & Contrast | Pre-Registered Pass / Outcome Criterion |
+|---|---|---|---|
+| **`CS1`** | `GSM3130436_egfp_unmod_2.csv.gz` (`trim_3p=9`, `total >= 100`, `strand_mode="single"`, symmetric top vs bottom `rl` deciles) | `C1` (`scan_contrast`) on `r=2` `(0,d)` (`d=1..8`) & `r=4` dinuc-pair `(0,1,d,d+1)`; `C5` trend on continuous `rl` | Confirm held-out direction of `uAUG`/Kozak and any `WC_pair`/`GU_wobble_orth`/`WC_stack` RNA structure signal vs cluster-split `lsgkm`; report `behrens_fisher_flag` honestly if triggered |
+| **`CS2`** | Vaishnav yeast random promoters test set (`trim_5p=17, trim_3p=13`, `strand_mode="single"`, symmetric top vs bottom expression deciles) | `C1` (`scan_contrast`) on `orders=(2,3,4), max_span=6` + `C5` trend on continuous expression + Amari order decomposition | Separate Rung-1/2 composition effects from irreducible Rung-3 cis-regulatory grammar; compare honestly against cluster-split `lsgkm` |
+| **`CS3`** | *E. coli* K-12 MG1655 genome + CDS vs local-block Markov-$m$ (`m=2,3`, `block_bp=5_000`), dinuc shuffle, and synonymous-codon shuffle (± junction dinucs) + `e5` (80/80) & `e6` (`>=200` module-diverse) null screens | `C10` (`scan_contrast` real vs surrogate) on `(0,1,3), (0,1,2,3)` + `scan_background` (`min_effect_delta0=0.05` when `r=2` included); `C1` `max_t` on `e5`/`e6` | Quantify exact `(order, span, axis)` residual surviving Markov-$m$ / junction-dinuc controls; `e5`/`e6` empirical FWER within Wilson 95% CI of `0.05` |
+| **`CS4`** | Focal (`USS` *H. influenzae*, `DUS` *N. meningitidis*, *E. coli* `CTAG`, deduped 20-bp HT-SELEX `CTCF`/`MAX`) / Hybrid (oriented RegulonDB promoters vs intergenic) / Diffuse (5'→3' *E. coli* CDS vs intergenic) + semi-synthetic spike-in recovery (`P4R-1`, `n_seqs = pool//2`) | `scan_background` (`orders=(4,), E3`) for single genomes; `C1` (`scan_contrast`) for HT-SELEX / RegulonDB / CDS / spike-in | Clean regime separation across triad (`focal` on positive controls; report true surviving regime on RegulonDB/CDS); monotonic spike-in recovery with `epsilon` |
+| **`CS5`** | Junction-cropped human 5'/3' splice sites (`chr7_chr9_{5ss,3ss}_L40.tsv.gz`, data only — never open `maxent.py`; deduped, cropped to junction, gene+GC stratified) | `C1` (`scan_contrast`) on `orders=(2,3), max_span=6` (`strand_mode="single"`) + `C5` trend on MaxEnt score | Unanchored recovery of splice-junction epistasis with held-out split-sample confirmation vs cluster-split `lsgkm` |
+
 - Optionally add CUDA acceleration only if profiling shows CPU OpenMP bottlenecks on large permutation sweeps (`P = 1,000–10,000`).
 
 ### Phase 5 — Production CLI, Packaging, Incumbent Benchmarks & Full External Model Audit

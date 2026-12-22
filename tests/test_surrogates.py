@@ -311,6 +311,18 @@ def test_p4_b20_gumbel_spike_in_without_replacement_and_null() -> None:
     assert realised[0] < realised[1] < realised[2] <= realised[3]
     assert realised[-1] > 0.01
 
+    # P4R-1: n_seqs=None defaults to half the foreground pool (not the full pool),
+    # and explicitly passing the full pool with epsilon != 0 raises ValueError.
+    def_eps = [
+        generate_importance_resampled_spike_in(bg, mask, score_fn, e, seed=7)
+        for e in (0.0, 20.0, 200.0)
+    ]
+    assert def_eps[0].foreground.n_seqs == 50  # half of 100-seq fg pool
+    assert def_eps[0].realised_epsilon < def_eps[1].realised_epsilon < def_eps[2].realised_epsilon
+    assert not np.array_equal(def_eps[0].foreground.concat_bases, def_eps[2].foreground.concat_bases)
+    with pytest.raises(ValueError, match="entire foreground pool"):
+        generate_importance_resampled_spike_in(bg, mask, score_fn, 20.0, n_seqs=100, seed=7)
+
     # epsilon=0.0 is an exact null (no duplicate inflation vs independent half).
     from damask import contrasts
     rej = 0

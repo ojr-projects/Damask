@@ -1274,6 +1274,114 @@ def permutation_max_t_c1(
             mask_excluded_sparse=np.empty(0, dtype=bool),
         )
 
+    if k_levels >= 3:
+        # P4R-2 (reopens P4-B11): pooled c_BF across K>=3 fails under single-class
+        # overdispersion. Test all K*(K-1)/2 unordered pairs via binary C1 max-T
+        # and apply Bonferroni correction (faster AND higher power under repeats).
+        pairs = [(i, j) for i in range(k_levels) for j in range(i + 1, k_levels)]
+        n_pairs = len(pairs)
+        pair_results: list[PermutationContrastResult] = []
+        for p_idx, (lv_i, lv_j) in enumerate(pairs):
+            q_idx = np.flatnonzero((labels_compact == lv_i) | (labels_compact == lv_j))
+            sub_c = corpus.take(q_idx, keep_strata=True)
+            sub_labels = (labels_compact[q_idx] == lv_j).astype(np.int32)
+            sub_c = Corpus(
+                concat_bases=sub_c.concat_bases,
+                offsets=sub_c.offsets,
+                seq_ids=sub_c.seq_ids,
+                strand_mode=sub_c.strand_mode,
+                labels=sub_labels,
+                covariates=sub_c.covariates,
+                strata=sub_c.strata,
+            )
+            pair_results.append(
+                permutation_max_t_c1(
+                    sub_c,
+                    mask_list,
+                    n_perm=n_perm_i,
+                    seed=seed + 1009 * p_idx,
+                    stratified=stratified,
+                    tol=tol,
+                    max_iter=max_iter,
+                    use_cpp=use_cpp,
+                    auto_gc_strata=auto_gc_strata,
+                    n_gc_strata=n_gc_strata,
+                    min_expected_cell=min_expected_cell,
+                )
+            )
+
+        agg_word_obs: list[np.ndarray] = []
+        agg_word_p: list[np.ndarray] = []
+        agg_g2 = np.zeros(n_masks, dtype=np.float64)
+        agg_df = np.zeros(n_masks, dtype=np.int32)
+        agg_cbf = np.ones(n_masks, dtype=np.float64)
+        agg_bf_flag = np.zeros(n_masks, dtype=bool)
+        agg_z = np.full(n_masks, np.nan, dtype=np.float64)
+        agg_pm = np.full(n_masks, np.nan, dtype=np.float64)
+        agg_pa = np.full(n_masks, np.nan, dtype=np.float64)
+        agg_excl = np.ones(n_masks, dtype=bool)
+        agg_w_null = np.zeros(n_perm_i, dtype=np.float64)
+        agg_m_null = np.full(n_perm_i, -np.inf, dtype=np.float64)
+
+        for pr in pair_results:
+            np.maximum(agg_w_null, pr.word_max_null, out=agg_w_null)
+            np.maximum(agg_m_null, pr.mask_max_null, out=agg_m_null)
+
+        for m_i, mask in enumerate(mask_list):
+            r = mask.order
+            is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
+            agg_df[m_i] = (
+                int(palindromic_sym_df(r)) * (k_levels - 1)
+                if is_pal_both
+                else (3 ** r) * (k_levels - 1)
+            )
+            w_obs_stack = np.vstack([pr.word_obs_stat[m_i] for pr in pair_results])
+            w_p_stack = np.vstack([pr.word_p_adj[m_i] for pr in pair_results])
+            all_nan_w = np.all(np.isnan(w_obs_stack), axis=0)
+            w_obs_agg = np.where(all_nan_w, np.nan, np.nanmax(np.where(all_nan_w, 0.0, w_obs_stack), axis=0))
+            all_nan_p = np.all(np.isnan(w_p_stack), axis=0)
+            w_p_agg = np.where(
+                all_nan_p,
+                np.nan,
+                np.minimum(1.0, float(n_pairs) * np.nanmin(np.where(all_nan_p, 1.0, w_p_stack), axis=0)),
+            )
+            agg_word_obs.append(w_obs_agg)
+            agg_word_p.append(w_p_agg)
+
+            excl_vals = np.array([bool(pr.mask_excluded_sparse[m_i]) for pr in pair_results], dtype=bool)
+            agg_excl[m_i] = bool(np.all(excl_vals))
+            agg_bf_flag[m_i] = bool(np.any([bool(pr.mask_bf_flag[m_i]) for pr in pair_results]))
+            g2_vals = np.array([float(pr.mask_g2_obs[m_i]) for pr in pair_results], dtype=np.float64)
+            cbf_vals = np.array([float(pr.mask_c_bf[m_i]) for pr in pair_results], dtype=np.float64)
+            z_vals = np.array([float(pr.mask_z_obs[m_i]) for pr in pair_results], dtype=np.float64)
+            pm_vals = np.array([float(pr.mask_p_marginal[m_i]) for pr in pair_results], dtype=np.float64)
+            pa_vals = np.array([float(pr.mask_p_adj[m_i]) for pr in pair_results], dtype=np.float64)
+            agg_g2[m_i] = float(np.nanmax(g2_vals)) if np.any(np.isfinite(g2_vals)) else 0.0
+            agg_cbf[m_i] = float(np.nanmax(cbf_vals)) if np.any(np.isfinite(cbf_vals)) else 1.0
+            if np.any(np.isfinite(z_vals)):
+                agg_z[m_i] = float(np.nanmax(z_vals))
+            if np.any(np.isfinite(pm_vals)):
+                agg_pm[m_i] = min(1.0, float(n_pairs) * float(np.nanmin(pm_vals)))
+            if np.any(np.isfinite(pa_vals)):
+                agg_pa[m_i] = min(1.0, float(n_pairs) * float(np.nanmin(pa_vals)))
+
+        return PermutationContrastResult(
+            n_perm=n_perm_i,
+            n_levels=k_levels,
+            word_obs_stat=tuple(agg_word_obs),
+            word_p_adj=tuple(agg_word_p),
+            word_max_null=agg_w_null,
+            mask_g2_obs=agg_g2,
+            mask_df=agg_df,
+            mask_c_bf=agg_cbf,
+            mask_bf_flag=agg_bf_flag,
+            mask_z_obs=agg_z,
+            mask_p_marginal=agg_pm,
+            mask_p_adj=agg_pa,
+            mask_max_null=agg_m_null,
+            mask_excluded_sparse=agg_excl,
+        )
+
     eff_strata = corpus.strata
     if stratified and eff_strata is None and auto_gc_strata:
         eff_strata = _assign_gc_bins(
@@ -1430,51 +1538,23 @@ def permutation_max_t_c1(
                 g2_chunk = 0.5 * g2_chunk
             g2_all[p0:p1] = g2_chunk
 
-            # Word-level |T2b| / sqrt(c_BF) for all columns in chunk
+            # Word-level |T2b| / sqrt(c_BF) for all binary columns in chunk
             for j in range(m_chunk):
                 col = p0 + j
                 sqrt_cbf = math.sqrt(float(c_bf_all[col]))
-                mp = exp_b[j].reshape(n_words, k_levels)
+                mp = exp_b[j].reshape(n_words, 2)
                 obs_2d = counts_3d[j]
-                if k_levels == 2:
-                    obs_1 = obs_2d[:, 1]
-                    m_0, m_1 = mp[:, 0], mp[:, 1]
-                    if np.all(mp > zero_tol):
-                        v_harm = (m_0 * m_1) / (m_0 + m_1)
-                        inv_sqrt_v = 1.0 / np.sqrt(v_harm)
-                        wb = np.ascontiguousarray(b_mat * inv_sqrt_v[:, None], dtype=np.float64)
-                        f_mat = la.blas.dsyrk(1.0, wb.T, trans=0, lower=1)
-                        chol_l = stats_mod._chol_lower_psd_safe(f_mat)
-                        z_sol = la.solve_triangular(chol_l, b_mat_t, lower=True, check_finite=False)
-                        dv = pal_factor * np.einsum("ij,ij->j", z_sol, z_sol)
-                        ident = (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
-                    else:
-                        f_p = stats_mod.build_null_space_fisher(
-                            exp_b[j],
-                            active_mask=None,
-                            is_palindromic_both_strand=is_pal_both,
-                            rc_word_perm=rc_w if is_pal_both else None,
-                            zero_tol=zero_tol,
-                        )
-                        if f_p.effective_df == 0:
-                            continue
-                        dv = f_p.diag_var.reshape(n_words, 2)[:, 1]
-                        act_2d = f_p.active_mask.reshape(n_words, 2)
-                        v_harm = np.where(
-                            (m_0 > 0.0) & (m_1 > 0.0),
-                            (m_0 * m_1) / np.maximum(m_0 + m_1, 1e-30),
-                            0.0,
-                        )
-                        ident = act_2d[:, 0] & act_2d[:, 1] & (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
-
-                    if min_exp > 0.0:
-                        ident &= (m_0 >= min_exp) & (m_1 >= min_exp)
-                    if np.any(ident):
-                        z_full = np.full(n_words, np.nan, dtype=np.float64)
-                        z_full[ident] = (np.abs(obs_1[ident] - m_1[ident]) / np.sqrt(dv[ident])) / sqrt_cbf
-                        if col == 0:
-                            word_obs_m = z_full[sel].copy()
-                        word_max_all[col] = float(np.nanmax(z_full[sel])) if np.any(np.isfinite(z_full[sel])) else 0.0
+                obs_1 = obs_2d[:, 1]
+                m_0, m_1 = mp[:, 0], mp[:, 1]
+                if np.all(mp > zero_tol):
+                    v_harm = (m_0 * m_1) / (m_0 + m_1)
+                    inv_sqrt_v = 1.0 / np.sqrt(v_harm)
+                    wb = np.ascontiguousarray(b_mat * inv_sqrt_v[:, None], dtype=np.float64)
+                    f_mat = la.blas.dsyrk(1.0, wb.T, trans=0, lower=1)
+                    chol_l = stats_mod._chol_lower_psd_safe(f_mat)
+                    z_sol = la.solve_triangular(chol_l, b_mat_t, lower=True, check_finite=False)
+                    dv = pal_factor * np.einsum("ij,ij->j", z_sol, z_sol)
+                    ident = (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
                 else:
                     f_p = stats_mod.build_null_space_fisher(
                         exp_b[j],
@@ -1485,37 +1565,20 @@ def permutation_max_t_c1(
                     )
                     if f_p.effective_df == 0:
                         continue
-                    act_2d = f_p.active_mask.reshape(n_words, k_levels)
-                    # Exact fibre-level contrast Wald score per word on K-1 df.
+                    dv = f_p.diag_var.reshape(n_words, 2)[:, 1]
+                    act_2d = f_p.active_mask.reshape(n_words, 2)
+                    v_harm = np.where(
+                        (m_0 > 0.0) & (m_1 > 0.0),
+                        (m_0 * m_1) / np.maximum(m_0 + m_1, 1e-30),
+                        0.0,
+                    )
+                    ident = act_2d[:, 0] & act_2d[:, 1] & (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
+
+                if min_exp > 0.0:
+                    ident &= (m_0 >= min_exp) & (m_1 >= min_exp)
+                if np.any(ident):
                     z_full = np.full(n_words, np.nan, dtype=np.float64)
-                    # Fast vectorised computation of Pearson/deviance upper-bound-free score via Sigma_a^+
-                    r_2d = obs_2d - mp
-                    b_full = np.zeros((f_p.effective_df, n_words, k_levels), dtype=np.float64)
-                    b_full.reshape(f_p.effective_df, -1)[:, f_p.active_mask] = f_p.eff_basis.T
-                    # Solve L^{-1} B_full^T once across all words
-                    cov_fac = la.solve_triangular(
-                        f_p.chol_inv_fisher,
-                        b_full.reshape(f_p.effective_df, -1),
-                        lower=True,
-                        check_finite=False,
-                    ).reshape(f_p.effective_df, n_words, k_levels)
-                    k_pal = 2.0 if is_pal_both else 1.0
-                    for code_i in sel.tolist():
-                        if not np.all(act_2d[code_i]):
-                            continue
-                        if min_exp > 0.0 and float(mp[code_i].min()) < min_exp:
-                            continue
-                        sig_a = k_pal * (cov_fac[:, code_i, :].T @ cov_fac[:, code_i, :])
-                        ev_a, ec_a = la.eigh(0.5 * (sig_a + sig_a.T))
-                        m_ev = float(np.max(ev_a)) if ev_a.size > 0 else 0.0
-                        if m_ev <= _LEVERAGE_GUARD * max(float(mp[code_i].min()), 1e-30):
-                            continue
-                        kp = ev_a > 1e-10 * max(1.0, m_ev)
-                        if not np.any(kp):
-                            continue
-                        proj_a = ec_a[:, kp].T @ r_2d[code_i]
-                        q_a = float(np.sum((proj_a * proj_a) / ev_a[kp]))
-                        z_full[code_i] = math.sqrt(max(0.0, q_a)) / sqrt_cbf
+                    z_full[ident] = (np.abs(obs_1[ident] - m_1[ident]) / np.sqrt(dv[ident])) / sqrt_cbf
                     if col == 0:
                         word_obs_m = z_full[sel].copy()
                     word_max_all[col] = float(np.nanmax(z_full[sel])) if np.any(np.isfinite(z_full[sel])) else 0.0

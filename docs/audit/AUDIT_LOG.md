@@ -18,7 +18,8 @@
 | 0 (Interim, advisory) | 2026-12-21 | Pre-Phase-4 interim audit of Phase 3 `S1`–`S11` ([`PHASE3_INTERIM_AUDIT.md`](PHASE3_INTERIM_AUDIT.md), `79ab1da`) | `906443a` | 7× Claude Opus 5.5 (read-only fleet) | 11 (`P3-C1..C4`, `P3-M1..M7`) | 17 (`P3-W1..W17`) | 0 | `REMEDIATED (Pass 5: PASS)` — `bd141ee`, `419404d`, `9a76140` |
 | — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
-| 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES)` — `dd1f805`–`c8316f1` |
+| 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
+| 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check before Phase 4B ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (single auditor) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `IN REMEDIATION` — target: fresh `Gemini Neon (High)` audit after fixes + `CS1`–`CS5` |
 | 2 (Interim, advisory) | 2026-12-22 | Re-check of `P4-*` fixes and Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..5`) | 2 (`P4R-6..7`) | 0 | `OPEN` — conditional go: `P4R-1`, `P4R-2` and the plan rewrite before 4B; `P4R-3..5` before case studies |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
 
@@ -56,7 +57,7 @@
 | `P4-B8` | `[BLOCKING]` | `Q_CMH` skipped one-block strata and did not centre block scores | `886da1a` | `FIXED` (all strata included, centred once globally; 7 single-seq tandem strata `2/60 = 0.033`) |
 | `P4-B9` | `[BLOCKING]` | `E4` had no sparse-cell guard | `886da1a`, `d6c45ac` | `FIXED` (mean count/cell guard + pipeline `sparse_warned`; `sparse_e4_guard` PASS) |
 | `P4-B10` | `[BLOCKING]` | `exact_e1` overwrote calibrated p-values | `dd1f805` | `FIXED` (`sparse_policy="exact_e1"` deleted) |
-| `P4-B11` | `[BLOCKING]` | K ≥ 3 contrasts defaulted to unguarded asymptotic Holm | `d6c45ac` | `FIXED` (all `K >= 2` default to `max_t`; `k3_null_default_max_t` `1/20`) |
+| `P4-B11` | `[BLOCKING]` | K ≥ 3 contrasts defaulted to unguarded asymptotic Holm | `d6c45ac` | `REOPENED -> P4R-2` (Pass 2: single pooled `c_BF` inflated `K=3` single-class repeats `.176/.202`; replaced with pairwise binary `C1` + Bonferroni) |
 | `P4-B12` | `[BLOCKING]` | Raw jackknife function anticonservative on sparse cells | `d6c45ac` | `FIXED` (`min_expected_cell=5.0` inside `block_jackknife_variance`; `direct_bj_sparse_guard` PASS) |
 | `P4-B13` | `[BLOCKING]` | G8 labelled ordinary motifs `compositional_domain` | `ed1c0a8` | `FIXED` (SW-majority rule: `>=3` rej, majority `SW_all >= 0.50`, 1 sign; motif `0`, GC-domain `4/4`) |
 | `P4-B14` | `[BLOCKING]` | `epsilon_rms` biased low under overdispersion and palindromic masks | `ed1c0a8` | `FIXED` (`sqrt(max(0, (G^2 - c*df)/N_phys))`, `N_phys=n_loci` palindromic, `n_eff=N_phys/c` in `ncx2`) |
@@ -65,12 +66,28 @@
 | `P4-B17` | `[BLOCKING]` | Diffuse suppression could hide real words | `ed1c0a8` | `FIXED` (flag-only `suppressed_diffuse_mask`; never mutates `rejected`) |
 | `P4-B18` | `[BLOCKING]` | Regime labels changed with sequencing depth | `ed1c0a8` | `FIXED` (`X1` four-label tree cuts on `f_peel_star_1 < 0.50`) |
 | `P4-B19` | `[BLOCKING]` | High-order Markov surrogates drifted towards uniform composition | `a991dd3` | `FIXED` (hierarchical back-off `mass=2.0`, `block_bp=None` pooled option; GC preserved on 5 kb & 59-nt reads) |
-| `P4-B20` | `[BLOCKING]` | Spike-in at ε = 0 was not a null | `a991dd3` | `FIXED` (disjoint halves + without-replacement Gumbel-max `SpikeInResult`; `epsilon=0` null calibrated) |
+| `P4-B20` | `[BLOCKING]` | Spike-in at ε = 0 was not a null | `a991dd3` | `REOPENED -> P4R-1` (Pass 2: default `n_seqs=None` selected entire foreground pool regardless of `epsilon`; fixed to default half-pool + raise on full-pool `epsilon != 0`) |
 | `P4-B21` | `[BLOCKING]` | `lsgkm` two-sample p-value invalid | `a991dd3` | `FIXED` (dedup exact seqs, 50/50 hold-out `mannwhitneyu`, raises on `NaN`, no hard-coded path) |
 | `P4-B22` | `[BLOCKING]` | Second-order Rao–Scott missed level with one dominant direction | `47694db` | `FIXED` (studentized Rademacher WB `T=Q/tr(K)` for `nu>=16`, `F` fallback `nu<16`; rank-1 `B=24/64` `a=.0025` `1/400=0.0025`) |
 | `P4-B23` | `[BLOCKING]` | Oracle tests tuned to their seeds | `47694db` | `FIXED` (rebuilt end-to-end `test_p4_diffuse_oracle_fail.py`, kills `M01/M07/M13/M14/M16/M20/M21/M25`, `5/5` `SEED_OFFSET`s) |
 | `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous/stale experiments, benchmark provenance, misnamed checks | `dd1f805`–`c8316f1` | `FIXED` (dead config fields removed, `run_contrast_scan` guards/E4 wired, `Beta(5,3)` vs `Beta(30,50)`, committed `max_span=12` `15.22 s` bench w/ stratified CMH peeling, `k_max=max(2,d//3)`, pre-peel subtype, Bonferroni `irreducible_rung`; Pass-7b Carbon `PASS WITH MINOR NOTES`) |
-| `P4-X1..X10` | `[SIMPLIFY]` | Four-label tree, 1 CMH core, 1-pass perm, drop C2/Meinshausen/tie guards/dead code, 3-call API, 3 validation drivers | `dd1f805`–`c8316f1` | `DONE` (library trimmed ~3,200+ net lines; sandbox `11` drivers -> `3` + `val_common.py`, `-65,608` deleted lines in `47694db`; dead Rung-1 `seq_presence_counts` & stale docstrings scrubbed in `c8316f1`) |
+| `P4-X1..X10` | `[SIMPLIFY]` | Four-label tree, 1 CMH core, 1-pass perm, drop C2/Meinshausen/tie guards/dead code, 3-call API, 3 validation drivers | `dd1f805`–`c8316f1` | `DONE` (corrected per `P4R-7`: **`1,337` net lines removed across `src/`** [`4,715` deleted, `3,378` added, `git diff --numstat 0f7f5bf..33efb8d -- src`]; `calibration.py` `+64` net; sandbox `11` drivers -> `3` + `val_common.py`, `-65,608` deleted lines in `47694db`; dead Rung-1 `seq_presence_counts` & stale docstrings scrubbed in `c8316f1`) |
+
+---
+
+## Interim Audit Pass 2 Steers (`P4R-*`, Opus 5.6, Pre-Phase-4B Re-Check)
+
+> **Advisory notice:** IDs come from [`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md), auditing `33efb8d`. Formal promotion or waiver is O.J.R.'s decision.
+
+| ID | Severity | Summary | Commit(s) | Status & Evidence |
+|---|---|---|---|---|
+| `P4R-1` | `[BLOCKING]` 4B | Spike-in `n_seqs=None` selected the entire foreground pool regardless of `epsilon` (reopens `P4-B20`) | *P2-1* | `PENDING COMMIT` (default `k = pool_fg.n_seqs // 2`; raise `ValueError` if `k >= pool_fg.n_seqs` with `epsilon != 0`) |
+| `P4R-2` | `[BLOCKING]` 4B | `K >= 3` pooled `c_BF` gave `.176/.202` word FWER under single-class repeats (reopens `P4-B11`) | *P2-1* | `PENDING COMMIT` (pairwise binary `C1` max-T + Bonferroni across `K(K-1)/2` pairs) |
+| `P4R-3` | `[BLOCKING]` 4B-2 | Mask-level contrast max-T ~2× nominal on 160-nt 4× tandem smaller class | *P2-3* | `PENDING` (2nd-order Wishart `c_BF` tested at `.140–.185` on `n=200`; will fail closed `behrens_fisher_flag -> uncalibrated`) |
+| `P4R-4` | `[BLOCKING]` 4B-2 | `lsgkm_two_sample_test` only deduped exact copies; near-duplicate families leaked `124/124` | *P2-3* | `PENDING` (will split by $k$-mer Jaccard similarity cluster and evaluate per-cluster mean scores) |
+| `P4R-5` | `[BLOCKING]` 4B-2 | Validation gates underpowered (`n=20/40`), skips reported `passed=True`, USS/DUS never ran `scan_background` | *P2-3* | `PENDING` (upgrade cheap nulls to `n=400`, explicit `SKIPPED`/`ERROR`, run USS/DUS through `scan_background`) |
+| `P4R-6` | `[WORDING]` | 7/24 unseen seeds flaky on `test_pass7_*`; `N06`/`N07` survived `mut2.py` | *P2-3* | `PENDING` (multi-seed rate bounds + `N06`/`N07` tests + verify `16/16` mutants & `24/24` seeds) |
+| `P4R-7` | `[WORDING]` | Log line-count claim (`~3,200+` vs `1,337` net `src/`, `calibration.py +64`) and `P4-B11`/`P4-B20` status | *P2-1* | `FIXED` (corrected above against `git diff --numstat 0f7f5bf..33efb8d -- src`) |
 
 ---
 

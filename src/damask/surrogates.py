@@ -889,11 +889,21 @@ def generate_importance_resampled_spike_in(
         return SpikeInResult(foreground=empty, background=empty, realised_epsilon=0.0, n_unique_fg=0)
 
     pool_bg, pool_fg = split_corpus_halves(bg_corpus, by="sequence", seed=seed)
-    target_n = pool_fg.n_seqs if n_seqs is None else _check_pos_int(n_seqs, "n_seqs", min_val=0)
+    target_n = (
+        max(1, pool_fg.n_seqs // 2)
+        if n_seqs is None
+        else _check_pos_int(n_seqs, "n_seqs", min_val=0)
+    )
     k = min(target_n, pool_fg.n_seqs)
     if k == 0:
         empty = _pack_chunks_to_corpus([], [], bg_corpus.strand_mode)
         return SpikeInResult(foreground=empty, background=pool_bg, realised_epsilon=0.0, n_unique_fg=0)
+    if k >= pool_fg.n_seqs and abs(float(epsilon)) > 0.0:
+        raise ValueError(
+            f"Requested foreground size k={k} equals the entire foreground pool "
+            f"({pool_fg.n_seqs}); importance resampling with epsilon={epsilon} != 0 "
+            "requires k < pool_fg.n_seqs (P4R-1 / P4-B20)."
+        )
 
     rng = np.random.default_rng(seed + 1)
     scores_fg = _mean_seq_mask_scores(pool_fg, mask, score_fn)
