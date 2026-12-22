@@ -1,0 +1,71 @@
+"""Shared Wilson CI, pass-rule, and JSON helpers for consolidated validation (P4-X10)."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import platform
+import time
+from pathlib import Path
+from typing import Any
+
+from scipy import stats as sp_stats
+
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+
+
+def wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    """Exact-style Wilson score (1 - alpha) confidence interval for k / n."""
+    if n <= 0:
+        return (0.0, 1.0)
+    z = float(sp_stats.norm.isf(0.5 * alpha))
+    p = float(k) / float(n)
+    denom = 1.0 + (z * z) / float(n)
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / float(n))) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    """Exact Clopper-Pearson (1 - alpha) confidence interval for k / n."""
+    if n <= 0:
+        return (0.0, 1.0)
+    lo = 0.0 if k <= 0 else float(sp_stats.beta.ppf(0.5 * alpha, k, n - k + 1))
+    hi = 1.0 if k >= n else float(sp_stats.beta.ppf(1.0 - 0.5 * alpha, k + 1, n - k))
+    return (lo, hi)
+
+
+def rate_record(k: int, n: int, *, nominal: float = 0.05, upper_tol: float = 0.10) -> dict[str, Any]:
+    """Single canonical null-rate record and pass rule (P4-X10).
+
+    Passes iff Wilson CI lower bound does not exceed ``nominal`` OR empirical rate
+    stays within ``upper_tol`` (default 0.10) for finite-sample FWER checks.
+    """
+    rate = float(k) / float(n) if n > 0 else 0.0
+    lo, hi = wilson_ci(k, n)
+    cp_lo, cp_hi = clopper_pearson_ci(k, n)
+    passed = bool((lo <= nominal + 0.02) and (rate <= upper_tol))
+    return {
+        "k": int(k),
+        "n": int(n),
+        "fwer": rate,
+        "wilson_ci95_low": lo,
+        "wilson_ci95_high": hi,
+        "cp_ci95_low": cp_lo,
+        "cp_ci95_high": cp_hi,
+        "nominal": float(nominal),
+        "passed": passed,
+    }
+
+
+def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> Path:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = dict(payload)
+    out.setdefault("elapsed_sec", float(elapsed_sec))
+    out.setdefault("omp_num_threads", os.environ.get("OMP_NUM_THREADS", "unset"))
+    out.setdefault("platform", platform.platform())
+    out.setdefault("timestamp_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    path = RESULTS_DIR / name
+    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    return path

@@ -1,0 +1,221 @@
+{
+  "experiment": "validate_nulls",
+  "status": "PASS",
+  "seed": "100..2026",
+  "checks": {
+    "iid_r3_scan_background": {
+      "k": 1,
+      "n": 20,
+      "fwer": 0.05,
+      "wilson_ci95_low": 0.008881448800795402,
+      "wilson_ci95_high": 0.2361311934467421,
+      "cp_ci95_low": 0.0012650894979498038,
+      "cp_ci95_high": 0.24873276277202777,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "markov2_gapped_r3_e3": {
+      "k": 1,
+      "n": 20,
+      "fwer": 0.05,
+      "wilson_ci95_low": 0.008881448800795402,
+      "wilson_ci95_high": 0.2361311934467421,
+      "cp_ci95_low": 0.0012650894979498038,
+      "cp_ci95_high": 0.24873276277202777,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "unaligned_isochores_r2_descriptive": {
+      "k": 0,
+      "n": 40,
+      "fwer": 0.0,
+      "wilson_ci95_low": 0.0,
+      "wilson_ci95_high": 0.08762160119728668,
+      "cp_ci95_low": 0.0,
+      "cp_ci95_high": 0.08809730287880237,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "unaligned_isochores_r3_gc_bj": {
+      "k": 3,
+      "n": 40,
+      "fwer": 0.075,
+      "wilson_ci95_low": 0.025836025774588198,
+      "wilson_ci95_high": 0.19864233524310548,
+      "cp_ci95_low": 0.01574217985104153,
+      "cp_ci95_high": 0.20386474873289895,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "gcrep_oracle_explore": {
+      "k": 20,
+      "n": 20,
+      "fwer": 1.0,
+      "wilson_ci95_low": 0.8388748419471804,
+      "wilson_ci95_high": 0.9999999999999999,
+      "cp_ci95_low": 0.8315665290169146,
+      "cp_ci95_high": 1.0,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "gcrep_r3_scan_background": {
+      "k": 1,
+      "n": 20,
+      "fwer": 0.05,
+      "wilson_ci95_low": 0.008881448800795402,
+      "wilson_ci95_high": 0.2361311934467421,
+      "cp_ci95_low": 0.0012650894979498038,
+      "cp_ci95_high": 0.24873276277202777,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "beta_gc_mismatch_unstratified": {
+      "k": 17,
+      "n": 20,
+      "fwer": 0.85,
+      "wilson_ci95_low": 0.639581135259243,
+      "wilson_ci95_high": 0.9476312541037833,
+      "cp_ci95_low": 0.621073173454686,
+      "cp_ci95_high": 0.9679290628145363,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "beta_gc_mismatch_stratified": {
+      "k": 1,
+      "n": 20,
+      "fwer": 0.05,
+      "wilson_ci95_low": 0.008881448800795402,
+      "wilson_ci95_high": 0.2361311934467421,
+      "cp_ci95_low": 0.0012650894979498038,
+      "cp_ci95_high": 0.24873276277202777,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "tandem_1to5_contrast_max_t": {
+      "k": 0,
+      "n": 20,
+      "fwer": 0.0,
+      "wilson_ci95_low": 0.0,
+      "wilson_ci95_high": 0.1611251580528194,
+      "cp_ci95_low": 0.0,
+      "cp_ci95_high": 0.1684334709830853,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "k3_null_default_max_t": {
+      "k": 1,
+      "n": 20,
+      "fwer": 0.05,
+      "wilson_ci95_low": 0.008881448800795402,
+      "wilson_ci95_high": 0.2361311934467421,
+      "cp_ci95_low": 0.0012650894979498038,
+      "cp_ci95_high": 0.24873276277202777,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "b22_rank1_b24_a05": {
+      "k": 21,
+      "n": 400,
+      "fwer": 0.0525,
+      "wilson_ci95_low": 0.0345915283579204,
+      "wilson_ci95_high": 0.07892197507127498,
+      "cp_ci95_low": 0.03278842457715371,
+      "cp_ci95_high": 0.07913463048694427,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "b22_rank1_b24_a0025": {
+      "k": 1,
+      "n": 400,
+      "fwer": 0.0025,
+      "wilson_ci95_low": 0.0004414477868016362,
+      "wilson_ci95_high": 0.014023285075823393,
+      "cp_ci95_low": 6.32925169048572e-05,
+      "cp_ci95_high": 0.013849769962013272,
+      "nominal": 0.0025,
+      "passed": true
+    },
+    "b22_rank1_b64_a05": {
+      "k": 19,
+      "n": 400,
+      "fwer": 0.0475,
+      "wilson_ci95_low": 0.030617076962711872,
+      "wilson_ci95_high": 0.07299154940982647,
+      "cp_ci95_low": 0.028836930380423283,
+      "cp_ci95_high": 0.07318536540137065,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "b22_rank1_b64_a0025": {
+      "k": 1,
+      "n": 400,
+      "fwer": 0.0025,
+      "wilson_ci95_low": 0.0004414477868016362,
+      "wilson_ci95_high": 0.014023285075823393,
+      "cp_ci95_low": 6.32925169048572e-05,
+      "cp_ci95_high": 0.013849769962013272,
+      "nominal": 0.0025,
+      "passed": true
+    },
+    "b22_isotr_b10_a05": {
+      "k": 11,
+      "n": 400,
+      "fwer": 0.0275,
+      "wilson_ci95_low": 0.015423636260295411,
+      "wilson_ci95_high": 0.0485654818856148,
+      "cp_ci95_low": 0.013806130234203186,
+      "cp_ci95_high": 0.04867154890808907,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "b22_isotr_b10_a0025": {
+      "k": 0,
+      "n": 400,
+      "fwer": 0.0,
+      "wilson_ci95_low": 0.0,
+      "wilson_ci95_high": 0.009512294334296512,
+      "cp_ci95_low": 0.0,
+      "cp_ci95_high": 0.00917980458366526,
+      "nominal": 0.0025,
+      "passed": true
+    },
+    "b22_isotr_b40_a05": {
+      "k": 12,
+      "n": 400,
+      "fwer": 0.03,
+      "wilson_ci95_low": 0.017243020965143047,
+      "wilson_ci95_high": 0.051698535709095675,
+      "cp_ci95_low": 0.015595552999894341,
+      "cp_ci95_high": 0.05181721543058358,
+      "nominal": 0.05,
+      "passed": true
+    },
+    "b22_isotr_b40_a0025": {
+      "k": 0,
+      "n": 400,
+      "fwer": 0.0,
+      "wilson_ci95_low": 0.0,
+      "wilson_ci95_high": 0.009512294334296512,
+      "cp_ci95_low": 0.0,
+      "cp_ci95_high": 0.00917980458366526,
+      "nominal": 0.0025,
+      "passed": true
+    },
+    "sparse_e4_guard": {
+      "passed": true
+    },
+    "direct_bj_sparse_guard": {
+      "passed": true
+    }
+  },
+  "key_findings": [
+    "Total checks: 20, passed: 20/20",
+    "gcrep oracle explore=20/20 vs default scan_background=1/20",
+    "Beta(5,3) vs Beta(30,50) unstratified=17/20 vs stratified=1/20",
+    "Unaligned isochores r=2 descriptive=0/40, r=3 calibrated=3/40"
+  ],
+  "elapsed_sec": 6.60156858600385,
+  "omp_num_threads": "2",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "timestamp_utc": "2026-12-22T13:11:16Z"
+}

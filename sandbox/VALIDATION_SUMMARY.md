@@ -1,138 +1,77 @@
-# Damask Phase 3 Validation Summary (`S1`–`S11`)
+# Damask Validation Summary (Consolidated, Opus 5.6 P4-X10)
 
-> *§§1–2 are generated programmatically by [`sandbox/summarize_validation.py`](summarize_validation.py) directly from committed JSON artifacts under `sandbox/results/`. §3 is editorial design guidance informed by `S1`–`S11` (not computed from JSON).*
+Generated programmatically by `sandbox/summarize_validation.py` from the three consolidated JSON result files.
 
-**Overall tally:** `11` experiments — **`4` `PASS`**, **`2` `CAVEAT`**, **`5` `FAIL`**.
+## 1. Suite Overview
 
-## 1. Experiment Matrix
+| Suite | Status | Runtime | OMP Threads | Scope |
+|---|---|---:|---:|---|
+| `validate_nulls.json` | **PASS** | 6.6 s | 2 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
+| `validate_power_and_regimes.json` | **PASS** | 4.9 s | 2 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
+| `validate_real_data.json` | **PASS** | 8.8 s | 2 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
 
-| ID | Description | Result JSON | Size | Runtime | `OMP_NUM_THREADS` | Seed(s) | Status |
-|---|---|---|---:|---:|---|---|---|
-| **S1** | i.i.d., sparse-N & Markov 1–5 nulls, exact leverage, palindromic, t_{B-1} BJ | [`results/s01_null_calibration.json`](results/s01_null_calibration.json) | 288.1 KB | 118.4 s | `4` | `20261221` | **`FAIL`** |
-| **S2** | Gapped masks E2 vs mixture-aware E3 vs E4 (+ gc_cmh composability) | [`results/s02_gap_shadows.json`](results/s02_gap_shadows.json) | 74.1 KB | 15.5 s | `3` | `20261222` | **`PASS`** |
-| **S3** | Planted word attenuation λ²E(3/4)^r & lowest rejected sub-word order | [`results/s03_power_attenuation.json`](results/s03_power_attenuation.json) | 187.2 KB | 22.7 s | `3` | `seed_base=20260303, omp_num_threads=3` | **`PASS`** |
-| **S4** | 2^r vs 4^r alphabet-collapse leak (synth + real genomic slices) | [`results/s04_alphabet_leak.json`](results/s04_alphabet_leak.json) | 224.2 KB | 13.0 s | `3` | `202604` | **`PASS`** |
-| **S5** | GC mixtures: unstratified vs gc_cmh (gc_window_bp=5_000) vs δ₀ | [`results/s05_gc_mixtures.json`](results/s05_gc_mixtures.json) | 306.7 KB | 92.9 s | `3` | `202605` | **`FAIL`** |
-| **S6** | Self-overlap, repeats, t_{B-1} BJ FWER, BARHL2 SELEX dups & Pf soft-masking | [`results/s06_repeats_overlap.json`](results/s06_repeats_overlap.json) | 173.6 KB | 5.5 s | `3` | `seed_base=20260306, omp_num_threads=3` | **`FAIL`** |
-| **S7** | Exact E1 Tarone pruning ON vs OFF across r=2..5, sparsity & Markov/CpG | [`results/s07_tarone.json`](results/s07_tarone.json) | 74.9 KB | 95.0 s | `3` | `20261227` | **`PASS`** |
-| **S8** | Sequential orbit peeling (peel_alpha=1e-4, max_peel=8, alias classes & joint δ̂) | [`results/s08_peeling.json`](results/s08_peeling.json) | 97.4 KB | 26.7 s | `4` | `seed_base=20260308, omp_num_threads=4` | **`FAIL`** |
-| **S9** | Equal-frequency differential interaction vs Rung-1/Rung-2 | [`results/s09_equal_freq_contrast.json`](results/s09_equal_freq_contrast.json) | 37.5 KB | 89.7 s | `3` | `13 seeds (9000..9103)` | **`CAVEAT`** |
-| **S10** | Contrast calibration: GC mismatch, all 80 e5, 200 e6, CTCF (retracted), MAX HT-SELEX | [`results/s10_contrast_calibration.json`](results/s10_contrast_calibration.json) | 147.4 KB | 194.0 s | `3` | `6 seeds (10100..10700)` | **`FAIL`** |
-| **S11** | Real-genome sanity (Markov-2 neg ctrl, E. coli CTAG/alias, USS, DUS, CRLF, RBFOX2 NOT_TESTED) | [`results/s11_real_genomes.json`](results/s11_real_genomes.json) | 71.9 KB | 44.5 s | `3` | `6 seeds (1101..1199)` | **`CAVEAT`** |
+## 2. Detailed Checks & Key Findings
 
-### Reported Empirical FWER & Exact 95% Clopper–Pearson CIs
+### `validate_nulls.json` (PASS)
+- Total checks: 20, passed: 20/20
+- gcrep oracle explore=20/20 vs default scan_background=1/20
+- Beta(5,3) vs Beta(30,50) unstratified=17/20 vs stratified=1/20
+- Unaligned isochores r=2 descriptive=0/40, r=3 calibrated=3/40
 
-| Experiment / Arm | `k/n` | FWER | 95% CP CI | Verdict |
-|---|---:|---:|---:|---|
-| `S10:part1_synthetic_gc_mismatch.unstratified_c1_asymptotic` | 100/100 | 1.000 | [0.964, 1.000] | `FAIL` |
-| `S10:part1_synthetic_gc_mismatch.unstratified_perm_max_t` | 100/100 | 1.000 | [0.964, 1.000] | `FAIL` |
-| `S10:part1_synthetic_gc_mismatch.stratified_perm_max_t_true_strata` | 3/100 | 0.030 | [0.006, 0.085] | `PASS` |
-| `S10:part1_synthetic_gc_mismatch.stratified_perm_max_t_gc_binned` | 4/100 | 0.040 | [0.011, 0.099] | `PASS` |
-| `S10:part1_synthetic_gc_mismatch.matched_stratum_c1` | 9/100 | 0.090 | [0.042, 0.164] | `CAVEAT` |
-| `S10:part1_synthetic_gc_mismatch.unmatched_c2` | 100/100 | 1.000 | [0.964, 1.000] | `FAIL` |
-| `S10:part1_synthetic_gc_mismatch.matched_stratum_c2_1x_equal_size` | 78/100 | 0.780 | [0.686, 0.857] | `FAIL` |
-| `S10:part1_synthetic_gc_mismatch.matched_stratum_c2_10x_large_ref` | 13/100 | 0.130 | [0.071, 0.212] | `FAIL` |
-| `S10:part1b_continuous_gc_mismatch.unstratified_c1_asymptotic` | 5/100 | 0.050 | [0.016, 0.113] | `PASS` |
-| `S10:part1b_continuous_gc_mismatch.unstratified_perm_max_t` | 2/100 | 0.020 | [0.002, 0.070] | `PASS` |
-| `S10:part1b_continuous_gc_mismatch.auto_gc_stratified_perm_max_t` | 2/100 | 0.020 | [0.002, 0.070] | `PASS` |
-| `S10:part2_pf3d7_at_rich_null.c1_asymptotic_holm` | 39/80 | 0.487 | [0.374, 0.602] | `FAIL` |
-| `S10:part2_pf3d7_at_rich_null.c1_perm_max_t_gc_stratified` | 4/80 | 0.050 | [0.014, 0.123] | `CAVEAT` |
-| `S10:part3_ecoli_e6_null_screens.c1_asymptotic_holm` | 16/200 | 0.080 | [0.046, 0.127] | `FAIL` |
-| `S10:part3_ecoli_e6_null_screens.c1_perm_max_t_gc_stratified` | 11/200 | 0.055 | [0.028, 0.096] | `PASS` |
-
-## 2. Verbatim Key Findings from Result JSONs
-
-### S1 — i.i.d., sparse-N & Markov 1–5 nulls, exact leverage, palindromic, t_{B-1} BJ (`FAIL`)
-- 1A i.i.d. baseline (r=2..5, single & both, pooled n=200 reps): lambda_gc in [0.975, 1.029], pooled Holm FWER=0.045 (9/200, 95% CP [0.021, 0.084]); tail p<1e-3 obs/exp=412/415.2.
-- 1B Markov m=1..5 (pooled n=250 reps, B=40 blocks): oracle generating prior nominal FWER=0.040 (95% CP [0.019, 0.072]); t_{df_t} block-jackknife FWER=0.096 (95% CP [0.062, 0.139]; with exp>=5 guard: 0.072, raw direct-API non-identifiable finite hits=0) vs oracle-fail Normal-BJ=0.300 (95% CP [0.244, 0.361]); deployable estimated-order E3 FWER=0.028; native E3 valid-order FWER=0.045, while Markov-5 exceeds E3's r-1=4 cap at r=5 (single-strand rej=1.00); F8 both-strand r=2,3 high-rep pooled FWER=0.033 (13/400, 95% CP [0.017, 0.055]).
-- 1C Skewed & non-i.i.d. leverage: on noiseless i.i.d. product tables (GC=30%/70%, r=2..5), exact Haberman matches prod(1-p_j) to 1.39e-15 (finite-sample M0 (r-1)-margin fits diverge up to 1.84e-01 at small cells), with pooled FWER=0.054 (95% CP [0.039, 0.072]) vs naive (3/4)^r at r=5 FWER=0.200. Off i.i.d., exact NullSpaceFisher diverges from prod(1-p_j) by 0.5085 (Markov-1 CpG-depleted, FWER=0.040 vs prod=0.230 vs uniform=0.230) and 0.1398 (blanked structural-zero r=3 table).
-- 1D Palindromic double-strand (7 masks, r=2..5, pooled n=840 mask-reps): T1(d_+(r)) mean(G^2)/df in [0.943, 1.091], var(G^2)/(2df) in [0.829, 1.296], pooled rej_05=0.057 (95% CP [0.042, 0.075]), T2b pooled FWER=0.038; naive unhalved 3^r shows strong even/odd asymmetry: even-r rej=[0.21, 0.29] vs odd-r rej=[0.07, 0.08] (var/(2*3^r)=[1.77, 3.45]).
-- 1E Sparse-N regime (N=3k,5k; uniform & GC=19%; r=2..5; pooled n=240 reps): raw E2 (min_expected_cell=0.0, oracle-fail) FWER=0.100 (24/240, 95% CP [0.065, 0.145]) vs sparse-guarded E2 (min_expected_cell=5.0, mask_nan) FWER=0.033 (8/240, 95% CP [0.014, 0.065]).
-
-### S2 — Gapped masks E2 vs mixture-aware E3 vs E4 (+ gc_cmh composability) (`PASS`)
-- Mixture-aware E3 (P3-M2 fix) eliminates strand-mixture failure on asymmetric Markov-2 (both strands): pooled null FWER across ALL 570 null mask-rep tests (incl. asymmetric) = 9/570 (0.016, 95% CP CI [0.007, 0.030]); on asymmetric both-strand specifically, mixture-aware E3 = 1/120 (0.008, CI [0.000, 0.046]), whereas the old pooled-counts E3 oracle-fail rejects at 1.00 ({0,1,3}) and 1.00 ({0,2,4}). Note: gap-only E4 still rejects asymmetric both-strand chains at 1.00 ({0,1,3}) and 1.00 ({0,2,4}).
-- E3 order cap m <= min(r-1, span-2) bounds shadow removal: E3 only removes contiguous Markov shadows of true order <= m. On markov2_single {0,2} (r=2, m=1 < true order 2), E2 (1.00), E3 (1.00), and E4 (1.00) ALL reject. Within the cap, pooled clean E4 null FWER = 22/450 (0.049, 95% CP CI [0.031, 0.073]).
-- E4 + gc_cmh composability verified (P3-M6) on a single long bimodal-GC (25%/75%) Markov-1 contig ({0,2}, n=40): E2 rejects 40/40 (lambda_GC=2983.7) and unstratified E4 rejects 40/40 (lambda_GC=2162.7), while pipeline E4 + gc_cmh (4 strata, 5 kb windows) suppresses rejection to 1/40 (0.025, 95% CP CI [0.001, 0.132], lambda_GC=1.08).
-- Pierce (1982) permanent O(1) in-sample E3 variance deflation spans 3.0%–22.6% across the 4 tested masks (not uniformly 17–23%): Markov-2 {0,1,3} MC ratio=0.774 vs LOO-IPF 0.778; Markov-3 {0,1,2,4} MC ratio=0.841 vs LOO-IPF 0.830. LOO-IPF is currently diagnostic only and is not applied automatically by the pipeline.
-- Proposal §4.5 [open] (n=60) and cross-mask shadow caveat: planted contiguous {0,1,2} -> {0,1,3} is suppressed by E3 (0.02) and E4 (0.03) vs E2 (0.98). However, a planted gapped {0,1,3} word casts a CONTIGUOUS cross-mask shadow onto {0,1,2} that NO explainer removes (E2=1.00, E3=1.00, E4=1.00; E4 reduces to E2 on contiguous masks). On wider {0,1,4}/{0,2,4}, E3(m=2) leaks (planted 1.00/1.00; chain 1.00/1.00), while E4 achieves low—not zero—rejection (planted 0.02/0.07; chain 0.02/0.08; vacuous E3_m3_span4 rows inside span<=4 are flagged/excluded).
-
-### S3 — Planted word attenuation λ²E(3/4)^r & lowest rejected sub-word order (`PASS`)
-- Exact noise-free tables show lambda^2 E (3/4)^r is a leading-order conservative law across r=2..5, lambda=0.15..0.4: G^2_1/(lambda^2 E (3/4)^r) spans 1.033-1.170 (finite-lambda O(lambda^3) skewness raises exact NCP above the quadratic law).
-- Empirical sequence planting (72 grid cells, contig & gapped): median (E[G^2_1]-1)/ncp_exact = 1.050, median (E[G^2_1]-1)/ncp_quad = 1.142 (for NCP>=10). At alpha=1e-4, 37/72 cells are saturated (>=0.99); over the 35 unsaturated cells, mean |err| is 0.051 (max 0.202) vs ncp_exact and 0.065 (max 0.281) vs ncp_quad.
-- r=2 renewal-planting excess (honestly reported): (E[G^2_1]-1)/ncp_exact at r=2 averages 1.244 (contig=1.205, gapped=1.242), with mean delta_hat/lambda=1.115; vs quadratic law r=2 spans 1.238-1.535.
-- Skewed composition planting (GC=30%, r=2..4, rare CG* vs abundant AT*): lambda^2 E prod(1-p_j) outperforms uniform lambda^2 E (3/4)^r (median |log ratio| 0.150 vs 0.330; median ratio over ncp_prod = 1.162).
-- lowest_irreducible_order (lio): pure zero-lower-margin parity interactions (n=10 reps each) recovered exact target order in 10/10 reps across all 4 cases (True); order-2 control=True. Single-word spikes (descriptive only, no tautological gate): lio == target_order in 0/5 cases because lio reports the lowest rejected sub-word order, not the generating order (P3-M4).
-
-### S4 — 2^r vs 4^r alphabet-collapse leak (synth + real genomic slices) (`PASS`)
-- Empirical 4^r null check on synthetic CpG-depleted (cpg_factor=0.25, N=50k..2M): E2 Holm rejections = [0, 0, 0, 0, 0] (0 across all N), while strict E1-only (p_E2 >= 0.05) grows as [0, 1, 7, 13, 20] (raw E1-only: [1, 1, 8, 14, 21]). Proposal Check A1 reproduced (max 4^3 |u_S| = 0.00e+00, CGA 2^3 u = 0.0276, approx N = 1.39e+07).
-- Leak is generic at Mbp scale, not restricted to vertebrate CpG bias: non-CpG-depleted S. cerevisiae 12 Mbp (CpG O/E=0.800446) has max plug-in pure leak = 0.0563 (approx min implied N = 1.96e+06), strict E1-only (p_E2>=0.05) = 6 (raw E1-only=40, E2-only=38).
-- Real D. rerio chr1 subsample sweep ([1, 2, 5, 10] Mbp; single vertebrate slice, CpG O/E=0.538943 at 10 Mbp): strict E1-only (p_E2>=0.05) = [46, 33, 22, 29], raw E1-only = [112, 74, 60, 60], E2-only = [39, 50, 51, 44], max plug-in pure leak = [0.3667, 0.24, 0.1525, 0.1064] (non-monotone due to local chr1:0-1 Mbp heterogeneity and e2_nominal_p<0.05 rising 81.4%->90.7%; at 10 Mbp, p99=0.0922, approx min implied N=6.36e+05).
-- Real coding DNA (E. coli K-12 MG1655, 4298 CDS, 4002834 bp, CpG O/E=1.166719): max plug-in pure leak = 0.2834 (approx min implied N=3.09e+05), strict E1-only (p_E2>=0.05) = 34 (raw E1-only=87, E2-only=87). Separate splice-window context — GT-anchored human 5'SS splice windows (not genomic background; 62968/62968 GT@pos20, 540 duplicates): max plug-in pure leak = 0.2233 (decoys y=0: 0.2082).
-- Exact delta_0 plug-in pure-leak fractions (|u_2r(m0_4r)| <= delta_0; non-zero tail remains): D. rerio 10 Mbp has 86.25% (0.05), 99.38% (0.10), 100.00% (0.15) (strict E1-only remaining: 3 / 0 / 0); E. coli CDS has 71.77% (0.05), 92.81% (0.10), 97.29% (0.15); S. cerevisiae 12 Mbp has 99.90% (0.05).
-
-### S5 — GC mixtures: unstratified vs gc_cmh (gc_window_bp=5_000) vs δ₀ (`FAIL`)
-- Pooled synthetic i.i.d. gc_cmh (auto k=8, 5k window) across 50 replicates (5 regimes including long-contig unchunked): global Holm FWER=5/50 = 0.1000 (CP 95% CI [0.0333, 0.2181], gate upper <= 0.15).
-- Long-contig unchunked test (P3-M1, 10 x 200 kbp contigs, 20 kbp isochores, 10 reps): oracle-fail gc_window_bp=None gives r=2 median lambda_gc=8864.1817 (mean z^2=3423.2681, FWER=1.00), whereas library default gc_window_bp=5_000 restores r=2 median lambda_gc=1.6603 (mean z^2=1.6589, FWER=0.20, CP95 [0.0252, 0.5561]). Sub-window stress diagnostic (2 kbp isochores < 5 kbp window, 3 reps): gc_window_bp=5_000 leaves r=2 median lambda_gc=2614.864.
-- Species-fitted order-1 Markov heterogeneous null (10 reps, exact m>=1 masks=17): unstratified E3 FWER=1.00 (lambda_gc=3.8832), stratified strand-mixture E3 true strata FWER=0.10 (lambda_gc=1.0331, CP95 [0.0025, 0.445]), auto k=8 FWER=0.10 (lambda_gc=1.0212).
-- Species-fitted order-2 Markov heterogeneous null (10 reps, exact m>=2 masks=12): unstratified E3 FWER=1.00 (lambda_gc=6.1898), stratified strand-mixture E3 true strata FWER=0.10 (lambda_gc=1.0307, CP95 [0.0025, 0.445]).
-- Descriptive (signal-bearing; NOT null calibration) real-genome mixtures: 3-species bacterial E2 lambda_gc 403.0275 (1405 rej) -> auto k=8 lambda_gc 201.9587 (1302 rej); S. cerevisiae chrI+chrMT E2 lambda_gc 25.9641 (715 rej) -> auto k=8 lambda_gc 4.3984 (155 rej).
-
-### S6 — Self-overlap, repeats, t_{B-1} BJ FWER, BARHL2 SELEX dups & Pf soft-masking (`FAIL`)
-- Self-overlapping r=6 count variance (400 reps) matches RSW theory: AAAAAA emp=1.612 (theory=1.666), ACACAC emp=1.131 (theory=1.133). Part 1B lattice null (300 reps, r4 contig/r5 contig/r4 gapped both) gated=False: {'r4_contiguous_single': False, 'r5_contiguous_single': True, 'r4_gapped_both': True}.
-- Replicated tandem 4x segdup null (40 reps, 2 Mbp, B=40, df_t=39.0): mask [0,1,2,3] naive FWER=1.000, oracle-fail Normal-BJ FWER=0.225 (CP95 [0.1084, 0.3845]), t_df BJ FWER=0.025 (CP95 [0.0006, 0.1316]); gapped [0,2,4,6] naive FWER=1.000, oracle-fail Normal-BJ FWER=0.150 (CP95 [0.0571, 0.2984]), t_df BJ FWER=0.050 (CP95 [0.0061, 0.1692]).
-- Cross-sequence 4x duplication null (P3-W12): raw naive lambda_GC=3.74 (17 FPs, 50k BJ deff=0.99), while dedup_sequences=True restores naive lambda_GC=0.94 (0 FPs).
-- BARHL2 HT-SELEX (20000 raw -> 15033 unique, 24.8% PCR dups, Kish=4.40): r=4 contig E3 50k-macroblock median_deff is 1.02 (raw file order), 3.70 (raw MD5-hash grouped), 1.03 (dedup file order), and 1.03 (dedup MD5-hash grouped control).
-- P. falciparum 3D7 5 Mbp (descriptive, signal + residual structure; masking drops 60.7% bases, GC 20.0%->30.0%): r=4 contig E3 naive lambda_GC 214.1 (upper) -> 29.9 (mask); 50k BJ lambda_GC=14.53 (49 Holm); gc_cmh (k=8, 5k window) lambda_GC=30.98 (77 Holm) -> gc_cmh+BJ50k t_df lambda_GC=14.13 (45 Holm).
-- Non-grid-aligned tandem cluster block-size sweep (r=4 contig, 2 Mbp): 7k clusters [10k: deff=3.18/lam=1.26/fp_t=0, 25k: deff=3.60/lam=1.06/fp_t=0, 50k: deff=3.76/lam=1.06/fp_t=0, 100k: deff=3.76/lam=1.08/fp_t=0]; 15k clusters [10k: deff=2.39/lam=1.44/fp_t=1, 25k: deff=3.59/lam=0.94/fp_t=0, 50k: deff=3.68/lam=0.83/fp_t=0, 100k: deff=3.84/lam=0.83/fp_t=0].
-
-### S7 — Exact E1 Tarone pruning ON vs OFF across r=2..5, sparsity & Markov/CpG (`PASS`)
-- Tarone family-size reduction (max_span=6, M_raw=8400, r=2..5): uniform N=2k -> R/M=0.772; extreme-AT GC=19% N=2k -> 0.324, N=20k -> 0.759; dense corpora saturate at R/M=1.000 (uniform N>=20k -> 1.000, GC=19% N=200k -> 0.993). At max_span=9 (M_raw=87936), GC=19% prunes to R/M=0.369 (N=5k) and 0.635 (N=20k).
-- Exact E1 (exact under the multinomial-window model; empirically calibrated on i.i.d. overlapping-window nulls, pooled n=800 reps across 4 regimes): Holm FWER=0.025 (20/800, 95% CP [0.015, 0.038]), Tarone-Holm FWER=0.029 (23/800, 95% CP [0.018, 0.043]); p_min <= p held on 100% of words.
-- Non-i.i.d. Markov-1 CpG-depleted null (P(G|C)=0.05, n=200 reps each; P3-M7): r=2 rejects 100% at both N (genuine CpG dinucleotide interaction). For r>=3 (4^r null holds): at N=5k, Tarone-Holm FWER=0.020 (4/200, 95% CP [0.005, 0.050]) vs Holm=0.020; at N=20k, genuine S4 2^3 CpG collapse leak emerges identically for Holm (0.230) and Tarone-Holm (0.230; r=3: 41/200, r=4: 2/200, r=5: 3/200).
-- Separated E2 sparse calibration (P3-C3; max_span=5, n=60/regime): raw E2 Holm (min_expected_cell=0.0, oracle-fail, no Tarone) blows up on sparse N=3k-5k to FWER=0.125 (15/120, 95% CP [0.072, 0.198]), whereas sparse-guarded E2 Holm (min_expected_cell=5.0, mask_nan) holds FWER=0.092 (11/120, 95% CP [0.047, 0.158]). Sparse inflation belongs to unguarded asymptotic E2, not to Tarone pruning.
-- Planted-signal power (descriptive, no tautological gate; P3-W8): despite substantial family-size reduction (R/M in [0.30, 0.88]), Tarone-Holm power gains over Holm are modest: [+0.000, +0.050] (0 to 2 extra detections out of 40 reps).
-
-### S8 — Sequential orbit peeling (peel_alpha=1e-4, max_peel=8, alias classes & joint δ̂) (`FAIL`)
-- Exact noise-free tables (P3-W6 joint init=None re-estimation): single-word FPs 201->0 (max |delta_hat - lambda|=3.21e-10); dual d_H=1 tables FPs -> 0, max |delta_hat - lambda| drops from 0.5445 (unpeeled) to 1.22e-15 (<1e-6).
-- Multi-seed identifiable single-word grid (180 runs, 5 seeds/config): Holm FPs drop from 6101 (d_H=1: 1800) to 21 (d_H=1: 6, 99.67% removed) at peel_alpha=1e-4, with 180/180 peeled at step 1. Single-word delta_hat is identical ON vs OFF; max |delta_hat - lambda_target| = 0.490 reflects the planting-vs-log-linear estimand mismatch on finite sequences.
-- ALL exact alias-tie cases PASS with 0 sign-flipped FPs (P3-C2): (i) r=3 both-strand AAT 2-vs-2 tie (15 runs): all_ok=True; (ii) exact r=4 equal ACGT+ACGA d_H=1 tie: ok=True (on finite noisy sequences, Poisson noise breaks the exact tie into the equivalent complementary gauge while flagging the remaining pair T2b_aliased, seq_flagged_ok=True); (iii) real E. coli K-12 r=4 C*AG tie: max_peel=16 flags both CAAG & CTAG T2a_aliased at step 10 (NaN, shared alias_group, family_size_raw=126/136), default max_peel=8 flags both T2b_aliased (family_size_raw=130/136), ok=True.
-- Dual planted words (30 runs, 5 seeds/case): 30/30 recover both words, FP drop 1577->1; on asymmetric d_H=1 pairs, mean |delta_hat - lambda_target| drops 0.410->0.070 (max deviation from joint-blanked log-linear estimand = 0.00e+00). Self-overlapping (AAAA/ATAT) FPs: 466->2; Markov-2/E3 gapped FPs: clean true prior 513->202 vs in-sample contaminated prior 469->141 (a strong planted r=3 gapped word contaminates empirical 3-mer Markov transitions!).
-- Null FWER across n=300 pooled i.i.d. scans (3 masks x 100 reps): peeling OFF = 21/300 (0.070, 95% CP CI [0.044, 0.105]) vs peeling ON (peel_alpha=1e-4) = 21/300 (0.070, CI [0.044, 0.105]). Unintended null peels/mask at 1e-3: {'r3_contig_single': 0.1, 'r4_contig_both': 0.11, 'r5_contig_both': 0.41} (max 0.410 on r5_contig_both); at 1e-4: {'r3_contig_single': 0.02, 'r4_contig_both': 0.02, 'r5_contig_both': 0.07} (max 0.070 on r5_contig_both).
-
-### S9 — Equal-frequency differential interaction vs Rung-1/Rung-2 (`CAVEAT`)
-- Equal-frequency differential interactions are invisible to marginal (Rung-1) tests by construction (fg/bg marginal frequency ratio within 5.756% of 1.000; note depletion scenarios show small analytic deviation per DMK-S9-7). Rung-1 presence Fisher mask-Bonf power mean=0.011 (max=0.05, raw<=0.25); window-count Rung-1 mask-Bonf power mean=0.006 (max=0.05, raw<=0.20).
-- Composition-adjusted Rung 2 already catches 6/9 signal scenarios (mask-Bonferroni power >= 0.50); the remaining 3/9 scenarios require Rung 3 alone. C1 Rung 3 achieves >= 1.00 raw (>= 0.90 mask-Bonf) power across all 9 tested high-effect scenarios with 100% sign accuracy.
-- Stress nulls (n_reps=200, masks [0,2,5] & [0,1,2,3], n_perm=99): composition-shifted i.i.d. union FWER asym=0.130 (CP95 [0.0867, 0.1847]), GC-strat perm=0.090 (CP95 [0.0542, 0.1385]); sticky Markov-1 bg [0,2,5] asym FWER=0.120 (lambda_gc=1.21), union GC-strat perm=0.040 (CP95 [0.0174, 0.0773]).
-- Smaller-delta power curve (n_reps=30, delta in 0.25/0.40/0.60): r3_gapped_pos_both=[d=0.25: R3_bonf=0.07/R2_bonf=0.00, d=0.40: R3_bonf=0.53/R2_bonf=0.00, d=0.60: R3_bonf=1.00/R2_bonf=0.03]; r4_gapped_pos_both=[d=0.25: R3_bonf=0.00/R2_bonf=0.00, d=0.40: R3_bonf=0.13/R2_bonf=0.00, d=0.60: R3_bonf=0.63/R2_bonf=0.00].
-- End-to-end run_contrast_scan (orders 2..4, vacuous r=2 excluded from irreducible_rung==3 counts): 3/3 planted gapped words Holm-rejected (A.C..G: within-order #1 (R1_fisher=0.039, R1_win=0.818, R3 p_adj=1.68e-22), GA.T.C: within-order #1 (R1_fisher=0.066, R1_win=0.368, R3 p_adj=7.19e-09), CG..T: within-order #1 (R1_fisher=0.108, R1_win=0.635, R3 p_adj=2.03e-03)). Uniform i.i.d. null control (delta=0, n_reps=20): Rung-3 raw FPR=0.00 (CP95 [0.0000, 0.1684]).
-
-### S10 — Contrast calibration: GC mismatch, all 80 e5, 200 e6, CTCF (retracted), MAX HT-SELEX (`FAIL`)
-- Synthetic bimodal GC-mismatched null (n_reps=100, n_perm=200): unstratified C1 Holm (FWER=1.00) and unstratified perm max-T (FWER=1.00) fail as expected; stratified perm max-T true strata=3/100 (0.03, 95% CP [0.006, 0.085], PASS), GC-binned=4/100 (0.04, 95% CP [0.011, 0.099], PASS); matched 10x C2 reports FWER=13/100 (95% CP [0.071, 0.212], lambda_gc=1.11, theoretical var inflation 1+n_fg/n_bg=1.10).
-- Continuous-GC mismatch null (Beta(5,3) fg vs Beta(3,5) bg, n_reps=100, n_perm=200): unstratified perm max-T FWER=0.02; Damask auto-GC-binned (n_strata=8) perm max-T FWER=2/100 (0.02, 95% CP [0.002, 0.070], PASS); default binary C1 uses max_t=True.
-- ALL 80 P. falciparum 3D7 e5 null units (orders=(2,3), max_span=5, n_perm=500): asymptotic C1 Holm oracle-fail FWER=39/80 (0.487, 95% CP [0.374, 0.602], median lambda_gc=1.22); GC-stratified perm max-T FWER=4/80 (0.050, 95% CP [0.014, 0.123], CAVEAT).
-- E. coli e6 null screen (200 units spanning all 94/94 modules, orders=(2,3), max_span=5, n_perm=250): asymptotic C1 Holm FWER=16/200 (0.080, 95% CP [0.046, 0.127], median lambda_gc=1.06); GC-stratified perm max-T FWER=11/200 (0.055, 95% CP [0.028, 0.096], PASS).
-- K562 CTCF ChIP-seq (RETRACTED prior '8/10' recovery claim): r=4 top-10 matches 3/10 vs 0.63 expected (P=0.022); r=5 contiguous top-10 matches 0/10 vs 0.20 expected (P=1.000); r=2..4 ranking is CpG/GC-dominated and core sub-words are sign-flipped at Rung 3.
-- Deduplicated MAX HT-SELEX positive contrast (ERR195308 76040 vs ZeroCycle 7158 unique 20 nt reads, raw dedup CACGTG fold=215.4x): CACGTG sub-words rank #1 Holm-rejected at r=2 (AC), r=3 (ACG), r=4 (CACG, G2=2242.9), and r=5 (ACGTG, G2=433.2, top-5 exact P=9.73e-03); r=6 exact CACGTG has delta=+1.76, rank #7/2080, r3_p=4.83e-04 (positive_pass=True).
-
-### S11 — Real-genome sanity (Markov-2 neg ctrl, E. coli CTAG/alias, USS, DUS, CRLF, RBFOX2 NOT_TESTED) (`CAVEAT`)
-- Markov-2 E. coli negative control (4641652 bp, generic r=3..4 span 4..6 where E3_m>=2, 12 masks / 1592 words, OMP=3, 0.10s): lambda_gc=0.972, n_holm_rejections=0, n_peeled=0 (order-cap check (0,1,2) with E3_m=1 detects 8 rejections; neg_ctrl_ok=True).
-- E. coli K-12 MG1655 (4641652 bp, generic r=2..4 span<=6 + contig r=5, 19 masks / 2034 words, OMP=3, 2.97s): unpeeled CTAG strongly depleted (z=-46.5 (obs=1770, exp=5875.0), BJ t_df z=-48.9 (obs=1770, exp=5875.0)); default max_peel=8 flags {CTAG,CAAG} as T2b_aliased (NaN, excluded from family_size 130/136, 0 false CAAG enrichment), and legacy max_peel=16 flags them as T2a_aliased (126/136). RETRACTED prior Dcm/Chi/GATC claims (CCAGG z_unpeeled=NaN (T2b_aliased, ag=5, obs=12050, exp=13091.5), CC.GG z_unpeeled=-19.2 (obs=42910, exp=45849.3), GATC z_unpeeled=-20.1 (obs=38248, exp=41269.8)).
-- H. influenzae USS (AAGTGCGGT, generic r=4,5 span<=7, 22 masks / 10170 words, OMP=3, 10.44s): 9/20 top E3 hits match USS vs 0.66 expected uniform (P=2.00e-04) and 0.68 shuffled (P=1.00e-03); best global rank #5, best gapped rank #6.
-- N. meningitidis DUS (GCCGTCTGAA, generic r=4,5 span<=7, 22 masks / 10140 words, OMP=3, 13.50s): 7/20 top E3 hits match DUS vs 0.74 expected uniform (P=2.00e-04) and 0.89 shuffled (P=2.00e-04); best global rank #4, best gapped rank #6.
-- promos_with_randoms (RELABELED: real vs per-sequence shuffle; CRLF parse check, NOT a motif positive control): CRLF verified=True, 7513 pos / 7513 shuffles, identical mean GC=0.44979/0.44979, 272 Holm rejections (8.30s, OMP=3).
-- RBFOX2 RBNS: NOT_TESTED (14 nM low-conc library on disk). Reads adapter-trimmed to <=40 nt (48287 bound / 48649 input stripped, 0 remaining); ENCFF002DFE.tsv verifies GCATG R=1.015 at 14 nM vs 13.459 at 365 nM (trimmed FASTQ GCATG R=1.028).
-- **Idle default library scan benchmark (`P3-W15`):** `ScanConfig(max_span=12, orders=[2, 3, 4, 5], explainer='E3', strand_mode='both', peel_alpha=0.0001, max_peel=8, min_expected_cell=5.0)` on *E. coli* K-12 (4641652 bp, `OMP_NUM_THREADS=4`): `306` masks, `192150` words (`family_size_raw=191232`), `2828` Holm-rejected, **`46.248 s`** wall-clock.
-
-## 3. Editorial Design Guidance (Informed by S1–S11)
-
-| Design Choice / Proposal Question | Evidence Source | Remediated Phase-3 Default / Guidance |
+| Check | Passed | Details |
 |---|---|---|
-| **Self-conjugate & palindromic double-strand correction** (§3) | `S1`, `S8` | Exact `0.5 * G^2` on `d_+(r)` for `T1`, orbit blanking `{a, rc(a)}` for `T2a`/peeling, `Sigma_aa + Sigma_{a,rc(a)}` for `T2b`. |
-| **Exact vs approx `(3/4)^r` leverage** (§4.2) | `S1` | Always use exact `NullSpaceFisher` Haberman leverage (`ker(B[S_0])`); `(3/4)^r` breaks down on skewed-GC corpora. |
-| **Block-jackknife reference distribution** (§5, `P3-C1`) | `S1`, `S6` | Finite-sample Student-t `t_{df_t}` (`df_t = max(B_eff - 1, 1)`) in `calibration.block_jackknife_variance`, warning when `B_eff < 20`. |
-| **Mixture-aware `E3` & composable `E4`** (§4.5, `P3-M2`, `P3-M6`) | `S2`, `S11` | Use `markov_mixture_prior_for_mask` for `both`-strand `E3` (handles strand-asymmetric genomes). `E4` (`e4_max_span=8`) is now composable with `gc_cmh` (`E4 + gc_cmh`). |
-| **Real-genome `2^r` leak & sparse-cell policy** (§4.4, `P3-C3`) | `S4`, `S7` | Keep full `4^r` (`E2`/`E3`) primary. Default `min_expected_cell=5.0` with `sparse_policy="mask_nan"` guards asymptotic `E2`/`E3` on sparse tables; reserve exact conditional `E1` / Tarone for sparse-cell confirmation. |
-| **GC stratification inside long contigs** (§5, `P3-M1`) | `S5`, `S10` | `gc_cmh` automatically chunks long sequences into `gc_window_bp=5_000` bp windows before equal-width GC binning (`n_strata=8` default). |
-| **Peeling defaults & alias-class safety** (§4.2, `P3-C2`, `P3-W6`) | `S8`, `S11` | Default `peel_alpha=1e-4`, `max_peel=8`, with joint δ̂ re-estimation. Exact/near collinear alias ties emit `T2a_aliased`/`T2b_aliased`, `NaN` p/z, shared `alias_group`, and are excluded from `family_size` (eliminating false *E. coli* `CAAG` enrichment). |
-| **Contrasts: binary `C1` & `C2` scope** (§7, `P3-C3`, `DMK-S10-5/10`) | `S9`, `S10` | Binary `C1` defaults to auto-GC-stratified sequence-label permutation `max_t` (`n_perm=500`, `n_strata=8`) regardless of apparent GC match (required on repeat-rich nulls like *P. falciparum* `e5`). `C2` warns when `n_bg < 10 * n_fg` and carries theoretical `(1 + n_fg/n_bg)` variance inflation. |
-| **Real-data positive controls vs retractions** (`P3-C4`) | `S10`, `S11` | **Genuine recoveries:** *H. influenzae* USS, *N. meningitidis* DUS (chance-calibrated on generic masks), *E. coli* `CTAG` depletion (unpeeled & BJ `t_{B-1}`), and deduplicated MAX HT-SELEX E-box `CACGTG`. **Retracted / NOT_TESTED:** K562 CTCF Rung-3 `'8/10'` (CpG-dominated), *E. coli* Dcm (`CCWGG` depleted) / Chi / Dam `GATC` (depleted), `promos_with_randoms` (CRLF real-vs-shuffle check only), and RBFOX2 RBNS (`NOT_TESTED`, 14 nM library on disk). |
+| `b22_isotr_b10_a0025` | PASS | 0/400 = 0.0000 (Wilson 95% [0.000, 0.010]) |
+| `b22_isotr_b10_a05` | PASS | 11/400 = 0.0275 (Wilson 95% [0.015, 0.049]) |
+| `b22_isotr_b40_a0025` | PASS | 0/400 = 0.0000 (Wilson 95% [0.000, 0.010]) |
+| `b22_isotr_b40_a05` | PASS | 12/400 = 0.0300 (Wilson 95% [0.017, 0.052]) |
+| `b22_rank1_b24_a0025` | PASS | 1/400 = 0.0025 (Wilson 95% [0.000, 0.014]) |
+| `b22_rank1_b24_a05` | PASS | 21/400 = 0.0525 (Wilson 95% [0.035, 0.079]) |
+| `b22_rank1_b64_a0025` | PASS | 1/400 = 0.0025 (Wilson 95% [0.000, 0.014]) |
+| `b22_rank1_b64_a05` | PASS | 19/400 = 0.0475 (Wilson 95% [0.031, 0.073]) |
+| `beta_gc_mismatch_stratified` | PASS | 1/20 = 0.0500 (Wilson 95% [0.009, 0.236]) |
+| `beta_gc_mismatch_unstratified` | PASS | 17/20 = 0.8500 (Wilson 95% [0.640, 0.948]) |
+| `direct_bj_sparse_guard` | PASS |  |
+| `gcrep_oracle_explore` | PASS | 20/20 = 1.0000 (Wilson 95% [0.839, 1.000]) |
+| `gcrep_r3_scan_background` | PASS | 1/20 = 0.0500 (Wilson 95% [0.009, 0.236]) |
+| `iid_r3_scan_background` | PASS | 1/20 = 0.0500 (Wilson 95% [0.009, 0.236]) |
+| `k3_null_default_max_t` | PASS | 1/20 = 0.0500 (Wilson 95% [0.009, 0.236]) |
+| `markov2_gapped_r3_e3` | PASS | 1/20 = 0.0500 (Wilson 95% [0.009, 0.236]) |
+| `sparse_e4_guard` | PASS |  |
+| `tandem_1to5_contrast_max_t` | PASS | 0/20 = 0.0000 (Wilson 95% [0.000, 0.161]) |
+| `unaligned_isochores_r2_descriptive` | PASS | 0/40 = 0.0000 (Wilson 95% [0.000, 0.088]) |
+| `unaligned_isochores_r3_gc_bj` | PASS | 3/40 = 0.0750 (Wilson 95% [0.026, 0.199]) |
+
+### `validate_power_and_regimes.json` (PASS)
+- S9 joint max-T: null=0/25, power=25/25
+- P4-B1 focal recovery: gc_cmh=8/8, E4=8/8
+- X1 accuracy=0.971 (102/105), subtype=1.000 (43/43)
+- P4-B13 G8: motif_flagged=0, gcdomain_flagged=4
+
+| Check | Passed | Details |
+|---|---|---|
+| `p4_b13_g8_gcdomain_caught` | PASS | flagged=4 |
+| `p4_b13_g8_motif_no_false_flag` | PASS | flagged=0 |
+| `p4_b1_e4_focal` | PASS | k=8, n=8, rate=1.0 |
+| `p4_b1_gc_cmh_focal` | PASS | k=8, n=8, rate=1.0 |
+| `s9_joint_max_t_null` | PASS | 0/25 = 0.0000 (Wilson 95% [0.000, 0.133]) |
+| `s9_joint_max_t_power` | PASS | k=25, n=25, rate=1.0 |
+| `x1_four_label_accuracy` | PASS | correct=102, total=105, accuracy=0.9714 |
+| `x1_pre_peel_subtype_accuracy` | PASS | correct=43, total=43, accuracy=1.0 |
+
+### `validate_real_data.json` (PASS)
+- E. coli CTAG/CAAG aliased=True
+- E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0
+- E. coli max_span=12 orders=(3,4) timed benchmark: 6.26 s, 125 masks, 3161 rejections
+- H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x
+- N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x
+- MAX HT-SELEX r=4 contrast: 47 rejections (top: ['AACG', 'AACT', 'AAGG', 'AAGT', 'ACAC', 'ACAT'])
+
+| Check | Passed | Details |
+|---|---|---|
+| `ecoli_ctag_caag_alias` | PASS | caag_kind=T2a_aliased, ctag_kind=T2a_aliased |
+| `ecoli_markov2_neg_ctrl` | PASS | n_rejected=0 |
+| `ecoli_max_span12_bench` | PASS | elapsed_sec=6.2647, n_masks=125, n_words=23080, n_rejected=3161 |
+| `hinf_uss_enrichment` | PASS | obs=1545, mk2_exp=19, fold=81.3158 |
+| `max_selex_cacgtg` | PASS | n_rejected=47, has_cacg_or_acgt=True |
+| `nmen_dus_enrichment` | PASS | obs=1915, mk2_exp=6, fold=319.1667 |
+

@@ -376,6 +376,54 @@ def block_jackknife_variance(
 # ---------------------------------------------------------------------------
 # 2. Wishart-Safe Rao-Scott Scaling for T1
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 3. Wishart-safe Rao–Scott + studentized Rademacher wild bootstrap (P4-B22)
+# ---------------------------------------------------------------------------
+def _studentized_rademacher_wb_p(
+    z_c: np.ndarray,
+    weights: np.ndarray,
+    q_obs: float,
+    *,
+    n_boot: int = 1999,
+    seed: int = 0,
+) -> float:
+    """Studentized Rademacher wild bootstrap p-value for omnibus ``Q = ||U||^2``.
+
+    Solves ``P4-B22``: holds nominal level at both ``alpha=0.05`` and ``0.0025``
+    under rank-1 dominant-direction overdispersion (unlike 2nd-order Rao-Scott
+    ``F`` which inflates ~6x in the deep tail) while staying conservative under
+    isotropic overdispersion. Use for effective block df ``nu >= 16.0`` (fall
+    back to 2nd-order ``F(df_eff, df_eff * nu)`` for smaller ``nu``).
+    """
+    if not math.isfinite(q_obs):
+        return 0.0 if q_obs == math.inf else float("nan")
+    _, n_blk = z_c.shape
+    sum_w2 = float(np.dot(weights, weights))
+    denom = 1.0 - sum_w2
+    if denom <= _BLOCK_WEIGHT_TOL or n_blk < 2:
+        return float("nan")
+    c_w = 1.0 / denom
+    tr_raw = float(np.sum(z_c * z_c))
+    tr_k = c_w * tr_raw
+    if not math.isfinite(tr_k) or tr_k <= 0.0:
+        return 1.0
+
+    rng = np.random.default_rng(seed)
+    r_mat = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=(n_blk, int(n_boot)))
+    u_star = z_c @ r_mat
+    q_star = c_w * np.sum(u_star * u_star, axis=0)
+    s_w = (z_c * weights[None, :]) @ r_mat
+    cross = np.sum(s_w * u_star, axis=0)
+    tr_k_star = c_w * np.maximum(
+        tr_raw - 2.0 * cross + sum_w2 * np.sum(u_star * u_star, axis=0),
+        1e-30,
+    )
+    t_obs = float(q_obs) / tr_k
+    t_star = q_star / tr_k_star
+    ge = int(np.count_nonzero(t_star >= t_obs))
+    return float((ge + 1.0) / (int(n_boot) + 1.0))
+
+
 def rao_scott_scale_t1(
     t1_res: MaskTestResult,
     table: MaskCountTable,
@@ -460,7 +508,11 @@ def rao_scott_scale_t1(
         tr_l2 = max(tr_l2_raw, tr_l2_floor)
         c = tr_l2 / tr_m
         df_eff = (tr_m * tr_m) / tr_l2
-        p_val = float(sp_stats.f.sf(max(0.0, t1_res.g2 / c) / df_eff, df_eff, df_eff * nu))
+        if nu >= 16.0:
+            z_wb = (z_mat / math.sqrt(2.0)) if is_pal_both else z_mat
+            p_val = _studentized_rademacher_wb_p(z_wb, weights, float(t1_res.g2))
+        else:
+            p_val = float(sp_stats.f.sf(max(0.0, t1_res.g2 / c) / df_eff, df_eff, df_eff * nu))
 
     if not math.isfinite(c) or c <= 0.0 or not math.isfinite(df_eff) or df_eff <= 0.0:
         return MaskTestResult(
@@ -1005,13 +1057,16 @@ def stratified_cmh_core(
                         )
                         rs_scale = tr_l2 / tr_k
                         df_eff = (tr_k * tr_k) / tr_l2
-                        p_mask = float(
-                            sp_stats.f.sf(
-                                max(0.0, q_cmh / rs_scale) / df_eff,
-                                df_eff,
-                                df_eff * nu,
+                        if nu >= 16.0:
+                            p_mask = _studentized_rademacher_wb_p(z_c, w_b, float(q_cmh))
+                        else:
+                            p_mask = float(
+                                sp_stats.f.sf(
+                                    max(0.0, q_cmh / rs_scale) / df_eff,
+                                    df_eff,
+                                    df_eff * nu,
+                                )
                             )
-                        )
 
                 # Unified GC-stratified block jackknife word t-stats (fixes P4-B6).
                 r_blk_c = b0 @ u_c  # (n_cells, n_blk)
