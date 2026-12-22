@@ -19,25 +19,24 @@
 | — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
-| 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check before Phase 4B ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (single auditor) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `IN REMEDIATION` — target: fresh `Gemini Neon (High)` audit after fixes + `CS1`–`CS5` |
-| 2 (Interim, advisory) | 2026-12-22 | Re-check of `P4-*` fixes and Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..5`) | 2 (`P4R-6..7`) | 0 | `OPEN` — conditional go: `P4R-1`, `P4R-2` and the plan rewrite before 4B; `P4R-3..5` before case studies |
+| 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `IN REMEDIATION` — fixes + `CS1`–`CS5` at `bba6df9`; pending Pass 8 `Gemini Neon (High)` audit |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
 
 ---
 
-## Interim Audit Pass 2 Steers (`P4R-*`, Opus 5.6, Phase 4B readiness)
+## Interim Audit Pass 2 Steers (`P4R-*`, Opus 5.6, Pre-Phase-4B Re-Check)
 
-> **Advisory notice:** Evidence and fixes are in [`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md). Promotion or waiver is O.J.R.'s decision. `P4-B11` and `P4-B20`, marked `FIXED` in the Pass 1 table below, are reopened here.
+> **Advisory notice:** Evidence and fixes come from [`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md), auditing `33efb8d`. Formal promotion or waiver is O.J.R.'s decision. `P4-B11` and `P4-B20`, marked `FIXED` in the Pass 1 table below, were reopened here and remediated in `bf384ad`–`bba6df9` (pending Pass 8 `Gemini Neon (High)` independent audit).
 
-| ID | Severity | Summary | Needed before | Status |
+| ID | Severity | Summary | Commit(s) | Status & Evidence |
 |---|---|---|---|---|
-| `P4R-1` | `[BLOCKING]` | Spike-in has no effect at its default settings (reopens `P4-B20`) | Phase 4B | `OPEN` |
-| `P4R-2` | `[BLOCKING]` | K = 3 word contrasts reach .18–.20 when one class has repeats (reopens `P4-B11`) | Phase 4B | `OPEN` |
-| `P4R-3` | `[BLOCKING]` | Mask-level contrast max-T about .11–.12 on short sequences with repeats | Case studies | `OPEN` |
-| `P4R-4` | `[BLOCKING]` | `lsgkm` baseline leaks near-duplicates across the hold-out split | Case studies | `OPEN` |
-| `P4R-5` | `[BLOCKING]` | Validation gates too weak, and skips count as passes | Case studies | `OPEN` |
-| `P4R-6` | `[WORDING]` | 7 of 24 unseen seed streams fail; mask-level c_BF has no test | — | `OPEN` |
-| `P4R-7` | `[WORDING]` | Line-count and `FIXED` claims need correcting | — | `OPEN` |
+| `P4R-1` | `[BLOCKING]` 4B | Spike-in `n_seqs=None` selected the entire foreground pool regardless of `epsilon` (reopens `P4-B20`) | `bf384ad`, `bba6df9` | `FIXED` (default `k = max(1, pool_fg.n_seqs // 2)`; raises `ValueError` if `k >= pool_fg.n_seqs` with `abs(epsilon) > 0`; `CS4` default `n_seqs=None` transitions cleanly `False -> True` on `ACG` `eps=0..150`) |
+| `P4R-2` | `[BLOCKING]` 4B | `K >= 3` pooled `c_BF` gave `.176/.202` word FWER under single-class repeats (reopens `P4-B11`) | `bf384ad`, `de93b67` | `FIXED` (pairwise binary `C1` max-T + Bonferroni across `K(K-1)/2` pairs; `k3_tandem_1class_pairwise` `4/200 = 0.020` in `validate_nulls.json`) |
+| `P4R-3` | `[BLOCKING]` 4B-2 | Mask-level contrast max-T ~2× nominal on 160-nt 4× tandem smaller class | `de93b67` | `FIXED` (2nd-order Wishart `c_BF` tested at `.140–.190` on `n=200` and rejected; `classify_mask_regime` fails closed `behrens_fisher_flag is True -> ("uncalibrated", "none")`; also refreshes `min_effect_passed` under `joint_fwer_split`) |
+| `P4R-4` | `[BLOCKING]` 4B-2 | `lsgkm_two_sample_test` only deduped exact copies; near-duplicate families leaked `124/124` | `de93b67` | `FIXED` (adaptive k-mer Jaccard `>= 0.20` Union-Find clustering, drop mixed-class clusters, split pure clusters 50/50, `mannwhitneyu` on per-cluster mean scores; near-dup null `2/20`, `indep 1/20`; `CS1 AUC=0.914`, `CS2 AUC=0.995`) |
+| `P4R-5` | `[BLOCKING]` 4B-2 | Validation gates underpowered (`n=20/40`), skips reported `passed=True`, USS/DUS never ran `scan_background` | `de93b67` | `FIXED` (explicit `PASS`/`FAIL`/`SKIPPED`/`ERROR` status in `val_common.py`; `validate_nulls.json` `24/24` w/ `n=400/200/120`, `validate_power_and_regimes.json` `8/8`, `validate_real_data.json` `6/6` incl. USS `scan_rej=100, core=True` & DUS `scan_rej=96, core=True`) |
+| `P4R-6` | `[WORDING]` | 7/24 unseen seeds flaky on `test_pass7_*`; `N06`/`N07` survived `mut2.py` | `de93b67` | `FIXED` (multi-seed rate checks + `test_p4r6_kills_n06_mask_cbf_and_n07_pal_kappa_cbf`; `mut2.py` `16/16 KILLED`; `test_p4_diffuse_oracle_fail.py` `24/24` `SEED_OFFSET=0..23` PASSED; bare pytest `389/389` at `OMP=4` & `OMP=1`) |
+| `P4R-7` | `[WORDING]` | Log line-count claim (`~3,200+` vs `1,337` net `src/`, `calibration.py +64`) and `P4-B11`/`P4-B20` status | `bf384ad` | `FIXED` (corrected below against `git diff --numstat 0f7f5bf..33efb8d -- src`; `P4-B11`/`P4-B20` marked reopened -> `P4R-2`/`P4R-1`) |
 
 ---
 
@@ -73,21 +72,6 @@
 | `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous/stale experiments, benchmark provenance, misnamed checks | `dd1f805`–`c8316f1` | `FIXED` (dead config fields removed, `run_contrast_scan` guards/E4 wired, `Beta(5,3)` vs `Beta(30,50)`, committed `max_span=12` `15.22 s` bench w/ stratified CMH peeling, `k_max=max(2,d//3)`, pre-peel subtype, Bonferroni `irreducible_rung`; Pass-7b Carbon `PASS WITH MINOR NOTES`) |
 | `P4-X1..X10` | `[SIMPLIFY]` | Four-label tree, 1 CMH core, 1-pass perm, drop C2/Meinshausen/tie guards/dead code, 3-call API, 3 validation drivers | `dd1f805`–`c8316f1` | `DONE` (corrected per `P4R-7`: **`1,337` net lines removed across `src/`** [`4,715` deleted, `3,378` added, `git diff --numstat 0f7f5bf..33efb8d -- src`]; `calibration.py` `+64` net; sandbox `11` drivers -> `3` + `val_common.py`, `-65,608` deleted lines in `47694db`; dead Rung-1 `seq_presence_counts` & stale docstrings scrubbed in `c8316f1`) |
 
----
-
-## Interim Audit Pass 2 Steers (`P4R-*`, Opus 5.6, Pre-Phase-4B Re-Check)
-
-> **Advisory notice:** IDs come from [`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md), auditing `33efb8d`. Formal promotion or waiver is O.J.R.'s decision.
-
-| ID | Severity | Summary | Commit(s) | Status & Evidence |
-|---|---|---|---|---|
-| `P4R-1` | `[BLOCKING]` 4B | Spike-in `n_seqs=None` selected the entire foreground pool regardless of `epsilon` (reopens `P4-B20`) | *P2-1* | `PENDING COMMIT` (default `k = pool_fg.n_seqs // 2`; raise `ValueError` if `k >= pool_fg.n_seqs` with `epsilon != 0`) |
-| `P4R-2` | `[BLOCKING]` 4B | `K >= 3` pooled `c_BF` gave `.176/.202` word FWER under single-class repeats (reopens `P4-B11`) | *P2-1* | `PENDING COMMIT` (pairwise binary `C1` max-T + Bonferroni across `K(K-1)/2` pairs) |
-| `P4R-3` | `[BLOCKING]` 4B-2 | Mask-level contrast max-T ~2× nominal on 160-nt 4× tandem smaller class | *P2-3* | `PENDING` (2nd-order Wishart `c_BF` tested at `.140–.185` on `n=200`; will fail closed `behrens_fisher_flag -> uncalibrated`) |
-| `P4R-4` | `[BLOCKING]` 4B-2 | `lsgkm_two_sample_test` only deduped exact copies; near-duplicate families leaked `124/124` | *P2-3* | `PENDING` (will split by $k$-mer Jaccard similarity cluster and evaluate per-cluster mean scores) |
-| `P4R-5` | `[BLOCKING]` 4B-2 | Validation gates underpowered (`n=20/40`), skips reported `passed=True`, USS/DUS never ran `scan_background` | *P2-3* | `PENDING` (upgrade cheap nulls to `n=400`, explicit `SKIPPED`/`ERROR`, run USS/DUS through `scan_background`) |
-| `P4R-6` | `[WORDING]` | 7/24 unseen seeds flaky on `test_pass7_*`; `N06`/`N07` survived `mut2.py` | *P2-3* | `PENDING` (multi-seed rate bounds + `N06`/`N07` tests + verify `16/16` mutants & `24/24` seeds) |
-| `P4R-7` | `[WORDING]` | Log line-count claim (`~3,200+` vs `1,337` net `src/`, `calibration.py +64`) and `P4-B11`/`P4-B20` status | *P2-1* | `FIXED` (corrected above against `git diff --numstat 0f7f5bf..33efb8d -- src`) |
 
 ---
 
