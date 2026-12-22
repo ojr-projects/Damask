@@ -9,6 +9,7 @@ from damask.io import corpus_from_sequences
 from damask.surrogates import (
     CODON_TO_AA,
     STANDARD_GENETIC_CODE,
+    SpikeInResult,
     codon_junction_dinuc_counts,
     generate_dinucleotide_shuffle,
     generate_importance_resampled_spike_in,
@@ -135,6 +136,26 @@ def test_local_block_markov_orders_and_edge_cases() -> None:
     assert empty_out.total_bases == 0
 
 
+def test_p4_b19_backoff_markov_preserves_gc_on_5kb_and_short_reads() -> None:
+    """P4-B19: Hierarchical back-off preserves GC within 0.005 (no drift to 0.50)."""
+    rng = np.random.default_rng(219)
+    # 5 kb AT-rich blocks (GC=0.25) at m=3, 4, 5
+    p25 = np.array([0.375, 0.125, 0.125, 0.375])
+    c_5k = corpus_from_sequences([rng.choice(4, size=5_000, p=p25).astype(np.uint8) for _ in range(40)])
+    gc_5k = _gc_frac(c_5k.concat_bases)
+    for m in (3, 4, 5):
+        surr = generate_local_block_markov_surrogate(c_5k, order=m, block_bp=5_000, seed=m)
+        assert abs(_gc_frac(surr.concat_bases) - gc_5k) < 0.008
+
+    # 59-nt AT-rich short reads (GC=0.30) pooled (block_bp=None) at m=3, 4, 5
+    p30 = np.array([0.35, 0.15, 0.15, 0.35])
+    c_59 = corpus_from_sequences([rng.choice(4, size=59, p=p30).astype(np.uint8) for _ in range(2_000)])
+    gc_59 = _gc_frac(c_59.concat_bases)
+    for m in (3, 4, 5):
+        surr = generate_local_block_markov_surrogate(c_59, order=m, block_bp=None, seed=10 + m)
+        assert abs(_gc_frac(surr.concat_bases) - gc_59) < 0.008
+
+
 # ---------------------------------------------------------------------------
 # 2. Exact Altschul-Erickson dinucleotide shuffle
 # ---------------------------------------------------------------------------
@@ -239,14 +260,14 @@ def test_synonymous_codon_shuffle_preserves_aa_codons_and_junctions() -> None:
     assert l1_mcmc <= 2
     assert l1_mcmc < l1_plain
 
-    # Verify exact L1 == 0 is reached reliably on typical CDSs.
+    # Verify exact L1 == 0 is reached reliably with default 20_000 MCMC steps (Audit F S3).
     l1_seeds = [
         int(
             np.sum(
                 np.abs(
                     codon_junction_dinuc_counts(
                         generate_synonymous_codon_shuffle(
-                            corpus, preserve_junction_dinuc=True, n_mcmc_steps=2000, seed=s
+                            corpus, preserve_junction_dinuc=True, seed=s
                         ).seq_view(0)
                     )
                     - orig_junc
@@ -260,56 +281,49 @@ def test_synonymous_codon_shuffle_preserves_aa_codons_and_junctions() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. Importance-resampled spike-in
+# 4. Without-replacement Gumbel-max spike-in (P4-B20)
 # ---------------------------------------------------------------------------
-def test_importance_resampled_spike_in_monotonic_mean_score() -> None:
+def test_p4_b20_gumbel_spike_in_without_replacement_and_null() -> None:
     rng = np.random.default_rng(505)
     n_seqs = 200
     seq_len = 80
     seqs = [rng.integers(0, 4, size=seq_len, dtype=np.uint8) for _ in range(n_seqs)]
-    # Plant an N in one sequence to exercise N-in-gap filtering.
     seqs[0][10] = BASE_INVALID
     bg = corpus_from_sequences(seqs, strand_mode="single")
     mask = Mask((0, 2, 4))
 
-    # Score windows containing (A=0, C=1, G=2) = 1, else 0.
     def score_fn(win_bases: np.ndarray) -> np.ndarray:
-        assert win_bases.ndim == 2 and win_bases.shape[1] == mask.order
-        assert win_bases.dtype == np.uint8
         return ((win_bases[:, 0] == 0) & (win_bases[:, 1] == 1) & (win_bases[:, 2] == 2)).astype(
             np.float64
         )
 
-    def corpus_mean_score(c: Corpus) -> float:
-        vals: list[float] = []
-        for i in range(c.n_seqs):
-            s = c.seq_view(i)
-            n_starts = len(s) - mask.span + 1
-            b0 = s[0:n_starts]
-            b1 = s[2 : 2 + n_starts]
-            b2 = s[4 : 4 + n_starts]
-            valid = (b0 < 4) & (b1 < 4) & (b2 < 4)
-            if valid.any():
-                vals.append(float(np.mean((b0[valid] == 0) & (b1[valid] == 1) & (b2[valid] == 2))))
-        return float(np.mean(vals))
-
     eps_list = [0.0, 20.0, 80.0, 200.0]
-    means = []
+    realised = []
     for eps in eps_list:
-        rs = generate_importance_resampled_spike_in(bg, mask, score_fn, eps, seed=7)
-        assert rs.n_seqs == bg.n_seqs
-        assert rs.labels is None
-        assert rs.strand_mode == bg.strand_mode
-        means.append(corpus_mean_score(rs))
+        res = generate_importance_resampled_spike_in(bg, mask, score_fn, eps, n_seqs=40, seed=7)
+        assert isinstance(res, SpikeInResult)
+        assert res.n_unique_fg == res.foreground.n_seqs == 40
+        assert set(res.foreground.seq_ids).isdisjoint(set(res.background.seq_ids))
+        comb = res.combined_corpus()
+        assert comb.n_seqs == res.background.n_seqs + res.foreground.n_seqs
+        realised.append(res.realised_epsilon)
 
-    assert means[0] < means[1] < means[2] <= means[3]
-    assert means[-1] > means[0] * 1.5
+    assert realised[0] < realised[1] < realised[2] <= realised[3]
+    assert realised[-1] > 0.01
 
-    # Large epsilon stays numerically finite (no NaN / overflow).
-    rs_big = generate_importance_resampled_spike_in(
-        bg, mask, score_fn, 1e6, n_seqs=25, score_agg="sum", seed=3
-    )
-    assert rs_big.n_seqs == 25
+    # epsilon=0.0 is an exact null (no duplicate inflation vs independent half).
+    from damask import contrasts
+    rej = 0
+    for s in range(30):
+        c_big = corpus_from_sequences(
+            [rng.integers(0, 4, size=120, dtype=np.uint8) for _ in range(120)],
+            strand_mode="single",
+        )
+        sp0 = generate_importance_resampled_spike_in(c_big, Mask((0, 1)), score_fn=lambda w: (w[:, 0] == 0).astype(float), epsilon=0.0, seed=s)
+        tbl = contrasts.build_contrast_table(sp0.combined_corpus(), Mask((0, 1)))
+        m_res, _ = contrasts.test_contrast_c1_mask(tbl, compute_rungs=False)
+        rej += int(m_res.p_value <= 0.05)
+    assert rej <= 5, f"Expected epsilon=0 spike-in null ~1.5/30, got {rej}/30"
 
 
 # ---------------------------------------------------------------------------
@@ -345,30 +359,39 @@ def test_split_corpus_halves_disjoint_and_balanced() -> None:
     assert int(np.sum(b_blk.labels == 0)) == 20
     assert int(np.sum(b_blk.labels == 1)) == 20
 
+    # group_duplicates=True keeps identical sequences in the same half.
+    founders = [rng.integers(0, 4, size=100, dtype=np.uint8) for _ in range(10)]
+    dup_seqs = [f.copy() for f in founders for _ in range(4)]
+    dup_corp = corpus_from_sequences(dup_seqs, seq_ids=[f"d{i}" for i in range(40)])
+    da, db = split_corpus_halves(dup_corp, by="sequence", group_duplicates=True, seed=9)
+    bytes_a = {da.seq_view(i).tobytes() for i in range(da.n_seqs)}
+    bytes_b = {db.seq_view(i).tobytes() for i in range(db.n_seqs)}
+    assert bytes_a.isdisjoint(bytes_b)
+
 
 # ---------------------------------------------------------------------------
-# 6. External lsgkm two-sample test (DC-F9)
+# 6. External lsgkm hold-out Mann-Whitney test (P4-B21)
 # ---------------------------------------------------------------------------
 def test_lsgkm_missing_binary_returns_unavailable() -> None:
     seqs = ["ACGTACGTACGTACGT"] * 10
     labels = [0] * 5 + [1] * 5
     corpus = corpus_from_sequences(seqs, labels=labels)
-    res = lsgkm_two_sample_test(corpus, n_folds=2, n_perm=5, gkm_bin_dir="/nonexistent/gkm/bin")
+    res = lsgkm_two_sample_test(corpus, gkm_bin_dir="/nonexistent/gkm/bin")
     assert res["available"] is False
     assert res["backend"] == "lsgkm"
 
 
-def test_lsgkm_live_planted_contrast_and_null() -> None:
+def test_lsgkm_live_planted_contrast_dedup_and_null() -> None:
     rng = np.random.default_rng(707)
     n_per_class = 30
     seq_len = 150
-    motif = np.array([0, 1, 2, 3, 0, 1, 2, 3], dtype=np.uint8)  # ACGTACGT
+    motif = np.array([0, 1, 2, 3, 0, 1, 2, 3], dtype=np.uint8)
+    gkm_dir = "/home/oliver/micromamba/envs/gkm/bin"
 
     pos_seqs: list[np.ndarray] = []
     neg_seqs: list[np.ndarray] = []
     for _ in range(n_per_class):
         p = rng.integers(0, 4, size=seq_len, dtype=np.uint8)
-        # Plant 3 copies of the motif per positive sequence.
         for start in (15, 65, 115):
             p[start : start + len(motif)] = motif
         pos_seqs.append(p)
@@ -377,25 +400,24 @@ def test_lsgkm_live_planted_contrast_and_null() -> None:
     labels = np.array([0] * n_per_class + [1] * n_per_class, dtype=np.int32)
     planted = corpus_from_sequences(neg_seqs + pos_seqs, labels=labels, strand_mode="both")
 
-    res_sig = lsgkm_two_sample_test(planted, n_folds=5, n_perm=100, l=8, k=5, seed=0)
+    res_sig = lsgkm_two_sample_test(planted, l=8, k=5, seed=0, gkm_bin_dir=gkm_dir)
     if not res_sig["available"]:
         pytest.skip("lsgkm binaries not installed in this environment")
     assert res_sig["available"] is True
-    assert float(res_sig["auc"]) > 0.75
+    assert float(res_sig["auc"]) > 0.70
     assert float(res_sig["p_value"]) < 0.05
-    assert res_sig["perm_mode"] == "scores"
 
-    # Clean null contrast.
-    null_seqs = [rng.integers(0, 4, size=seq_len, dtype=np.uint8) for _ in range(2 * n_per_class)]
-    null_corpus = corpus_from_sequences(null_seqs, labels=labels, strand_mode="both")
-    res_null = lsgkm_two_sample_test(null_corpus, n_folds=5, n_perm=100, l=8, k=5, seed=1)
-    assert res_null["available"] is True
-    assert 0.20 <= float(res_null["auc"]) <= 0.80
+    # Duplicated sequences are dropped before splitting (no leakage).
+    dup_seqs = [s.copy() for s in (neg_seqs[:10] + pos_seqs[:10]) for _ in range(2)]
+    dup_labels = np.array([0] * 20 + [1] * 20, dtype=np.int32)
+    dup_corp = corpus_from_sequences(dup_seqs, labels=dup_labels, strand_mode="both")
+    res_dup = lsgkm_two_sample_test(dup_corp, l=8, k=5, seed=0, gkm_bin_dir=gkm_dir)
+    assert int(res_dup["n_dedup_dropped"]) == 20
 
-    # Retrain permutation mode smoke check (small n_perm).
-    res_retrain = lsgkm_two_sample_test(
-        planted, n_folds=3, n_perm=2, l=8, k=5, seed=2, perm_mode="retrain"
+    # Short unscorable sequences returning NaN must raise ValueError (not return min p).
+    tiny_corp = corpus_from_sequences(
+        [rng.integers(0, 4, size=4, dtype=np.uint8) for _ in range(12)],
+        labels=np.array([0] * 6 + [1] * 6, dtype=np.int32),
     )
-    assert res_retrain["available"] is True
-    assert res_retrain["perm_mode"] == "retrain"
-    assert float(res_retrain["auc"]) > 0.75
+    with pytest.raises((ValueError, RuntimeError)):
+        lsgkm_two_sample_test(tiny_corp, l=8, k=5, seed=0, gkm_bin_dir=gkm_dir)

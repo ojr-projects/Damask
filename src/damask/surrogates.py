@@ -22,17 +22,18 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from scipy.stats import rankdata
+from scipy.stats import mannwhitneyu
 
 from damask.counting import extract_sparse_seq_windows
-from damask.priors import fit_markov_chain
 from damask.types import (
     ALPHABET_SIZE,
     Corpus,
@@ -179,103 +180,129 @@ def _pack_chunks_to_corpus(
 
 
 # ---------------------------------------------------------------------------
-# 1. Local-block Markov surrogate
+# 1. Unified hierarchical back-off Markov surrogate (P4-B19)
 # ---------------------------------------------------------------------------
+def _fit_backoff_cdfs(
+    segments: list[np.ndarray],
+    order: int,
+    *,
+    mass: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
+    """Fit dense hierarchical back-off Markov-``order`` CDFs across valid runs.
+
+    Starts at the empirical smoothed 1-mer distribution ``p1`` and recursively
+    backs off order ``j`` transitions toward order ``j - 1`` with Dirichlet
+    concentration ``mass`` (default ``2.0``), avoiding uniform-composition drift
+    at low GC and high order (``P4-B19``).
+    """
+    counts_1 = np.zeros(ALPHABET_SIZE, dtype=np.float64)
+    for seg in segments:
+        counts_1 += np.bincount(seg, minlength=ALPHABET_SIZE)
+    p1 = counts_1 + 0.5
+    p1 /= p1.sum()
+    if order == 0:
+        return p1, np.cumsum(p1), []
+
+    t_mat = p1[None, :]
+    for j in range(1, order + 1):
+        k = j + 1
+        n_kmers = ALPHABET_SIZE ** k
+        counts_flat = np.zeros(n_kmers, dtype=np.int64)
+        for seg in segments:
+            rlen = len(seg)
+            if rlen < k:
+                continue
+            n_starts = rlen - k + 1
+            codes = np.zeros(n_starts, dtype=np.int64)
+            for idx in range(k):
+                codes = (codes << 2) | seg[idx : idx + n_starts].astype(np.int64)
+            counts_flat += np.bincount(codes, minlength=n_kmers)
+        n_mat = counts_flat.reshape(-1, ALPHABET_SIZE).astype(np.float64)
+        prior_mat = np.tile(t_mat, (ALPHABET_SIZE, 1))
+        t_mat = (n_mat + float(mass) * prior_mat) / (
+            n_mat.sum(axis=1, keepdims=True) + float(mass)
+        )
+
+    cdf = np.cumsum(t_mat, axis=1)
+    cdf[:, -1] = 1.0
+    init_segs = [seg for seg in segments if len(seg) >= order]
+    return p1, cdf, init_segs
+
+
+def _sample_runs_from_dense_backoff(
+    block: np.ndarray,
+    runs: list[tuple[int, int]],
+    order: int,
+    p1: np.ndarray,
+    cdf: np.ndarray,
+    init_segs: list[np.ndarray],
+    rng: np.random.Generator,
+) -> np.ndarray:
+    out = block.copy()
+    if not runs:
+        return out
+    if order == 0 or not init_segs:
+        valid_mask = block < ALPHABET_SIZE
+        n_val = int(np.count_nonzero(valid_mask))
+        if n_val > 0:
+            out[valid_mask] = rng.choice(ALPHABET_SIZE, size=n_val, p=p1).astype(np.uint8)
+        return out
+
+    init_weights = np.array([len(s) - order + 1 for s in init_segs], dtype=np.float64)
+    init_weights /= init_weights.sum()
+    c0_list = cdf[:, 0].tolist()
+    c1_list = cdf[:, 1].tolist()
+    c2_list = cdf[:, 2].tolist()
+    ctx_mask = (ALPHABET_SIZE ** order) - 1
+
+    for s, e in runs:
+        rlen = e - s
+        if rlen <= order:
+            out[s:e] = rng.choice(ALPHABET_SIZE, size=rlen, p=p1).astype(np.uint8)
+            continue
+        seg_i = int(rng.choice(len(init_segs), p=init_weights))
+        src_seg = init_segs[seg_i]
+        start_pos = int(rng.integers(0, len(src_seg) - order + 1))
+        out[s : s + order] = src_seg[start_pos : start_pos + order]
+        ctx = 0
+        for j in range(order):
+            ctx = (ctx << 2) | int(out[s + j])
+        draws = rng.random(rlen - order).tolist()
+        for idx, u in enumerate(draws):
+            if u < c0_list[ctx]:
+                b = 0
+            elif u < c1_list[ctx]:
+                b = 1
+            elif u < c2_list[ctx]:
+                b = 2
+            else:
+                b = 3
+            out[s + order + idx] = b
+            ctx = ((ctx << 2) | b) & ctx_mask
+    return out
+
+
 def _sample_block_markov(
     block: np.ndarray,
     order: int,
     rng: np.random.Generator,
-    pseudocount: float = 0.5,
+    mass: float = 2.0,
 ) -> np.ndarray:
-    out = block.copy()
     runs = _valid_runs(block)
     if not runs:
-        return out
+        return block.copy()
+    segments = [block[s:e] for s, e in runs]
+    if order <= 7:
+        p1, cdf, init_segs = _fit_backoff_cdfs(segments, order, mass=mass)
+        return _sample_runs_from_dense_backoff(block, runs, order, p1, cdf, init_segs, rng)
 
-    # Count single bases (for order == 0 and short-run fallback).
+    # Sparse high-order back-off (order >= 8): shrink toward empirical local 1-mer p1.
+    out = block.copy()
     valid_bases = block[block < ALPHABET_SIZE]
     counts_1 = np.bincount(valid_bases, minlength=ALPHABET_SIZE).astype(np.float64)
-    p1 = counts_1 + pseudocount
+    p1 = counts_1 + 0.5
     p1 /= p1.sum()
-
-    if order == 0:
-        out[block < ALPHABET_SIZE] = rng.choice(
-            ALPHABET_SIZE, size=len(valid_bases), p=p1
-        ).astype(np.uint8)
-        return out
-
-    if order <= 8:
-        k = order + 1
-        n_states = ALPHABET_SIZE ** order
-        n_kmers = ALPHABET_SIZE ** k
-        counts_flat = np.zeros(n_kmers, dtype=np.int64)
-        has_kmer = False
-        for s, e in runs:
-            rlen = e - s
-            if rlen < k:
-                continue
-            has_kmer = True
-            n_starts = rlen - k + 1
-            codes = np.zeros(n_starts, dtype=np.int64)
-            run = block[s:e]
-            for j in range(k):
-                codes = (codes << 2) | run[j : j + n_starts].astype(np.int64)
-            counts_flat += np.bincount(codes, minlength=n_kmers)
-
-        if not has_kmer:
-            # No run long enough for order+1: sample i.i.d. from local 1-mer distribution.
-            out[block < ALPHABET_SIZE] = rng.choice(
-                ALPHABET_SIZE, size=len(valid_bases), p=p1
-            ).astype(np.uint8)
-            return out
-
-        counts_tensor = counts_flat.reshape((ALPHABET_SIZE,) * k)
-        # Use exact stationary distribution for small state spaces; empirical smoothed
-        # m-mer marginal for larger orders to keep per-block generation fast.
-        pi_m, t_m = fit_markov_chain(
-            counts_tensor,
-            pseudocount=pseudocount,
-            use_stationary=(order <= 3),
-        )
-        pi_flat = np.ascontiguousarray(pi_m.ravel(), dtype=np.float64)
-        pi_flat /= pi_flat.sum()
-        t_flat = t_m.reshape(n_states, ALPHABET_SIZE)
-        cdf = np.cumsum(t_flat, axis=1)
-        cdf[:, -1] = 1.0
-        c0_list = cdf[:, 0].tolist()
-        c1_list = cdf[:, 1].tolist()
-        c2_list = cdf[:, 2].tolist()
-        ctx_mask = n_states - 1
-
-        for s, e in runs:
-            rlen = e - s
-            if rlen <= order:
-                out[s:e] = rng.choice(ALPHABET_SIZE, size=rlen, p=p1).astype(np.uint8)
-                continue
-            ctx = int(rng.choice(n_states, p=pi_flat))
-            # Decode initial order-mer MSB-first.
-            for j in range(order):
-                out[s + j] = (ctx >> (2 * (order - 1 - j))) & 0b11
-            draws = rng.random(rlen - order).tolist()
-            for idx, u in enumerate(draws):
-                if u < c0_list[ctx]:
-                    b = 0
-                elif u < c1_list[ctx]:
-                    b = 1
-                elif u < c2_list[ctx]:
-                    b = 2
-                else:
-                    b = 3
-                out[s + order + idx] = b
-                ctx = ((ctx << 2) | b) & ctx_mask
-        return out
-
-    # Sparse fallback for high Markov orders (order > 8).
-    # Center the Dirichlet pseudocount (total mass 4 * pseudocount = 2.0) on the
-    # block's smoothed local 1-mer distribution p1 so unseen high-order contexts
-    # preserve local GC isochores and +/- strand orientation.
-    prior_mass = 4.0 * pseudocount
-    prior_row = [float(p1[b]) * prior_mass for b in range(ALPHABET_SIZE)]
+    prior_row = [float(p1[b]) * float(mass) for b in range(ALPHABET_SIZE)]
     ctx_counts: dict[int, list[float]] = {}
     init_contexts: list[int] = []
     ctx_mask_big = (1 << (2 * order)) - 1
@@ -296,19 +323,17 @@ def _sample_block_markov(
                 ctx_counts[ctx] = row
             row[b] += 1.0
             ctx = ((ctx << 2) | b) & ctx_mask_big
-
     if not init_contexts:
         out[block < ALPHABET_SIZE] = rng.choice(
             ALPHABET_SIZE, size=len(valid_bases), p=p1
         ).astype(np.uint8)
         return out
 
-    ctx_cdfs: dict[int, tuple[float, float, float]] = {}
-    for k_ctx, row in ctx_counts.items():
-        tot = row[0] + row[1] + row[2] + row[3]
-        ctx_cdfs[k_ctx] = (row[0] / tot, (row[0] + row[1]) / tot, (row[0] + row[1] + row[2]) / tot)
+    ctx_cdfs = {
+        k_ctx: (r[0] / sum(r), (r[0] + r[1]) / sum(r), (r[0] + r[1] + r[2]) / sum(r))
+        for k_ctx, r in ctx_counts.items()
+    }
     default_cdf = (float(p1[0]), float(p1[0] + p1[1]), float(p1[0] + p1[1] + p1[2]))
-
     for s, e in runs:
         rlen = e - s
         if rlen <= order:
@@ -320,14 +345,7 @@ def _sample_block_markov(
         draws = rng.random(rlen - order).tolist()
         for idx, u in enumerate(draws):
             c0, c1, c2 = ctx_cdfs.get(ctx, default_cdf)
-            if u < c0:
-                b = 0
-            elif u < c1:
-                b = 1
-            elif u < c2:
-                b = 2
-            else:
-                b = 3
+            b = 0 if u < c0 else (1 if u < c1 else (2 if u < c2 else 3))
             out[s + order + idx] = b
             ctx = ((ctx << 2) | b) & ctx_mask_big
     return out
@@ -337,31 +355,62 @@ def generate_local_block_markov_surrogate(
     corpus: Corpus,
     order: int,
     *,
-    block_bp: int = 5_000,
+    block_bp: int | None = 5_000,
+    mass: float = 2.0,
     seed: int = 0,
 ) -> Corpus:
-    """Generate a matched-length per-block Markov-``order`` surrogate corpus.
+    """Generate a matched-length hierarchical back-off Markov-``order`` surrogate.
 
-    Each sequence is partitioned into contiguous non-overlapping ``block_bp``
-    windows (including any shorter trailing block). An empirical Markov-``order``
-    model (``order == 0`` for i.i.d. 1-mer) with ``0.5`` Dirichlet pseudocount
-    smoothing is fit independently per block while preserving ambiguous
-    (``255`` / ``N``) positions in place, retaining local GC isochores and
-    local strand orientation.
+    When ``block_bp`` is an integer, each sequence is partitioned into
+    non-overlapping ``block_bp`` windows and fit independently per block.
+    When ``block_bp is None``, a single pooled hierarchical back-off model is
+    fit across the whole corpus (recommended for short reads, ``P4-B19``).
+    Ambiguous (``255`` / ``N``) positions, offsets, and metadata are preserved.
     """
     m = _check_pos_int(order, "order", min_val=0)
-    bsize = _check_pos_int(block_bp, "block_bp", min_val=1)
+    if not math.isfinite(mass) or mass <= 0.0:
+        raise ValueError(f"mass must be finite and > 0, got {mass}")
+    bsize = None if block_bp is None else _check_pos_int(block_bp, "block_bp", min_val=1)
     rng = np.random.default_rng(seed)
 
     out_concat = corpus.concat_bases.copy()
-    for i in range(corpus.n_seqs):
-        o0 = int(corpus.offsets[i])
-        o1 = int(corpus.offsets[i + 1])
-        if o1 <= o0:
-            continue
-        for start in range(o0, o1, bsize):
-            end = min(start + bsize, o1)
-            out_concat[start:end] = _sample_block_markov(out_concat[start:end], m, rng)
+    if bsize is None:
+        if m <= 7:
+            all_segs: list[np.ndarray] = []
+            seq_runs: list[tuple[int, int, list[tuple[int, int]]]] = []
+            for i in range(corpus.n_seqs):
+                o0 = int(corpus.offsets[i])
+                o1 = int(corpus.offsets[i + 1])
+                if o1 <= o0:
+                    seq_runs.append((o0, o1, []))
+                    continue
+                runs = _valid_runs(out_concat[o0:o1])
+                seq_runs.append((o0, o1, runs))
+                for s, e in runs:
+                    all_segs.append(out_concat[o0 + s : o0 + e])
+            if all_segs:
+                p1, cdf, init_segs = _fit_backoff_cdfs(all_segs, m, mass=mass)
+                for o0, o1, runs in seq_runs:
+                    if runs:
+                        out_concat[o0:o1] = _sample_runs_from_dense_backoff(
+                            out_concat[o0:o1], runs, m, p1, cdf, init_segs, rng
+                        )
+        else:
+            out_concat[:] = _sample_block_markov(out_concat, m, rng, mass=mass)
+            # Restore N positions explicitly across sequence boundaries.
+            invalid = corpus.concat_bases >= ALPHABET_SIZE
+            out_concat[invalid] = corpus.concat_bases[invalid]
+    else:
+        for i in range(corpus.n_seqs):
+            o0 = int(corpus.offsets[i])
+            o1 = int(corpus.offsets[i + 1])
+            if o1 <= o0:
+                continue
+            for start in range(o0, o1, bsize):
+                end = min(start + bsize, o1)
+                out_concat[start:end] = _sample_block_markov(
+                    out_concat[start:end], m, rng, mass=mass
+                )
 
     labels, cov, strata = _copy_meta(corpus)
     return Corpus(
@@ -676,76 +725,6 @@ def _shuffle_codons_seq(
                     first_list[pi], last_list[pi] = fi, li
                     first_list[pj], last_list[pj] = fj, lj
 
-            # Targeted greedy repair pass for small residual L1 left after random MCMC.
-            if l1 > 0:
-                pos_to_cls: dict[int, list[int]] = {}
-                for pos_l in swap_lists:
-                    for p in pos_l:
-                        pos_to_cls[p] = pos_l
-                max_passes = 8
-                for _ in range(max_passes):
-                    if l1 == 0:
-                        break
-                    improved = False
-                    # Gather codon positions adjacent to excess junctions (diff > 0).
-                    cand_pos: list[int] = []
-                    seen_p: set[int] = set()
-                    for k in range(n_junc):
-                        lb = last_list[k]
-                        rb = first_list[k + 1]
-                        if lb < 4 and rb < 4 and diff[(lb << 2) | rb] > 0:
-                            for p in (k, k + 1):
-                                if p in pos_to_cls and p not in seen_p:
-                                    seen_p.add(p)
-                                    cand_pos.append(p)
-                    for pi in cand_pos:
-                        if l1 == 0:
-                            break
-                        ci = c_list[pi]
-                        fi, li = first_list[pi], last_list[pi]
-                        for pj in pos_to_cls[pi]:
-                            if pj == pi or c_list[pj] == ci:
-                                continue
-                            cj = c_list[pj]
-                            fj, lj = first_list[pj], last_list[pj]
-                            j_set = set()
-                            for k in (pi - 1, pi, pj - 1, pj):
-                                if 0 <= k < n_junc:
-                                    j_set.add(k)
-                            old_counts = {}
-                            for k in j_set:
-                                lb = last_list[k]
-                                rb = first_list[k + 1]
-                                if lb < 4 and rb < 4:
-                                    code = (lb << 2) | rb
-                                    old_counts[code] = old_counts.get(code, 0) - 1
-                            first_list[pi], last_list[pi] = fj, lj
-                            first_list[pj], last_list[pj] = fi, li
-                            for k in j_set:
-                                lb = last_list[k]
-                                rb = first_list[k + 1]
-                                if lb < 4 and rb < 4:
-                                    code = (lb << 2) | rb
-                                    old_counts[code] = old_counts.get(code, 0) + 1
-                            dl1 = 0
-                            for code, delta in old_counts.items():
-                                if delta != 0:
-                                    d_old = diff[code]
-                                    dl1 += abs(d_old + delta) - abs(d_old)
-                            if dl1 < 0:
-                                c_list[pi], c_list[pj] = cj, ci
-                                for code, delta in old_counts.items():
-                                    diff[code] += delta
-                                l1 += dl1
-                                improved = True
-                                break
-                            first_list[pi], last_list[pi] = fi, li
-                            first_list[pj], last_list[pj] = fj, lj
-                        if improved:
-                            break
-                    if not improved:
-                        break
-
             codon_arr[valid_idx] = np.asarray([c_list[p] for p in valid_idx.tolist()], dtype=np.int64)
 
     # Write permuted codons back into output array (leaving trailing and invalid codons intact).
@@ -760,7 +739,7 @@ def generate_synonymous_codon_shuffle(
     cds_corpus: Corpus,
     *,
     preserve_junction_dinuc: bool = False,
-    n_mcmc_steps: int = 2000,
+    n_mcmc_steps: int = 20_000,
     seed: int = 0,
 ) -> Corpus:
     """Shuffle synonymous codons within each 5'->3' in-frame coding sequence.
@@ -769,8 +748,10 @@ def generate_synonymous_codon_shuffle(
     trailing ``len % 3`` bases and any codon containing an ambiguous base
     (``255`` / ``N``) untouched. Always preserves exact amino-acid sequence and
     exact per-sequence codon counts. When ``preserve_junction_dinuc=True``,
-    runs deterministic swap MCMC accepting moves that preserve or strictly lower
-    L1 error against the original codon-junction dinucleotide counts.
+    runs deterministic swap MCMC (default ``20_000`` steps, no greedy repair;
+    Audit F S3) accepting moves that preserve or strictly lower L1 error
+    against the original codon-junction dinucleotide counts, **stopping at the
+    first ``L1 == 0`` hit** (not uniform over exact-junction shuffles).
     """
     steps = _check_pos_int(n_mcmc_steps, "n_mcmc_steps", min_val=0)
     rng = np.random.default_rng(seed)
@@ -800,8 +781,74 @@ def generate_synonymous_codon_shuffle(
 
 
 # ---------------------------------------------------------------------------
-# 4. Importance-resampled spike-in generator
+# 4. Without-replacement Gumbel-max spike-in generator (P4-B20)
 # ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SpikeInResult:
+    """Disjoint background + without-replacement Gumbel-max foreground spike-in."""
+
+    foreground: Corpus
+    background: Corpus
+    realised_epsilon: float  # Empirical (mean_score_fg - mean_score_bg)
+    n_unique_fg: int
+
+    def combined_corpus(self) -> Corpus:
+        """Return labeled ``Corpus`` (``0`` = background, ``1`` = foreground)."""
+        bg, fg = self.background, self.foreground
+        n_bg, n_fg = bg.n_seqs, fg.n_seqs
+        concat = np.ascontiguousarray(
+            np.concatenate([bg.concat_bases, fg.concat_bases]), dtype=np.uint8
+        )
+        offs = np.zeros(n_bg + n_fg + 1, dtype=np.int64)
+        if n_bg > 0:
+            offs[1 : n_bg + 1] = bg.offsets[1:]
+        if n_fg > 0:
+            offs[n_bg + 1 :] = bg.offsets[-1] + fg.offsets[1:]
+        labels = np.array([0] * n_bg + [1] * n_fg, dtype=np.int32)
+        return Corpus(
+            concat_bases=concat,
+            offsets=offs,
+            seq_ids=bg.seq_ids + fg.seq_ids,
+            strand_mode=bg.strand_mode,
+            labels=labels,
+        )
+
+
+def _mean_seq_mask_scores(
+    corpus: Corpus,
+    mask: Mask,
+    score_fn: Callable[[np.ndarray], np.ndarray],
+) -> np.ndarray:
+    n_in = corpus.n_seqs
+    scores = np.zeros(n_in, dtype=np.float64)
+    if n_in == 0:
+        return scores
+    seq_offsets, word_codes = extract_sparse_seq_windows(corpus, mask)
+    n_total = len(word_codes)
+    if n_total == 0:
+        return scores
+    r = mask.order
+    shifts = np.arange(r - 1, -1, -1, dtype=np.uint64) * 2
+    win_bases = ((word_codes[:, None].astype(np.uint64) >> shifts[None, :]) & 0b11).astype(
+        np.uint8
+    )
+    win_scores = np.asarray(score_fn(win_bases), dtype=np.float64)
+    if win_scores.shape != (n_total,):
+        raise ValueError(
+            f"score_fn must return shape ({n_total},), got {win_scores.shape}"
+        )
+    if not np.all(np.isfinite(win_scores)):
+        raise ValueError("score_fn returned non-finite values")
+    csum = np.empty(n_total + 1, dtype=np.float64)
+    csum[0] = 0.0
+    np.cumsum(win_scores, dtype=np.float64, out=csum[1:])
+    sums = csum[seq_offsets[1:]] - csum[seq_offsets[:-1]]
+    counts = np.diff(seq_offsets)
+    nz = counts > 0
+    scores[nz] = sums[nz] / counts[nz]
+    return scores
+
+
 def generate_importance_resampled_spike_in(
     bg_corpus: Corpus,
     mask: Mask,
@@ -809,91 +856,51 @@ def generate_importance_resampled_spike_in(
     epsilon: float,
     *,
     n_seqs: int | None = None,
-    score_agg: Literal["mean", "sum"] = "mean",
     seed: int = 0,
-) -> Corpus:
-    """Importance-resample background sequences with softmax weights over mask scores.
+) -> SpikeInResult:
+    """Split ``bg_corpus`` into disjoint halves and draw a Gumbel-max top-``k`` foreground.
 
-    Parameters
-    ----------
-    bg_corpus:
-        Source background ``Corpus``.
-    mask:
-        Sparse ``Mask`` defining valid windows (following ``bg_corpus.strand_mode``
-        and Damask's frozen ``N``-in-gap rule).
-    score_fn:
-        Callable mapping a ``uint8`` array of shape ``(n_win, mask.order)``
-        with base codes in ``{0, 1, 2, 3}`` to a 1D float array of shape
-        ``(n_win,)`` containing per-window scores.
-    epsilon:
-        Tilt strength in ``w_i \\propto exp(epsilon * (s_i - max_s))``.
-    n_seqs:
-        Number of sequences to sample with replacement (default: ``bg_corpus.n_seqs``).
-    score_agg:
-        Aggregation of valid window scores within each sequence: ``"mean"``
-        (default, length-invariant) or ``"sum"``. Sequences with zero valid
-        windows receive score ``0.0``.
-    seed:
-        Deterministic RNG seed.
+    Because the background and foreground come from **disjoint** halves and the
+    foreground is drawn **without replacement** (Gumbel-max trick over mean
+    per-window scores), ``epsilon == 0.0`` is an exact null with zero duplicate
+    inflation (``P4-B20``).
     """
     if not math.isfinite(epsilon):
         raise ValueError(f"epsilon must be finite, got {epsilon}")
-    if score_agg not in ("mean", "sum"):
-        raise ValueError(f"score_agg must be 'mean' or 'sum', got {score_agg!r}")
 
     n_in = bg_corpus.n_seqs
-    target_n = n_in if n_seqs is None else _check_pos_int(n_seqs, "n_seqs", min_val=0)
-    if n_in == 0 or target_n == 0:
-        return _pack_chunks_to_corpus([], [], bg_corpus.strand_mode)
+    if n_in < 2:
+        empty = _pack_chunks_to_corpus([], [], bg_corpus.strand_mode)
+        return SpikeInResult(foreground=empty, background=empty, realised_epsilon=0.0, n_unique_fg=0)
 
-    rng = np.random.default_rng(seed)
+    pool_bg, pool_fg = split_corpus_halves(bg_corpus, by="sequence", seed=seed)
+    target_n = pool_fg.n_seqs if n_seqs is None else _check_pos_int(n_seqs, "n_seqs", min_val=0)
+    k = min(target_n, pool_fg.n_seqs)
+    if k == 0:
+        empty = _pack_chunks_to_corpus([], [], bg_corpus.strand_mode)
+        return SpikeInResult(foreground=empty, background=pool_bg, realised_epsilon=0.0, n_unique_fg=0)
 
-    if epsilon == 0.0:
-        probs = np.full(n_in, 1.0 / n_in, dtype=np.float64)
-    else:
-        seq_offsets, word_codes = extract_sparse_seq_windows(bg_corpus, mask)
-        n_total = len(word_codes)
-        scores_seq = np.zeros(n_in, dtype=np.float64)
-        if n_total > 0:
-            r = mask.order
-            shifts = np.arange(r - 1, -1, -1, dtype=np.uint64) * 2
-            win_bases = ((word_codes[:, None].astype(np.uint64) >> shifts[None, :]) & 0b11).astype(
-                np.uint8
-            )
-            win_scores = np.asarray(score_fn(win_bases), dtype=np.float64)
-            if win_scores.shape != (n_total,):
-                raise ValueError(
-                    f"score_fn must return shape ({n_total},), got {win_scores.shape}"
-                )
-            if not np.all(np.isfinite(win_scores)):
-                raise ValueError("score_fn returned non-finite values")
-            csum = np.empty(n_total + 1, dtype=np.float64)
-            csum[0] = 0.0
-            np.cumsum(win_scores, dtype=np.float64, out=csum[1:])
-            sums = csum[seq_offsets[1:]] - csum[seq_offsets[:-1]]
-            counts = np.diff(seq_offsets)
-            if score_agg == "mean":
-                nz = counts > 0
-                scores_seq[nz] = sums[nz] / counts[nz]
-            else:
-                scores_seq = sums
+    rng = np.random.default_rng(seed + 1)
+    scores_fg = _mean_seq_mask_scores(pool_fg, mask, score_fn)
+    scores_bg = _mean_seq_mask_scores(pool_bg, mask, score_fn)
 
-        scaled = float(epsilon) * scores_seq
-        shifted = scaled - float(np.max(scaled))
-        weights = np.exp(shifted)
-        w_sum = float(np.sum(weights))
-        if w_sum <= 0.0 or not math.isfinite(w_sum):
-            raise RuntimeError("Degenerate softmax weights in importance resampling")
-        probs = weights / w_sum
-
-    chosen = rng.choice(n_in, size=target_n, replace=True, p=probs)
-    chunks = [bg_corpus.seq_view(int(idx)).copy() for idx in chosen]
-    new_ids = [f"{bg_corpus.seq_ids[int(idx)]}_rs{k}" for k, idx in enumerate(chosen)]
-    return _pack_chunks_to_corpus(chunks, new_ids, bg_corpus.strand_mode)
+    # Without-replacement weighted top-k via Gumbel-max perturbation.
+    u = rng.uniform(1e-12, 1.0 - 1e-12, size=pool_fg.n_seqs)
+    gumbel = -np.log(-np.log(u))
+    keys = float(epsilon) * scores_fg + gumbel
+    chosen = np.sort(np.argsort(keys)[-k:])
+    fg_sub = pool_fg.take(chosen, keep_strata=True)
+    realised_eps = float(np.mean(scores_fg[chosen]) - np.mean(scores_bg))
+    return SpikeInResult(
+        foreground=fg_sub,
+        background=pool_bg,
+        realised_epsilon=realised_eps,
+        n_unique_fg=int(fg_sub.n_seqs),
+    )
 
 
 # ---------------------------------------------------------------------------
-# 5. Split-sample confirmation halves (DC-A7)
+# 5. Split-sample confirmation halves (DC-A7; group_duplicates=True)
 # ---------------------------------------------------------------------------
 def _stratified_half_split(
     groups: np.ndarray | None,
@@ -915,10 +922,7 @@ def _stratified_half_split(
         idx = np.flatnonzero(groups == g)
         perm = rng.permutation(idx)
         n_g = len(perm)
-        if n_g % 2 == 1 and flip:
-            mid = (n_g + 1) // 2
-        else:
-            mid = n_g // 2
+        mid = (n_g + 1) // 2 if (n_g % 2 == 1 and flip) else n_g // 2
         if n_g % 2 == 1:
             flip = not flip
         part_a.append(perm[:mid])
@@ -934,13 +938,15 @@ def split_corpus_halves(
     *,
     by: Literal["block", "sequence"] = "block",
     block_bp: int = 50_000,
+    group_duplicates: bool = True,
     seed: int = 0,
 ) -> tuple[Corpus, Corpus]:
     """Deterministically split ``corpus`` into two disjoint halves.
 
     Returns ``(discovery_corpus, estimation_corpus)`` preserving ``strand_mode``,
-    ``labels``, ``covariates``, and ``strata``. Stratifies by ``labels`` when
-    present (else by ``strata`` when present).
+    ``labels``, ``covariates``, and ``strata``. When ``group_duplicates=True``
+    (default), identical sequences (by raw byte content) are kept together in
+    the same half so duplicate families cannot leak across halves (Audit F).
     """
     if by not in ("block", "sequence"):
         raise ValueError(f"by must be 'block' or 'sequence', got {by!r}")
@@ -948,86 +954,54 @@ def split_corpus_halves(
     rng = np.random.default_rng(seed)
 
     if by == "sequence":
-        group_arr = corpus.labels if corpus.labels is not None else corpus.strata
-        idx_a, idx_b = _stratified_half_split(group_arr, corpus.n_seqs, rng)
-        chunks_a = [corpus.seq_view(int(i)).copy() for i in idx_a]
-        chunks_b = [corpus.seq_view(int(i)).copy() for i in idx_b]
-        ids_a = [corpus.seq_ids[int(i)] for i in idx_a]
-        ids_b = [corpus.seq_ids[int(i)] for i in idx_b]
-        lab_a, cov_a, str_a = _copy_meta(corpus, indices=idx_a)
-        lab_b, cov_b, str_b = _copy_meta(corpus, indices=idx_b)
-        return (
-            _pack_chunks_to_corpus(chunks_a, ids_a, corpus.strand_mode, lab_a, cov_a, str_a),
-            _pack_chunks_to_corpus(chunks_b, ids_b, corpus.strand_mode, lab_b, cov_b, str_b),
-        )
+        if group_duplicates and corpus.n_seqs > 0:
+            key_to_idxs: dict[bytes, list[int]] = {}
+            for i in range(corpus.n_seqs):
+                key_to_idxs.setdefault(corpus.seq_view(i).tobytes(), []).append(i)
+            fam_lists = list(key_to_idxs.values())
+            fam_grp: np.ndarray | None = None
+            if corpus.labels is not None:
+                fam_grp = np.array([int(corpus.labels[fl[0]]) for fl in fam_lists], dtype=np.int64)
+            elif corpus.strata is not None:
+                fam_grp = np.array([int(corpus.strata[fl[0]]) for fl in fam_lists], dtype=np.int64)
+            fa, fb = _stratified_half_split(fam_grp, len(fam_lists), rng)
+            idx_a = np.sort(np.array([i for k in fa.tolist() for i in fam_lists[k]], dtype=np.int64))
+            idx_b = np.sort(np.array([i for k in fb.tolist() for i in fam_lists[k]], dtype=np.int64))
+        else:
+            group_arr = corpus.labels if corpus.labels is not None else corpus.strata
+            idx_a, idx_b = _stratified_half_split(group_arr, corpus.n_seqs, rng)
+        return (corpus.take(idx_a, keep_strata=True), corpus.take(idx_b, keep_strata=True))
 
     # by == "block": partition each sequence into non-overlapping block_bp chunks.
-    all_chunks: list[np.ndarray] = []
-    all_ids: list[str] = []
-    parent_idx: list[int] = []
-    for i in range(corpus.n_seqs):
-        seq = corpus.seq_view(i)
-        s_id = corpus.seq_ids[i]
-        if len(seq) == 0:
-            all_chunks.append(seq.copy())
-            all_ids.append(f"{s_id}__blk0")
-            parent_idx.append(i)
-            continue
-        b_idx = 0
-        for start in range(0, len(seq), bsize):
-            end = min(start + bsize, len(seq))
-            all_chunks.append(seq[start:end].copy())
-            all_ids.append(f"{s_id}__blk{b_idx}")
-            parent_idx.append(i)
-            b_idx += 1
-
-    p_arr = np.asarray(parent_idx, dtype=np.int64)
-    if corpus.labels is not None:
-        chunk_groups: np.ndarray | None = corpus.labels[p_arr]
-    elif corpus.strata is not None:
-        chunk_groups = corpus.strata[p_arr]
+    chunked, parent_idx = corpus.chunk(bsize)
+    if chunked.labels is not None:
+        chunk_groups: np.ndarray | None = chunked.labels
+    elif chunked.strata is not None:
+        chunk_groups = chunked.strata
     else:
         chunk_groups = None
 
-    idx_a, idx_b = _stratified_half_split(chunk_groups, len(all_chunks), rng)
-    pa = p_arr[idx_a]
-    pb = p_arr[idx_b]
-    lab_a, cov_a, str_a = _copy_meta(corpus, indices=pa)
-    lab_b, cov_b, str_b = _copy_meta(corpus, indices=pb)
-    return (
-        _pack_chunks_to_corpus(
-            [all_chunks[int(k)] for k in idx_a],
-            [all_ids[int(k)] for k in idx_a],
-            corpus.strand_mode,
-            lab_a,
-            cov_a,
-            str_a,
-        ),
-        _pack_chunks_to_corpus(
-            [all_chunks[int(k)] for k in idx_b],
-            [all_ids[int(k)] for k in idx_b],
-            corpus.strand_mode,
-            lab_b,
-            cov_b,
-            str_b,
-        ),
-    )
+    if group_duplicates and chunked.n_seqs > 0:
+        key_to_c: dict[bytes, list[int]] = {}
+        for i in range(chunked.n_seqs):
+            key_to_c.setdefault(chunked.seq_view(i).tobytes(), []).append(i)
+        flists = list(key_to_c.values())
+        fgrp = (
+            None
+            if chunk_groups is None
+            else np.array([int(chunk_groups[fl[0]]) for fl in flists], dtype=np.int64)
+        )
+        fa, fb = _stratified_half_split(fgrp, len(flists), rng)
+        idx_a = np.sort(np.array([i for k in fa.tolist() for i in flists[k]], dtype=np.int64))
+        idx_b = np.sort(np.array([i for k in fb.tolist() for i in flists[k]], dtype=np.int64))
+    else:
+        idx_a, idx_b = _stratified_half_split(chunk_groups, chunked.n_seqs, rng)
+    return (chunked.take(idx_a, keep_strata=True), chunked.take(idx_b, keep_strata=True))
 
 
 # ---------------------------------------------------------------------------
-# 6. External lsgkm two-sample CV benchmark wrapper (DC-F9)
+# 6. External lsgkm single hold-out Mann-Whitney benchmark wrapper (P4-B21)
 # ---------------------------------------------------------------------------
-def _roc_auc_rank(y_true: np.ndarray, scores: np.ndarray) -> float:
-    pos = y_true == 1
-    n_pos = int(np.count_nonzero(pos))
-    n_neg = int(len(y_true) - n_pos)
-    if n_pos == 0 or n_neg == 0:
-        return float("nan")
-    ranks = rankdata(scores, method="average")
-    u_stat = float(np.sum(ranks[pos])) - n_pos * (n_pos + 1) / 2.0
-    return u_stat / (n_pos * n_neg)
-
-
 def _write_fasta_subset(corpus: Corpus, indices: np.ndarray, path: Path) -> None:
     lines: list[str] = []
     for idx in indices:
@@ -1037,158 +1011,48 @@ def _write_fasta_subset(corpus: Corpus, indices: np.ndarray, path: Path) -> None
     path.write_text("".join(lines), encoding="ascii")
 
 
-def _stratified_kfold(
-    y: np.ndarray,
-    n_folds: int,
-    rng: np.random.Generator,
-) -> list[np.ndarray]:
-    folds: list[list[int]] = [[] for _ in range(n_folds)]
-    for cls in (0, 1):
-        idx = rng.permutation(np.flatnonzero(y == cls))
-        for k, i in enumerate(idx.tolist()):
-            folds[k % n_folds].append(i)
-    return [np.sort(np.asarray(f, dtype=np.int64)) for f in folds]
-
-
-def _run_lsgkm_oof(
-    corpus: Corpus,
-    y: np.ndarray,
-    *,
-    n_folds: int,
-    l: int,
-    k: int,
-    d: int,
-    gkmtrain: str,
-    gkmpredict: str,
-    timeout_sec: int,
-    rng: np.random.Generator,
-) -> np.ndarray:
-    oof = np.empty(len(y), dtype=np.float64)
-    folds = _stratified_kfold(y, n_folds, rng)
-    all_idx = np.arange(len(y), dtype=np.int64)
-    single_strand = corpus.strand_mode == "single"
-
-    with tempfile.TemporaryDirectory(prefix="damask_lsgkm_") as tmpdir:
-        tmp = Path(tmpdir)
-        for fold_id, test_idx in enumerate(folds):
-            train_mask = np.ones(len(y), dtype=bool)
-            train_mask[test_idx] = False
-            train_idx = all_idx[train_mask]
-            pos_idx = train_idx[y[train_idx] == 1]
-            neg_idx = train_idx[y[train_idx] == 0]
-
-            pos_fa = tmp / f"f{fold_id}_pos.fa"
-            neg_fa = tmp / f"f{fold_id}_neg.fa"
-            test_fa = tmp / f"f{fold_id}_test.fa"
-            prefix = tmp / f"f{fold_id}_model"
-            model_txt = tmp / f"f{fold_id}_model.model.txt"
-            pred_txt = tmp / f"f{fold_id}_pred.txt"
-
-            _write_fasta_subset(corpus, pos_idx, pos_fa)
-            _write_fasta_subset(corpus, neg_idx, neg_fa)
-            _write_fasta_subset(corpus, test_idx, test_fa)
-
-            train_cmd = [
-                gkmtrain,
-                "-l", str(l),
-                "-k", str(k),
-                "-d", str(d),
-                "-v", "0",
-            ]
-            if single_strand:
-                train_cmd.append("-R")
-            train_cmd.extend([str(pos_fa), str(neg_fa), str(prefix)])
-
-            res_train = subprocess.run(
-                train_cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec,
-                check=False,
-            )
-            if res_train.returncode != 0 or not model_txt.exists():
-                raise RuntimeError(
-                    f"gkmtrain failed (rc={res_train.returncode}): {res_train.stderr.strip()}"
-                )
-
-            pred_cmd = [
-                gkmpredict,
-                "-v", "0",
-                str(test_fa),
-                str(model_txt),
-                str(pred_txt),
-            ]
-            res_pred = subprocess.run(
-                pred_cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec,
-                check=False,
-            )
-            if res_pred.returncode != 0 or not pred_txt.exists():
-                raise RuntimeError(
-                    f"gkmpredict failed (rc={res_pred.returncode}): {res_pred.stderr.strip()}"
-                )
-
-            for line in pred_txt.read_text(encoding="ascii").splitlines():
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                sid, score_str = stripped.split("\t")
-                seq_idx = int(sid[1:])
-                oof[seq_idx] = float(score_str)
-    return oof
+def _locate_gkm_binary(name: str, gkm_bin_dir: str | None) -> str | None:
+    if gkm_bin_dir is not None:
+        candidate = Path(gkm_bin_dir) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        return None
+    return shutil.which(name)
 
 
 def lsgkm_two_sample_test(
     corpus: Corpus,
     *,
-    n_folds: int = 5,
-    n_perm: int = 100,
     l: int = 8,
     k: int = 5,
     seed: int = 0,
-    gkm_bin_dir: str = "/home/oliver/micromamba/envs/gkm/bin",
+    gkm_bin_dir: str | None = None,
     timeout_sec: int = 120,
-    perm_mode: Literal["scores", "retrain"] = "scores",
 ) -> dict[str, object]:
-    """Run stratified CV ``lsgkm`` (``gkmtrain`` + ``gkmpredict``) two-sample test.
+    """Run deduplicated 50/50 hold-out ``lsgkm`` + Mann-Whitney U test (P4-B21).
 
-    Executes entirely inside an isolated ``tempfile.TemporaryDirectory`` and
-    computes exact held-out ROC AUC via ``scipy.stats.rankdata``.
-
-    Permutation null modes:
-    - ``"scores"`` (default): fast label permutation on the held-out
-      out-of-fold scores (tests held-out ranking separation).
-    - ``"retrain"``: full CV retraining on each permuted label assignment
-      (exact training-aware null; much slower, intended for small ``n_perm``).
-
-    If ``gkmtrain`` or ``gkmpredict`` is missing from ``gkm_bin_dir``, returns
-    ``{"available": False, ...}`` without raising.
+    - Deduplicates exact sequences before splitting (dropping any sequence
+      appearing in both classes so zero leakage can occur).
+    - Uses a single stratified 50/50 hold-out split and exact two-sided
+      ``scipy.stats.mannwhitneyu`` (no dependent k-fold permutation bias).
+    - Raises ``ValueError`` if any predicted score or AUC is non-finite / ``NaN``.
+    - Locates ``gkmtrain`` / ``gkmpredict`` via ``gkm_bin_dir`` (if supplied) or
+      ``PATH`` (no hard-coded home directory). Returns ``{"available": False, ...}``
+      if absent.
     """
-    if perm_mode not in ("scores", "retrain"):
-        raise ValueError(f"perm_mode must be 'scores' or 'retrain', got {perm_mode!r}")
-
-    gkmtrain_path = Path(gkm_bin_dir) / "gkmtrain"
-    gkmpredict_path = Path(gkm_bin_dir) / "gkmpredict"
-    if not (
-        gkmtrain_path.is_file()
-        and os.access(gkmtrain_path, os.X_OK)
-        and gkmpredict_path.is_file()
-        and os.access(gkmpredict_path, os.X_OK)
-    ):
+    gkmtrain_path = _locate_gkm_binary("gkmtrain", gkm_bin_dir)
+    gkmpredict_path = _locate_gkm_binary("gkmpredict", gkm_bin_dir)
+    if gkmtrain_path is None or gkmpredict_path is None:
         return {
             "auc": float("nan"),
             "p_value": float("nan"),
-            "n_folds": int(n_folds),
-            "n_perm": int(n_perm),
-            "perm_mode": perm_mode,
+            "n_train": 0,
+            "n_test": 0,
+            "n_dedup_dropped": 0,
             "available": False,
             "backend": "lsgkm",
         }
 
-    nf = _check_pos_int(n_folds, "n_folds", min_val=2)
-    np_ = _check_pos_int(n_perm, "n_perm", min_val=0)
     li = _check_pos_int(l, "l", min_val=3)
     ki = _check_pos_int(k, "k", min_val=1)
     if li > 12:
@@ -1202,66 +1066,95 @@ def lsgkm_two_sample_test(
     uniq = np.unique(corpus.labels)
     if len(uniq) != 2:
         raise ValueError(f"lsgkm_two_sample_test requires exactly 2 label classes, got {uniq}")
-    y = (corpus.labels == uniq[1]).astype(np.int8)
+    y_raw = (corpus.labels == uniq[1]).astype(np.int8)
+
+    # Deduplicate exact sequences; drop sequences appearing in both classes.
+    seen_labels: dict[bytes, set[int]] = {}
+    first_idx: dict[bytes, int] = {}
+    for i in range(corpus.n_seqs):
+        key = corpus.seq_view(i).tobytes()
+        seen_labels.setdefault(key, set()).add(int(y_raw[i]))
+        first_idx.setdefault(key, i)
+    kept_indices = np.array(
+        sorted(first_idx[k_b] for k_b, ls in seen_labels.items() if len(ls) == 1),
+        dtype=np.int64,
+    )
+    n_dedup_dropped = int(corpus.n_seqs - kept_indices.size)
+    if kept_indices.size < 4:
+        raise ValueError(f"Too few unique non-conflicting sequences for lsgkm hold-out: {kept_indices.size}")
+
+    dedup_corpus = corpus.take(kept_indices, keep_strata=False)
+    y = y_raw[kept_indices]
     n_pos = int(np.count_nonzero(y == 1))
     n_neg = int(len(y) - n_pos)
-    if n_pos < nf or n_neg < nf:
+    if n_pos < 2 or n_neg < 2:
         raise ValueError(
-            f"Each class must have at least n_folds={nf} sequences (got n_pos={n_pos}, n_neg={n_neg})"
+            f"Each deduplicated class must have >= 2 sequences for 50/50 hold-out (n_pos={n_pos}, n_neg={n_neg})"
         )
 
-    d = min(3, li - ki)
     rng = np.random.default_rng(seed)
+    train_idx, test_idx = _stratified_half_split(y, len(y), rng)
+    pos_train = train_idx[y[train_idx] == 1]
+    neg_train = train_idx[y[train_idx] == 0]
+    y_test = y[test_idx]
+    single_strand = dedup_corpus.strand_mode == "single"
+    d = min(3, li - ki)
 
-    oof = _run_lsgkm_oof(
-        corpus,
-        y,
-        n_folds=nf,
-        l=li,
-        k=ki,
-        d=d,
-        gkmtrain=str(gkmtrain_path),
-        gkmpredict=str(gkmpredict_path),
-        timeout_sec=to,
-        rng=rng,
-    )
-    obs_auc = _roc_auc_rank(y, oof)
+    with tempfile.TemporaryDirectory(prefix="damask_lsgkm_") as tmpdir:
+        tmp = Path(tmpdir)
+        pos_fa = tmp / "pos.fa"
+        neg_fa = tmp / "neg.fa"
+        test_fa = tmp / "test.fa"
+        prefix = tmp / "model"
+        model_txt = tmp / "model.model.txt"
+        pred_txt = tmp / "pred.txt"
+        _write_fasta_subset(dedup_corpus, pos_train, pos_fa)
+        _write_fasta_subset(dedup_corpus, neg_train, neg_fa)
+        _write_fasta_subset(dedup_corpus, test_idx, test_fa)
 
-    if np_ == 0:
-        p_val = float("nan")
-    elif perm_mode == "scores":
-        ge_count = 0
-        for _ in range(np_):
-            y_perm = rng.permutation(y)
-            if _roc_auc_rank(y_perm, oof) >= obs_auc:
-                ge_count += 1
-        p_val = (ge_count + 1.0) / (np_ + 1.0)
-    else:
-        ge_count = 0
-        for _ in range(np_):
-            y_perm = rng.permutation(y)
-            oof_perm = _run_lsgkm_oof(
-                corpus,
-                y_perm,
-                n_folds=nf,
-                l=li,
-                k=ki,
-                d=d,
-                gkmtrain=str(gkmtrain_path),
-                gkmpredict=str(gkmpredict_path),
-                timeout_sec=to,
-                rng=rng,
-            )
-            if _roc_auc_rank(y_perm, oof_perm) >= obs_auc:
-                ge_count += 1
-        p_val = (ge_count + 1.0) / (np_ + 1.0)
+        train_cmd = [gkmtrain_path, "-l", str(li), "-k", str(ki), "-d", str(d), "-v", "0"]
+        if single_strand:
+            train_cmd.append("-R")
+        train_cmd.extend([str(pos_fa), str(neg_fa), str(prefix)])
+        res_train = subprocess.run(
+            train_cmd, capture_output=True, text=True, timeout=to, check=False
+        )
+        if res_train.returncode != 0 or not model_txt.exists():
+            raise RuntimeError(f"gkmtrain failed (rc={res_train.returncode}): {res_train.stderr.strip()}")
+
+        pred_cmd = [gkmpredict_path, "-v", "0", str(test_fa), str(model_txt), str(pred_txt)]
+        res_pred = subprocess.run(
+            pred_cmd, capture_output=True, text=True, timeout=to, check=False
+        )
+        if res_pred.returncode != 0 or not pred_txt.exists():
+            raise RuntimeError(f"gkmpredict failed (rc={res_pred.returncode}): {res_pred.stderr.strip()}")
+
+        score_map: dict[int, float] = {}
+        for line in pred_txt.read_text(encoding="ascii").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            sid, score_str = stripped.split("\t")
+            score_map[int(sid[1:])] = float(score_str)
+
+    test_scores = np.array([score_map.get(int(i), float("nan")) for i in test_idx.tolist()], dtype=np.float64)
+    if not np.all(np.isfinite(test_scores)):
+        raise ValueError("lsgkm predicted non-finite / NaN score(s) on held-out sequences")
+
+    pos_scores = test_scores[y_test == 1]
+    neg_scores = test_scores[y_test == 0]
+    mw = mannwhitneyu(pos_scores, neg_scores, alternative="two-sided")
+    auc = float(mw.statistic) / float(pos_scores.size * neg_scores.size)
+    p_val = float(mw.pvalue)
+    if not (math.isfinite(auc) and math.isfinite(p_val)):
+        raise ValueError(f"lsgkm produced non-finite Mann-Whitney result: auc={auc}, p={p_val}")
 
     return {
-        "auc": float(obs_auc),
-        "p_value": float(p_val),
-        "n_folds": nf,
-        "n_perm": np_,
-        "perm_mode": perm_mode,
+        "auc": auc,
+        "p_value": p_val,
+        "n_train": int(train_idx.size),
+        "n_test": int(test_idx.size),
+        "n_dedup_dropped": n_dedup_dropped,
         "available": True,
         "backend": "lsgkm",
     }
@@ -1272,6 +1165,7 @@ __all__ = [
     "CODON_LAST_BASE",
     "CODON_TO_AA",
     "STANDARD_GENETIC_CODE",
+    "SpikeInResult",
     "codon_junction_dinuc_counts",
     "generate_dinucleotide_shuffle",
     "generate_importance_resampled_spike_in",
