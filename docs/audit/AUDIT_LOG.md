@@ -18,7 +18,7 @@
 | 0 (Interim, advisory) | 2026-12-21 | Pre-Phase-4 interim audit of Phase 3 `S1`–`S11` ([`PHASE3_INTERIM_AUDIT.md`](PHASE3_INTERIM_AUDIT.md), `79ab1da`) | `906443a` | 7× Claude Opus 5.5 (read-only fleet) | 11 (`P3-C1..C4`, `P3-M1..M7`) | 17 (`P3-W1..W17`) | 0 | `REMEDIATED (Pass 5: PASS)` — `bd141ee`, `419404d`, `9a76140` |
 | — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
-| 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `OPEN` — pause Phase 4B; simplify, then fix |
+| 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (pending Pass-7 Carbon review)` — `dd1f805`–`47694db` |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
 
 ---
@@ -27,34 +27,33 @@
 
 > **Advisory notice:** IDs come from [`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md), which holds the evidence and fixes. Promotion to `[DMK-S#]`/`[DMK-D#]` or `[WAIVED — O.J.R.]` is O.J.R.'s decision. "Reproduced" means the coordinator re-tested it with a separate script.
 
-| ID | Severity | Summary | Reproduced | Status |
+| ID | Severity | Summary | Commit(s) | Status & Evidence |
 |---|---|---|---|---|
-| `P4-B1` | `[BLOCKING]` | Post-peel residual is never tested under `gc_cmh`/`E4`; `focal` is unreachable | Yes | `OPEN` |
-| `P4-B2` | `[BLOCKING]` | Mask-level contrast max-T scores observed and permuted data differently on sparse tables | Yes | `OPEN` |
-| `P4-B3` | `[BLOCKING]` | Default word max-T ignores unequal class dispersion | Yes | `OPEN` |
-| `P4-B4` | `[BLOCKING]` | `gc_cmh` invalid at r = 2 when isochores do not align with windows | Yes | `OPEN` |
-| `P4-B5` | `[BLOCKING]` | Minimum-effect test drops the jackknife t reference | Yes | `OPEN` |
-| `P4-B6` | `[BLOCKING]` | Background scans are uncalibrated by default; no word mode handles GC and repeats together | No | `OPEN` |
-| `P4-B7` | `[BLOCKING]` | `rao_scott=True` has no effect on `E4`/`gc_cmh` scans | Yes | `OPEN` |
-| `P4-B8` | `[BLOCKING]` | `Q_CMH` skips one-block strata and does not centre block scores | No | `OPEN` |
-| `P4-B9` | `[BLOCKING]` | `E4` has no sparse-cell guard | Yes | `OPEN` |
-| `P4-B10` | `[BLOCKING]` | `exact_e1` overwrites calibrated p-values | No | `OPEN` |
-| `P4-B11` | `[BLOCKING]` | K ≥ 3 contrasts default to unguarded asymptotic Holm | No | `OPEN` |
-| `P4-B12` | `[BLOCKING]` | Raw jackknife function is anticonservative on sparse cells (pipeline guards it) | No | `OPEN` |
-| `P4-B13` | `[BLOCKING]` | G8 labels ordinary motifs `compositional_domain` | Yes | `OPEN` |
-| `P4-B14` | `[BLOCKING]` | `epsilon_rms` biased low under overdispersion and on palindromic masks | Yes | `OPEN` |
-| `P4-B15` | `[BLOCKING]` | Minimum-effect gate compares a point estimate; its p-value is unused | No | `OPEN` |
-| `P4-B16` | `[BLOCKING]` | Admissibility gates fail open or are hard-coded | No | `OPEN` |
-| `P4-B17` | `[BLOCKING]` | Diffuse suppression can hide real words | Yes | `OPEN` |
-| `P4-B18` | `[BLOCKING]` | Regime labels change with sequencing depth | No | `OPEN` |
-| `P4-B19` | `[BLOCKING]` | High-order Markov surrogates drift towards uniform composition | Yes | `OPEN` |
-| `P4-B20` | `[BLOCKING]` | Spike-in at ε = 0 is not a null | Yes | `OPEN` |
-| `P4-B21` | `[BLOCKING]` | `lsgkm` two-sample p-value invalid | No | `OPEN` |
-| `P4-B22` | `[BLOCKING]` | Second-order Rao–Scott misses its level with one dominant direction | No | `OPEN` |
-| `P4-B23` | `[BLOCKING]` | Oracle tests are tuned to their seeds | No | `OPEN` |
-| `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous or stale experiments, unsupported benchmark, misnamed checks (audit §2) | `W1`, `W8` | `OPEN` |
-
-**Simplification plan (`P4-X1`–`P4-X10`):** audit §3. Suggested order of work: audit §5.
+| `P4-B1` | `[BLOCKING]` | Post-peel residual never tested under `gc_cmh`/`E4`; `focal` unreachable | `ed1c0a8` | `FIXED` (`post_peel_omnibus_fn` callback via `stratified_cmh_core(blank_mask=...)`; `validate_power_and_regimes`: `gc_cmh` `8/8`, `E4` `8/8` focal; kills `M16`) |
+| `P4-B2` | `[BLOCKING]` | Mask-level contrast max-T scored observed and permuted data differently | `886da1a` | `FIXED` (one-pass `permutation_max_t_c1` puts observed labels in column 0) |
+| `P4-B3` | `[BLOCKING]` | Default word max-T ignored unequal class dispersion | `886da1a`, `d6c45ac` | `FIXED` (`sqrt(c_BF)` word scaling; `1:5` tandem `40 vs 200` `0/20` in `validate_nulls`, `1/40` diagnostic; kills `M20`) |
+| `P4-B4` | `[BLOCKING]` | `gc_cmh` invalid at r = 2 when isochores do not align with windows | `d6c45ac` | `FIXED` (under GC strat with `delta0=0`, `r=2` emits `UserWarning`, `test_kind='descriptive_r2_gc'`, `p=NaN`; unaligned isochores `r=2` `0/40`, `r=3` `3/40`) |
+| `P4-B5` | `[BLOCKING]` | Minimum-effect test dropped jackknife `t` reference | `d6c45ac` | `FIXED` (`df_t` & `word_se_jk` passed to `minimum_effect_test`; `fewblocks` `B=10` `delta0=1e-6` controlled) |
+| `P4-B6` | `[BLOCKING]` | Background scans uncalibrated by default; no combined GC + repeat mode | `d6c45ac` | `FIXED` (`scan_background` defaults to `gc_block_jackknife+rao_scott`; `gcrep` `20/20` `explore` vs `1/20` `scan_background`) |
+| `P4-B7` | `[BLOCKING]` | `rao_scott=True` had no effect on `E4`/`gc_cmh` scans | `886da1a`, `d6c45ac` | `FIXED` (unified `stratified_cmh_core` + `want_blocks` wired through `pipeline.py`) |
+| `P4-B8` | `[BLOCKING]` | `Q_CMH` skipped one-block strata and did not centre block scores | `886da1a` | `FIXED` (all strata included, centred once globally; 7 single-seq tandem strata `2/60 = 0.033`) |
+| `P4-B9` | `[BLOCKING]` | `E4` had no sparse-cell guard | `886da1a`, `d6c45ac` | `FIXED` (mean count/cell guard + pipeline `sparse_warned`; `sparse_e4_guard` PASS) |
+| `P4-B10` | `[BLOCKING]` | `exact_e1` overwrote calibrated p-values | `dd1f805` | `FIXED` (`sparse_policy="exact_e1"` deleted) |
+| `P4-B11` | `[BLOCKING]` | K ≥ 3 contrasts defaulted to unguarded asymptotic Holm | `d6c45ac` | `FIXED` (all `K >= 2` default to `max_t`; `k3_null_default_max_t` `1/20`) |
+| `P4-B12` | `[BLOCKING]` | Raw jackknife function anticonservative on sparse cells | `d6c45ac` | `FIXED` (`min_expected_cell=5.0` inside `block_jackknife_variance`; `direct_bj_sparse_guard` PASS) |
+| `P4-B13` | `[BLOCKING]` | G8 labelled ordinary motifs `compositional_domain` | `ed1c0a8` | `FIXED` (SW-majority rule: `>=3` rej, majority `SW_all >= 0.50`, 1 sign; motif `0`, GC-domain `4/4`) |
+| `P4-B14` | `[BLOCKING]` | `epsilon_rms` biased low under overdispersion and palindromic masks | `ed1c0a8` | `FIXED` (`sqrt(max(0, (G^2 - c*df)/N_phys))`, `N_phys=n_loci` palindromic, `n_eff=N_phys/c` in `ncx2`) |
+| `P4-B15` | `[BLOCKING]` | Minimum-effect gate compared point estimate; `p_min_effect` unused | `ed1c0a8` | `FIXED` (gates strictly on `p_min_effect <= alpha_m`) |
+| `P4-B16` | `[BLOCKING]` | Admissibility gates failed open or were hard-coded | `ed1c0a8` | `FIXED` (fail-closed `calibrated` -> `'uncalibrated'`; `behrens_fisher_flag` from `perm_res.mask_bf_flag`) |
+| `P4-B17` | `[BLOCKING]` | Diffuse suppression could hide real words | `ed1c0a8` | `FIXED` (flag-only `suppressed_diffuse_mask`; never mutates `rejected`) |
+| `P4-B18` | `[BLOCKING]` | Regime labels changed with sequencing depth | `ed1c0a8` | `FIXED` (`X1` four-label tree cuts on `f_peel_star_1 < 0.50`) |
+| `P4-B19` | `[BLOCKING]` | High-order Markov surrogates drifted towards uniform composition | `a991dd3` | `FIXED` (hierarchical back-off `mass=2.0`, `block_bp=None` pooled option; GC preserved on 5 kb & 59-nt reads) |
+| `P4-B20` | `[BLOCKING]` | Spike-in at ε = 0 was not a null | `a991dd3` | `FIXED` (disjoint halves + without-replacement Gumbel-max `SpikeInResult`; `epsilon=0` null calibrated) |
+| `P4-B21` | `[BLOCKING]` | `lsgkm` two-sample p-value invalid | `a991dd3` | `FIXED` (dedup exact seqs, 50/50 hold-out `mannwhitneyu`, raises on `NaN`, no hard-coded path) |
+| `P4-B22` | `[BLOCKING]` | Second-order Rao–Scott missed level with one dominant direction | `47694db` | `FIXED` (studentized Rademacher WB `T=Q/tr(K)` for `nu>=16`, `F` fallback `nu<16`; rank-1 `B=24/64` `a=.0025` `1/400=0.0025`) |
+| `P4-B23` | `[BLOCKING]` | Oracle tests tuned to their seeds | `47694db` | `FIXED` (rebuilt end-to-end `test_p4_diffuse_oracle_fail.py`, kills `M01/M07/M13/M14/M16/M20/M21/M25`, `5/5` `SEED_OFFSET`s) |
+| `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous/stale experiments, benchmark provenance, misnamed checks | `dd1f805`–`47694db` | `FIXED` (dead config fields removed, `run_contrast_scan` guards/E4 wired, `Beta(5,3)` vs `Beta(30,50)`, committed `max_span=12` `6.26 s` bench, `k_max=max(2,d//3)`, pre-peel subtype, Bonferroni `irreducible_rung`) |
+| `P4-X1..X10` | `[SIMPLIFY]` | Four-label tree, 1 CMH core, 1-pass perm, drop C2/Meinshausen/tie guards/dead code, 3-call API, 3 validation drivers | `dd1f805`–`47694db` | `DONE` (library trimmed ~3,200+ net lines; sandbox `11` drivers -> `3` + `val_common.py`, `-65,608` deleted lines in `47694db`) |
 
 ---
 
