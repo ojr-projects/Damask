@@ -697,9 +697,9 @@ def run_background_scan(
         raise ValueError(
             f"calibration_mode='block_jackknife' supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
         )
-    if rao_scott and cfg.explainer not in ("E2", "E3"):
+    if rao_scott and cfg.explainer not in ("E2", "E3", "E4"):
         raise ValueError(
-            f"rao_scott=True supports explainer 'E2' or 'E3', got {cfg.explainer!r}"
+            f"rao_scott=True supports explainer 'E2', 'E3', or 'E4', got {cfg.explainer!r}"
         )
 
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
@@ -977,7 +977,8 @@ def run_background_scan(
 
         # Phase 4A: optional mask-level diffuse/focal decomposition card.
         if decomposition is not None:
-            if calibration_mode == "gc_cmh" or cfg.explainer == "E4":
+            use_q_cmh = (calibration_mode == "gc_cmh") or (cfg.explainer == "E4")
+            if use_q_cmh:
                 q_mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = (
                     "e4_gc_cmh"
                     if (cfg.explainer == "E4" and calibration_mode == "gc_cmh")
@@ -1020,6 +1021,7 @@ def run_background_scan(
                 tbl,
                 prior=d_prior,
                 block_tables=d_blk,
+                omnibus_result=m_res if use_q_cmh else None,
                 config=decomposition,
                 alpha=a,
                 admissibility_overrides=overrides_bg,
@@ -1076,8 +1078,9 @@ def run_background_scan(
     decomp_cards_out: tuple[MaskDecompositionCard, ...] | None = None
     geom_summaries_out: tuple[GeometryFamilySummary, ...] | None = None
     if decomposition is not None and raw_decomp_cards:
+        g8_cards = decomp_mod.apply_scan_g8_exchangeability(raw_decomp_cards)
         decomp_cards_out = decomp_mod.apply_decomposition_fwer(
-            raw_decomp_cards,
+            g8_cards,
             alpha=a,
             joint_fwer_split=decomposition.joint_fwer_split,
         )
@@ -1489,6 +1492,7 @@ def run_contrast_scan(
         else a
     )
     perm_matrix_g2: np.ndarray | None = None
+    acc_g2z = None
     if multiplicity_mode == "holm":
         p_adj, rejected, mult_summary = multiplicity.holm_adjust(
             contrasts_table.rung3_p, alpha=alpha_word_c1
@@ -1541,7 +1545,7 @@ def run_contrast_scan(
             max_iter=cfg.ipf_max_iter,
         )
         if decomposition is not None and is_binary_01:
-            _, perm_matrix_g2 = contrasts.permutation_max_t_c1(
+            acc_g2z, perm_matrix_g2 = contrasts.permutation_max_t_c1(
                 perm_corpus,
                 resolved_masks,
                 n_perm=n_perm_i,
@@ -1580,10 +1584,26 @@ def run_contrast_scan(
             )
             for i_c, ctbl_i in enumerate(contrast_raw_tables)
         ]
+        # Compute joint Westfall-Young max-T Level-1 p-values directly so discrete
+        # 1/(n_perm+1)-floored marginal p-values are never divided by w_m (Pass 6 [CRITICAL-4]).
+        p_overrides_c1: list[float] | None = None
+        if acc_g2z is not None and perm_matrix_g2 is not None:
+            p_overrides_c1 = []
+            for i_c, card_i in enumerate(raw_c1_cards):
+                df_i = max(float(card_i.df_eff), 1.0)
+                pm_row = perm_matrix_g2[i_c]
+                fin_pm = pm_row[np.isfinite(pm_row)]
+                c_hat_i = float(np.mean(fin_pm)) / df_i if fin_pm.size > 0 else 1.0
+                z_obs_i = contrasts.wilson_hilferty_g2_z(
+                    np.array([card_i.g2_init]), max(c_hat_i, 1e-12), df_i
+                )
+                p_overrides_c1.append(float(acc_g2z.empirical_p(z_obs_i)[0]))
+        g8_c1_cards = decomp_mod.apply_scan_g8_exchangeability(raw_c1_cards)
         c1_decomp_cards = decomp_mod.apply_decomposition_fwer(
-            raw_c1_cards,
+            g8_c1_cards,
             alpha=a,
             joint_fwer_split=decomposition.joint_fwer_split,
+            p_mask_adj_overrides=p_overrides_c1,
         )
         c1_geom_summaries = decomp_mod.aggregate_geometry_families(c1_decomp_cards)
         if decomposition.suppress_diffuse_words and len(contrasts_table) > 0:
@@ -1594,6 +1614,7 @@ def run_contrast_scan(
                 [int(mi) in diff_idxs for mi in contrasts_table.mask_idx.tolist()],
                 dtype=bool,
             )
+            contrasts_table.suppressed_diffuse_mask = c1_supp_mask
             rejected = rejected.copy()
             rejected[c1_supp_mask] = False
 

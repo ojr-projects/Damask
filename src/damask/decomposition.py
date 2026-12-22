@@ -580,8 +580,11 @@ def check_g8_exchangeability(
     if sw_z_by_order is not None and (2 in sw_z_by_order) and (4 in sw_z_by_order):
         z2 = float(sw_z_by_order[2])
         z4 = float(sw_z_by_order[4])
-        z3_ok = True if 3 not in sw_z_by_order else abs(float(sw_z_by_order[3])) < 2.5
-        z5_ok = True if 5 not in sw_z_by_order else abs(float(sw_z_by_order[5])) < 2.5
+        # Scale-consistent odd-order tolerance so finite-sample 50/50 domain
+        # asymmetry at large |z2|, |z4| does not spuriously fail |z3| < 2.5.
+        odd_tol = max(2.5, 0.15 * min(abs(z2), abs(z4)))
+        z3_ok = True if 3 not in sw_z_by_order else abs(float(sw_z_by_order[3])) < odd_tol
+        z5_ok = True if 5 not in sw_z_by_order else abs(float(sw_z_by_order[5])) < odd_tol
         cumulant_match = bool(
             math.isfinite(z2)
             and math.isfinite(z4)
@@ -913,7 +916,7 @@ def fit_rank1_factor_peakedness(
         for f in best_factors
     )
     pred_best_word_share = float(math.prod(pos_peakedness))
-    is_degenerate_iupac = bool(rank1_var_frac >= 0.70 and max(pos_peakedness) <= 0.45)
+    is_degenerate_iupac = bool(rank1_var_frac >= 0.70 and max(pos_peakedness) <= 0.50)
     return {
         "rank1_var_frac": rank1_var_frac,
         "pos_peakedness": pos_peakedness,
@@ -1566,7 +1569,7 @@ def classify_mask_regime(
     gates_ok = all(admissibility_flags.get(k) is not False for k in _G_REQUIRED_KEYS)
     if f_peel_star_kmax < 0.50 and gates_ok:
         max_pi = max((float(x) for x in pos_peakedness), default=1.0)
-        if math.isfinite(rank1_var_frac) and rank1_var_frac >= 0.70 and max_pi <= 0.45:
+        if math.isfinite(rank1_var_frac) and rank1_var_frac >= 0.70 and max_pi <= 0.50:
             return ("diffuse", "degenerate_iupac")
         low_ratio = (
             math.isfinite(n_eff_wh)
@@ -1628,13 +1631,64 @@ def aggregate_geometry_families(
     return tuple(summaries)
 
 
+def apply_scan_g8_exchangeability(
+    cards: Sequence[MaskDecompositionCard],
+    *,
+    sw_z_by_order: dict[int, float] | None = None,
+    cv_thresh: float = 0.25,
+) -> list[MaskDecompositionCard]:
+    """Run G8 exchangeability across equal-order cards in a multi-mask scan (DC-F6, DC-A5)."""
+    by_order: dict[int, list[int]] = {}
+    for idx, c in enumerate(cards):
+        by_order.setdefault(c.order, []).append(idx)
+
+    # Derive median SW_all signed z per order from cards when not explicitly supplied.
+    eff_sw_z: dict[int, float] = {} if sw_z_by_order is None else dict(sw_z_by_order)
+    if sw_z_by_order is None:
+        for r_ord, idxs in by_order.items():
+            sw_zs = [
+                float(cards[i].top_phys_z)
+                for i in idxs
+                if cards[i].top_phys_axis == "SW_all" and math.isfinite(cards[i].top_phys_z)
+            ]
+            if sw_zs:
+                eff_sw_z[r_ord] = float(np.median(sw_zs))
+
+    out = list(cards)
+    for r_ord, idxs in by_order.items():
+        if len(idxs) < 2:
+            continue
+        grp = [out[i] for i in idxs]
+        # Skip orders where every card is already null / below_min_effect
+        if not any(c.regime not in ("null", "below_min_effect") or c.p_mask_cal <= 0.05 for c in grp):
+            continue
+        g8_res = check_g8_exchangeability(
+            grp,
+            sw_z_by_order=eff_sw_z if eff_sw_z else None,
+            cv_thresh=cv_thresh,
+        )
+        is_comp = bool(g8_res["is_compositional_domain"])
+        for i in idxs:
+            flags_i = dict(out[i].admissibility_flags)
+            flags_i["g8_exchangeable"] = not is_comp
+            out[i] = dataclasses.replace(out[i], admissibility_flags=flags_i)
+    return out
+
+
 def apply_decomposition_fwer(
     cards: Sequence[MaskDecompositionCard],
     *,
     alpha: float = 0.05,
     joint_fwer_split: tuple[float, float] | None = None,
+    p_mask_adj_overrides: Sequence[float] | None = None,
 ) -> tuple[MaskDecompositionCard, ...]:
-    """Apply order-balanced closed-testing FWER control across decomposition cards."""
+    """Apply order-balanced closed-testing FWER control across decomposition cards.
+
+    When ``p_mask_adj_overrides`` is supplied (e.g. joint Westfall-Young max-T
+    Level-1 p-values from ``permutation_max_t_c1(..., stat='g2_mask_z')``), Level-1
+    uses those already-FWER-adjusted p-values directly rather than dividing a
+    discrete ``1/(n_perm+1)``-floored per-mask p-value by ``w_m``.
+    """
     if not cards:
         return ()
     if not (0.0 < alpha <= 1.0):
@@ -1652,20 +1706,34 @@ def apply_decomposition_fwer(
         order_counts[c.order] = order_counts.get(c.order, 0) + 1
     n_orders = len(order_counts)
 
-    # First pass: compute order-balanced adjusted p-values and re-classify regimes.
+    # First pass: compute order-balanced adjusted p-values for Levels 1, 2a, and 2b.
     updated: list[MaskDecompositionCard] = []
-    for c in cards:
+    for idx_c, c in enumerate(cards):
         w_m = 1.0 / (float(n_orders) * float(order_counts[c.order]))
-        alpha_m = w_m * eff_alpha
-        p_mask_adj = min(1.0, float(c.p_mask_cal) / w_m) if math.isfinite(c.p_mask_cal) else float("nan")
+        if p_mask_adj_overrides is not None and idx_c < len(p_mask_adj_overrides):
+            ov = float(p_mask_adj_overrides[idx_c])
+            p_mask_adj = ov if math.isfinite(ov) else float("nan")
+        else:
+            p_mask_adj = (
+                min(1.0, float(c.p_mask_cal) / w_m)
+                if math.isfinite(c.p_mask_cal)
+                else float("nan")
+            )
+        p_res_adj = (
+            min(1.0, float(c.p_res_cal) / w_m)
+            if math.isfinite(c.p_res_cal)
+            else float("nan")
+        )
         top_p_adj_g = (
             min(1.0, float(c.top_phys_p_adj) / w_m)
             if math.isfinite(c.top_phys_p_adj)
             else float("nan")
         )
-        g8_comp = c.admissibility_flags.get("g8_exchangeable") is False
+        flags_g = dict(c.admissibility_flags)
+        flags_g["g6_post_peel"] = bool(math.isfinite(p_res_adj) and p_res_adj <= eff_alpha)
+        g8_comp = flags_g.get("g8_exchangeable") is False
         delta0_implied = (
-            0.0 if c.admissibility_flags.get("g1_min_effect") is not False else c.epsilon_rms
+            0.0 if flags_g.get("g1_min_effect") is not False else c.epsilon_rms
         )
         regime, subtype = classify_mask_regime(
             p_mask_adj=p_mask_adj,
@@ -1674,7 +1742,7 @@ def apply_decomposition_fwer(
             delta0_mask=delta0_implied,
             downsampling_stable=c.downsampling_stable,
             g8_is_compositional_domain=g8_comp,
-            p_res_cal=c.p_res_cal,
+            p_res_cal=p_res_adj,
             f_peel_star_1=c.f_peel_star_1,
             f_peel_star_kmax=c.f_peel_star_kmax,
             k_peeled=c.k_peeled,
@@ -1684,16 +1752,16 @@ def apply_decomposition_fwer(
             df_eff=c.df_eff,
             top_phys_p_adj=top_p_adj_g,
             top_phys_r2=c.top_phys_r2,
-            admissibility_flags=c.admissibility_flags,
+            admissibility_flags=flags_g,
         )
-        # Keep closed-testing note: level-2a/2b compared at alpha_m == p_mask_adj vs eff_alpha
-        _ = alpha_m
         updated.append(
             dataclasses.replace(
                 c,
                 p_mask_adj=p_mask_adj,
+                top_phys_p_adj=top_p_adj_g,
                 regime=regime,
                 diffuse_subtype=subtype,
+                admissibility_flags=flags_g,
             )
         )
 
@@ -1709,7 +1777,9 @@ def apply_decomposition_fwer(
 # 7. High-level orchestrators for background and contrast masks
 # ---------------------------------------------------------------------------
 def _default_k_max(d_base: int, k_max_cap: int) -> int:
-    return int(min(max(1, k_max_cap), max(2, d_base // 3)))
+    # Cap r=2 (d_base=9 -> 1) so 4-cell paired relations (WC_pair, ID_pair) do not
+    # peel 3 of their 4 cells into 'unresolved' at high G^2 (Pass 6 [IMPORTANT-5]).
+    return int(min(max(1, k_max_cap), max(1, d_base // 6)))
 
 
 def _build_card_from_state(
@@ -1742,6 +1812,8 @@ def _build_card_from_state(
     tol: float,
     max_iter: int,
     use_e1_only: bool = False,
+    pre_m0: IPFResult | None = None,
+    pre_fisher: NullSpaceFisher | None = None,
 ) -> MaskDecompositionCard:
     r = mask.order
     rc_w = build_rc_word_perm(r).astype(np.intp)
@@ -1789,8 +1861,25 @@ def _build_card_from_state(
         obs, post_exp, blank_mask, is_contrast=is_contrast
     )
 
-    if z_sym.size > 0 and b_wh_full.shape[1] == z_sym.size:
-        u_vec = b_wh_full @ z_sym
+    # On diffuse masks (f*_peel < 0.50), evaluate rank-1 peakedness on the pre-peel
+    # whitened tensor when available so peeling 1-3 noise-boosted cells does not punch
+    # 0.0 holes that inflate max_j pi_j above 0.45 (Pass 6 [IMPORTANT-4]).
+    r1_z_sym = z_sym
+    r1_b_wh = b_wh_full
+    if fk < 0.50 and pre_m0 is not None and pre_fisher is not None and pre_fisher.effective_df > 0:
+        z_pre, b_pre = lowdin_whiten_wh_scores(
+            obs,
+            np.asarray(pre_m0.expected, dtype=np.float64),
+            pre_fisher,
+            is_palindromic_both_strand=is_pal_both,
+            rc_word_perm=rc_w,
+        )
+        if z_pre.size > 0 and b_pre.shape[1] == z_pre.size:
+            r1_z_sym = z_pre
+            r1_b_wh = b_pre
+
+    if r1_z_sym.size > 0 and r1_b_wh.shape[1] == r1_z_sym.size:
+        u_vec = r1_b_wh @ r1_z_sym
         r1 = fit_rank1_factor_peakedness(u_vec, r)
     else:
         default_pi = tuple(1.0 / 3.0 for _ in range(r))
@@ -1920,6 +2009,7 @@ def decompose_background_mask(
     *,
     prior: np.ndarray | None = None,
     block_tables: BlockCountTables | None = None,
+    omnibus_result: MaskTestResult | None = None,
     config: DecompositionConfig | None = None,
     alpha: float = 0.05,
     alpha_m: float | None = None,
@@ -1943,10 +2033,28 @@ def decompose_background_mask(
     n_orbits = int(np.count_nonzero(np.arange(ALPHABET_SIZE ** r) <= rc_w)) if is_pal_both else (ALPHABET_SIZE ** r)
     gate_alpha = min(float(cfg.peel_alpha_decomp), 0.05 / max(1, n_orbits))
 
+    # Calibrate peeling threshold BEFORE peeling when block_tables are supplied
+    # (Pass 6 [IMPORTANT-3]) so overdispersed backgrounds never peel noise words.
+    peel_alpha_eff = gate_alpha
+    if block_tables is not None:
+        t1_pre, _, fisher_pre = stats.scan_mask_with_peeling(
+            table, prior=prior, peel_alpha=gate_alpha, max_peel=0, tol=tol, max_iter=max_iter
+        )
+        t1_cal_pre = calibration.rao_scott_scale_t1(
+            t1_pre, table, block_tables, fisher_pre, order="auto", min_nu_second_order=10.0
+        )
+        c_pre = max(1.0, float(t1_cal_pre.rs_scale) if t1_cal_pre.rs_scale is not None else 1.0)
+        if c_pre > 1.0:
+            z_gate = float(sp_stats.norm.isf(0.5 * gate_alpha))
+            peel_alpha_eff = min(
+                gate_alpha,
+                max(float(sp_stats.norm.sf(z_gate * math.sqrt(c_pre)) * 2.0), 1e-300),
+            )
+
     t1_res, _, fisher_init, post_state = stats.scan_mask_with_peeling(
         table,
         prior=prior,
-        peel_alpha=gate_alpha,
+        peel_alpha=peel_alpha_eff,
         max_peel=k_max,
         tol=tol,
         max_iter=max_iter,
@@ -1954,10 +2062,28 @@ def decompose_background_mask(
         stop_half_df=True,
     )
 
-    if block_tables is not None:
+    if omnibus_result is not None:
+        # Honour caller-supplied stratified Q_CMH / E4 omnibus result (Pass 6 [CRITICAL-3]).
+        g2_init_use = float(omnibus_result.g2)
+        cal_scale = float(omnibus_result.rs_scale) if omnibus_result.rs_scale is not None else 1.0
+        df_eff = float(omnibus_result.df_eff) if omnibus_result.df_eff is not None else float(omnibus_result.df)
+        p_mask_cal = float(omnibus_result.p_value)
+        block_var_post = (
+            calibration.block_jackknife_variance(
+                table, block_tables, post_state.cur_m0, post_state.cur_fisher
+            )
+            if (block_tables is not None and post_state.cur_fisher.effective_df > 0)
+            else None
+        )
+        p_res_cal = max(
+            p_mask_cal,
+            float(sp_stats.chi2.sf(max(0.0, g2_init_use / max(cal_scale, 1e-30)), max(df_eff, 1e-9))),
+        )
+    elif block_tables is not None:
         t1_cal = calibration.rao_scott_scale_t1(
             t1_res, table, block_tables, fisher_init, order="auto", min_nu_second_order=10.0
         )
+        g2_init_use = float(t1_res.g2)
         cal_scale = float(t1_cal.rs_scale) if t1_cal.rs_scale is not None else 1.0
         df_eff = float(t1_cal.df_eff) if t1_cal.df_eff is not None else float(t1_res.df)
         p_mask_cal = float(t1_cal.p_value)
@@ -1982,6 +2108,7 @@ def decompose_background_mask(
             block_var_post = None
             p_res_cal = 1.0
     else:
+        g2_init_use = float(t1_res.g2)
         cal_scale = 1.0
         df_eff = float(t1_res.df)
         p_mask_cal = float(t1_res.p_value)
@@ -2002,7 +2129,7 @@ def decompose_background_mask(
         is_contrast=False,
         is_pal_both=is_pal_both,
         strand_mode=table.strand_mode,
-        g2_init=float(t1_res.g2),
+        g2_init=g2_init_use,
         df_eff=df_eff,
         cal_scale=cal_scale,
         p_mask_cal=p_mask_cal,
@@ -2024,6 +2151,8 @@ def decompose_background_mask(
         prior=prior,
         tol=tol,
         max_iter=max_iter,
+        pre_m0=t1_res.ipf,
+        pre_fisher=fisher_init,
     )
 
 

@@ -1182,6 +1182,7 @@ def _find_collinear_alias_groups(
     *,
     cos_tol: float = 1e-6,
     identifiable_mask: np.ndarray | None = None,
+    rc_cell_perm: np.ndarray | None = None,
 ) -> dict[int, list[int]]:
     """Find connected components of algebraically collinear active canonical orbits.
 
@@ -1208,8 +1209,11 @@ def _find_collinear_alias_groups(
     z_full[:, fisher.active_mask] = z_pos
 
     if fisher.is_palindromic_both_strand:
-        r = int(round(math.log(n_cells, ALPHABET_SIZE)))
-        rc_perm = build_rc_word_perm(r).astype(np.intp)
+        if rc_cell_perm is not None:
+            rc_perm = np.asarray(rc_cell_perm, dtype=np.intp).ravel()
+        else:
+            r = int(round(math.log(n_cells, ALPHABET_SIZE)))
+            rc_perm = build_rc_word_perm(r).astype(np.intp)
         z_sel = z_full[:, sel] + z_full[:, rc_perm[sel]]
     else:
         z_sel = z_full[:, sel]
@@ -1373,7 +1377,6 @@ def scan_mask_with_peeling(
         if cur_fisher.effective_df <= 0:
             break
         if stop_half_df and cur_fisher.effective_df <= df_init // 2:
-            break
             break
 
         cur_scan = score_words_t2b(

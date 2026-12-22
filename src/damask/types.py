@@ -503,12 +503,13 @@ class ContrastScanTable:
     g2_contrast: np.ndarray         # float64
     df: np.ndarray                  # int16
     irreducible_rung: np.ndarray    # int8 (0 = none rejected)
+    suppressed_diffuse_mask: np.ndarray | None = None  # bool (DC-F4)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
 
     def to_dict(self) -> dict[str, np.ndarray]:
-        return {
+        d = {
             "mask_idx": self.mask_idx,
             "order": self.order,
             "word_code": self.word_code,
@@ -524,6 +525,9 @@ class ContrastScanTable:
             "df": self.df,
             "irreducible_rung": self.irreducible_rung,
         }
+        if self.suppressed_diffuse_mask is not None:
+            d["suppressed_diffuse_mask"] = self.suppressed_diffuse_mask
+        return d
 
     def row(self, i: int, mask: Mask) -> ContrastResult:
         r = int(self.order[i])

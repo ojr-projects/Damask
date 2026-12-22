@@ -1188,8 +1188,9 @@ def stratified_q_cmh(
     sigma_cmh = np.zeros((d0, d0), dtype=np.float64)
     gc_subs = _build_gc_subcorpora(corpus)
 
-    # Track per-GC-stratum expecteds/masks if block-level RS is requested.
-    saved_gc_fits: list[tuple[int, np.ndarray, np.ndarray, np.ndarray | None]] = []
+    # Track per-GC-stratum expecteds/masks/fisher if block-level RS is requested.
+    saved_gc_fits: list[tuple[int, np.ndarray, np.ndarray, NullSpaceFisher]] = []
+    kappa_pal = 2.0 if is_pal_both else 1.0
 
     if mode == "gc_cmh":
         k_markov = min(r - 1, mask.span - 2)
@@ -1239,9 +1240,9 @@ def stratified_q_cmh(
                 lower=True,
                 check_finite=False,
             )
-            sigma_cmh += p_s.T @ p_s
+            sigma_cmh += kappa_pal * (p_s.T @ p_s)
             if block_size is not None:
-                saved_gc_fits.append((s_idx, exp_f, act, prior_s))
+                saved_gc_fits.append((s_idx, exp_f, act, fisher_s))
     else:
         rc_gap_perm = build_rc_word_perm(g).astype(np.intp) if (is_pal_both and g > 0) else None
         for sub_c in gc_subs:
@@ -1298,6 +1299,7 @@ def stratified_q_cmh(
                         lower=True,
                         check_finite=False,
                     )
+                    sigma_cmh += p_i.T @ p_i
                 else:
                     u_cmh += b0[act].T @ r_i
                     p_i = la.solve_triangular(
@@ -1306,7 +1308,7 @@ def stratified_q_cmh(
                         lower=True,
                         check_finite=False,
                     )
-                sigma_cmh += p_i.T @ p_i
+                    sigma_cmh += kappa_pal * (p_i.T @ p_i)
 
     evals, evecs = la.eigh(0.5 * (sigma_cmh + sigma_cmh.T))
     max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
@@ -1325,11 +1327,13 @@ def stratified_q_cmh(
 
     # Optional macro-block Wishart-safe Rao-Scott scaling for gc_cmh mode.
     if block_size is not None and mode == "gc_cmh" and saved_gc_fits:
-        # Build per-block centered whitened scores across saved GC strata.
+        # Build per-stratum margin-projected centered block scores, then combine
+        # covariance matrices with per-stratum B_s / (B_s - 1) scaling.
         inv_sqrt_ev = 1.0 / np.sqrt(evals_k)
-        w_blocks_list: list[np.ndarray] = []
-        z_blocks_list: list[np.ndarray] = []
-        for s_idx, exp_f, act, _ in saved_gc_fits:
+        m_mat = np.zeros((df_cmh, df_cmh), dtype=np.float64)
+        eff_nu_terms: list[float] = []
+        used_any = False
+        for s_idx, exp_f, act, fisher_s in saved_gc_fits:
             sub_c = gc_subs[s_idx]
             blk_s = counting.count_mask_blocks(
                 sub_c, mask, block_size=int(block_size), max_blocks=int(max_blocks)
@@ -1342,33 +1346,39 @@ def stratified_q_cmh(
             if bw_sum <= 0.0:
                 continue
             w_b = bw / bw_sum
-            # Centered stratum residual per block: (n_b - w_b * m_s) on active support.
+            denom_s = 1.0 - float(np.sum(w_b * w_b))
+            if denom_s <= 0.0:
+                continue
+            c_ws = 1.0 / denom_s
+            # Centered stratum residual projected through within-stratum IPF operator
+            # Sigma_+^(s) W_{+,s}^{-1} = B_+ F_s^{-1} B_+^T W_{+,s}^{-1}.
             res_b = bc_2d[:, act] - np.outer(w_b, exp_f[act])
-            u_b = b0[act].T @ res_b.T  # (d0, B_s)
-            z_b = ((evecs_k.T @ u_b) * inv_sqrt_ev[:, None])  # (df_cmh, B_s)
-            z_blocks_list.append(z_b)
-            w_blocks_list.append(bw)
-        if z_blocks_list:
-            z_all = np.concatenate(z_blocks_list, axis=1)
-            w_all = np.concatenate(w_blocks_list)
-            w_norm = w_all / float(np.sum(w_all))
-            sum_w2 = float(np.sum(w_norm * w_norm))
-            eff_b = 1.0 / sum_w2 if sum_w2 > 0.0 else 1.0
-            nu = eff_b - 1.0
-            if nu > 1.0 and (1.0 - sum_w2) > 0.0:
-                c_w = 1.0 / (1.0 - sum_w2)
-                m_mat = c_w * (z_all @ z_all.T)
-                tr_m = float(np.trace(m_mat))
-                if math.isfinite(tr_m) and tr_m > 0.0:
-                    if nu < float(min_nu_second_order):
-                        rs_scale = tr_m / float(df_cmh)
-                        df_eff = float(df_cmh)
-                    else:
-                        tr_m2 = float(np.sum(m_mat * m_mat))
-                        u_fac = (nu * nu) / ((nu - 1.0) * (nu + 2.0))
-                        tr_l2 = max(u_fac * (tr_m2 - (tr_m * tr_m) / nu), (tr_m * tr_m) / float(df_cmh))
-                        rs_scale = tr_l2 / tr_m
-                        df_eff = (tr_m * tr_m) / tr_l2
+            inv_exp_act = 1.0 / np.maximum(exp_f[act], 1e-300)
+            v_b = fisher_s.eff_basis.T @ (res_b.T * inv_exp_act[:, None])
+            r_proj_b = fisher_s.eff_basis @ la.cho_solve(
+                (fisher_s.chol_inv_fisher, True), v_b, check_finite=False
+            )
+            u_b = b0[act].T @ r_proj_b  # (d0, B_s)
+            z_b = (evecs_k.T @ u_b) * inv_sqrt_ev[:, None]  # (df_cmh, B_s)
+            m_mat += c_ws * (z_b @ z_b.T)
+            eff_nu_terms.append((1.0 / float(np.sum(w_b * w_b))) - 1.0)
+            used_any = True
+        if used_any:
+            nu = float(sum(eff_nu_terms))
+            tr_m = float(np.trace(m_mat))
+            if math.isfinite(tr_m) and tr_m > 0.0:
+                if nu < float(min_nu_second_order) or nu <= 1.0:
+                    rs_scale = tr_m / float(df_cmh)
+                    df_eff = float(df_cmh)
+                else:
+                    tr_m2 = float(np.sum(m_mat * m_mat))
+                    u_fac = (nu * nu) / ((nu - 1.0) * (nu + 2.0))
+                    tr_l2 = max(
+                        u_fac * (tr_m2 - (tr_m * tr_m) / nu),
+                        (tr_m * tr_m) / float(df_cmh),
+                    )
+                    rs_scale = tr_l2 / tr_m
+                    df_eff = (tr_m * tr_m) / tr_l2
 
     p_val = float(sp_stats.chi2.sf(max(0.0, q_cmh / max(rs_scale, 1e-30)), max(df_eff, 1e-9)))
     return MaskTestResult(

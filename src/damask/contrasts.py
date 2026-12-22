@@ -1302,18 +1302,21 @@ test_contrast_c2_prior.__test__ = False  # type: ignore[attr-defined]
 
 def wilson_hilferty_g2_z(
     g2_vals: np.ndarray | float,
-    c_hat: float,
+    c_hat: np.ndarray | float,
     df: float,
 ) -> np.ndarray:
     """Pivotalized Wilson-Hilferty normal score for scaled ``G^2 / c_hat ~ chi^2_df``."""
     arr = np.asarray(g2_vals, dtype=np.float64)
+    c_arr = np.asarray(c_hat, dtype=np.float64)
     df_f = float(df)
-    c_f = float(c_hat)
-    if df_f <= 0.0 or not math.isfinite(c_f) or c_f <= 0.0:
+    if df_f <= 0.0:
         return np.zeros_like(arr, dtype=np.float64)
-    x = np.maximum(arr / c_f, 0.0)
+    safe_c = np.where(np.isfinite(c_arr) & (c_arr > 0.0), c_arr, 1.0)
+    x = np.maximum(arr / safe_c, 0.0)
     a = 2.0 / (9.0 * df_f)
-    return ((x / df_f) ** (1.0 / 3.0) - (1.0 - a)) / math.sqrt(a)
+    z = ((x / df_f) ** (1.0 / 3.0) - (1.0 - a)) / math.sqrt(a)
+    bad = (~np.isfinite(c_arr)) | (c_arr <= 0.0)
+    return np.where(bad, 0.0, z)
 
 
 def compute_gc_and_var_strata(
@@ -1679,14 +1682,93 @@ def permutation_max_t_c1(
                     else:
                         perm_stats[p0 + j] = 0.0
 
-        if perm_matrix is not None:
-            perm_matrix[m_i, :] = perm_stats
         if stat == "g2_mask_z":
             df_s = float(palindromic_sym_df(r)) if is_pal_both else float(3 ** r)
-            finite_ps = perm_stats[np.isfinite(perm_stats)]
-            c_hat = float(np.mean(finite_ps)) / df_s if (finite_ps.size > 0 and df_s > 0.0) else 1.0
-            acc.update(wilson_hilferty_g2_z(perm_stats, max(c_hat, 1e-12), df_s))
+            # Behrens-Fisher per-class dispersion studentisation (DC-F7):
+            # precompute per-sequence whitened pooled null-space score vectors z_i
+            # so unequal dispersion across imbalanced classes stays pivotal.
+            c_bf_obs = 1.0
+            c_bf_perm = np.ones(n_perm_i, dtype=np.float64)
+            n_seqs_c = perm_fg_u8.shape[0]
+            seq_lens_f = np.diff(seq_offsets).astype(np.float64)
+            pos_seqs = seq_lens_f > 0.0
+            if int(np.count_nonzero(pos_seqs)) >= 4 and int(labels.sum()) >= 2 and int((1 - labels).sum()) >= 2:
+                m_pool_res = ipf_mod.ipf(
+                    n_total.reshape((ALPHABET_SIZE,) * r),
+                    tol=tol,
+                    max_iter=max_iter,
+                    use_cpp=use_cpp,
+                    compute_diagnostics=True,
+                )
+                zero_tol_bf = 1e-11 * total_windows / n_words
+                f_pool = stats_mod.build_null_space_fisher(
+                    m_pool_res.expected,
+                    active_mask=None,
+                    is_palindromic_both_strand=is_pal_both,
+                    rc_word_perm=rc_w,
+                    zero_tol=zero_tol_bf,
+                )
+                if f_pool.effective_df > 0 and np.any(f_pool.active_mask):
+                    act_p = f_pool.active_mask
+                    exp_p = np.asarray(m_pool_res.expected, dtype=np.float64).ravel()[act_p]
+                    inv_exp_p = 1.0 / np.maximum(exp_p, 1e-300)
+                    kappa_bf = 2.0 if is_pal_both else 1.0
+                    # (d_eff, n_active) operator mapping c_i[act_p] -> z_i
+                    op_w = la.solve_triangular(
+                        f_pool.chol_inv_fisher,
+                        (f_pool.eff_basis * inv_exp_p[:, None]).T,
+                        lower=True,
+                        check_finite=False,
+                    ) / math.sqrt(kappa_bf)
+                    mu_unit = op_w @ (exp_p / total_windows)  # (d_eff,)
+                    z_seq = np.zeros((f_pool.effective_df, n_seqs_c), dtype=np.float64)
+                    # Build per-sequence score vectors in chunks to stay memory bounded.
+                    chunk_s = max(1, min(n_seqs_c, 256))
+                    for s0 in range(0, n_seqs_c, chunk_s):
+                        s1 = min(n_seqs_c, s0 + chunk_s)
+                        c_blk = np.zeros((n_words, s1 - s0), dtype=np.float64)
+                        for jj, si in enumerate(range(s0, s1)):
+                            o0 = int(seq_offsets[si])
+                            o1 = int(seq_offsets[si + 1])
+                            if o1 > o0:
+                                wc_si = word_codes[o0:o1]
+                                c_blk[:, jj] = np.bincount(wc_si, minlength=n_words)
+                        z_blk = op_w @ c_blk[act_p, :] - np.outer(mu_unit, seq_lens_f[s0:s1])
+                        z_seq[:, s0:s1] = z_blk
+                    q_seq = np.einsum("ij,ij->j", z_seq, z_seq)
+                    q_scaled = np.where(pos_seqs, q_seq * (total_windows / np.maximum(seq_lens_f, 1.0)), 0.0)
+                    d_eff_bf = float(f_pool.effective_df)
+
+                    def _compute_cbf(y_mat: np.ndarray) -> np.ndarray:
+                        # y_mat: float64 (n_seqs_c, m_cols) in {0, 1}
+                        y0 = 1.0 - y_mat
+                        k1 = np.maximum(y_mat.sum(axis=0), 2.0)
+                        k0 = np.maximum(y0.sum(axis=0), 2.0)
+                        n1 = np.maximum(seq_lens_f @ y_mat, 1e-12)
+                        n0 = np.maximum(seq_lens_f @ y0, 1e-12)
+                        f1 = n1 / total_windows
+                        f0 = 1.0 - f1
+                        s1_vec = z_seq @ y_mat
+                        s0_vec = z_seq @ y0
+                        ss1 = (q_scaled @ y_mat) - (total_windows / n1) * np.einsum("ij,ij->j", s1_vec, s1_vec)
+                        ss0 = (q_scaled @ y0) - (total_windows / n0) * np.einsum("ij,ij->j", s0_vec, s0_vec)
+                        d1 = np.maximum(ss1 / (d_eff_bf * (k1 - 1.0)), 0.1)
+                        d0 = np.maximum(ss0 / (d_eff_bf * (k0 - 1.0)), 0.1)
+                        return np.maximum(f0 * d1 + f1 * d0, 1e-6)
+
+                    c_bf_obs = float(_compute_cbf(labels.astype(np.float64)[:, None])[0])
+                    c_bf_perm = _compute_cbf(perm_fg_u8.astype(np.float64))
+
+            # Rescale perm_matrix so external callers computing mean(perm_matrix)/df_s
+            # obtain c_bf_obs directly and compare observed G^2 / c_bf_obs on the exact
+            # same studentised Behrens-Fisher scale as acc!
+            perm_rescaled = perm_stats * (c_bf_obs / c_bf_perm)
+            if perm_matrix is not None:
+                perm_matrix[m_i, :] = perm_rescaled
+            acc.update(wilson_hilferty_g2_z(perm_stats, c_bf_perm, df_s))
         else:
+            if perm_matrix is not None:
+                perm_matrix[m_i, :] = perm_stats
             acc.update(perm_stats)
 
     if perm_matrix is not None:
@@ -1814,13 +1896,18 @@ def peel_contrast_mask_curve(
             break
 
         # Detect Fisher-collinear 1-df alias equivalence class on binary contrast.
-        code_best = int(sel[best_row])
         if k_levels == 2 and fisher_cur.effective_df > 0:
             sel_cell_1 = sel * 2 + 1
+            rc_cell_perm = (
+                (rc_w[:, None] * k_levels + np.arange(k_levels, dtype=np.intp)[None, :]).ravel()
+                if is_pal_both
+                else None
+            )
             alias_map = stats_mod._find_collinear_alias_groups(
                 fisher_cur,
                 sel_cell_1,
                 cos_tol=1e-6,
+                rc_cell_perm=rc_cell_perm,
             )
             if best_row in alias_map and len(alias_map[best_row]) >= 2:
                 n_aliased_peels += 1
@@ -1966,10 +2053,11 @@ def e4_gap_stratified_contrast_c1(
                 b_sym = b0[act] + b0[rc_cell[act]]
                 u_cmh += b_sym.T @ r_i
                 p_i = la.solve_triangular(f_i.chol_inv_fisher, f_i.eff_basis.T @ b_sym, lower=True, check_finite=False)
+                sigma_cmh += p_i.T @ p_i
             else:
                 u_cmh += b0[act].T @ r_i
                 p_i = la.solve_triangular(f_i.chol_inv_fisher, f_i.eff_basis.T @ b0[act], lower=True, check_finite=False)
-            sigma_cmh += p_i.T @ p_i
+                sigma_cmh += (2.0 if is_pal_both else 1.0) * (p_i.T @ p_i)
 
     evals, evecs = la.eigh(0.5 * (sigma_cmh + sigma_cmh.T))
     max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
@@ -2033,7 +2121,8 @@ def check_behrens_fisher_dispersion(
         bc_2d = blk.block_counts.reshape(blk.n_blocks, n_cells).astype(np.float64)
         exp_f = np.asarray(m0.expected, dtype=np.float64).ravel()
         res_b = bc_2d[:, fisher.active_mask] - np.outer(w, exp_f[fisher.active_mask])
-        u_tilde = fisher.eff_basis.T @ res_b.T
+        inv_exp_act = 1.0 / np.maximum(exp_f[fisher.active_mask], 1e-300)
+        u_tilde = fisher.eff_basis.T @ (res_b.T * inv_exp_act[:, None])
         v_mat = la.cho_solve((fisher.chol_inv_fisher, True), u_tilde, check_finite=False)
         r_mat = fisher.eff_basis @ v_mat
         v_emp = c_w * np.einsum("ij,ij->i", r_mat, r_mat)
