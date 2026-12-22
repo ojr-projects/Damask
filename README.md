@@ -25,7 +25,7 @@ damask info
 
 ## CLI Quick Start
 
-All scan commands write `words.<ext>`, `masks.<ext>` (or `contrasts.<ext>`), optional `decomposition.<ext>`, and `summary.json` into `--out-dir` (`--format tsv|parquet|json`).
+All scan commands write `masks.<ext>`, `words.<ext>` (or `contrasts.<ext>` for `contrast`), optional `decomposition.<ext>`, and `summary.json` into `--out-dir` (`--format tsv|parquet|json`).
 
 ```bash
 # Background scan (GC-stratified block jackknife + Holm FWER, E3 null)

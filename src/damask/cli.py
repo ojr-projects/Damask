@@ -163,19 +163,29 @@ def _read_seq_annotations(
     if not lines:
         raise ValueError(f"Annotation file is empty: {path}")
 
+    seq_id_set = set(seq_ids)
     first_parts = lines[0].split("\t")
-    # Skip a single header line when parsing numeric values fails on line 0.
+    two_col_first = len(first_parts) >= 2
     start_idx = 0
-    if len(first_parts) >= 2:
-        try:
-            float(first_parts[1])
-        except ValueError:
-            start_idx = 1
+    if two_col_first:
+        id0 = first_parts[0].strip()
+        if id0 not in seq_id_set:
+            if kind == "float":
+                try:
+                    float(first_parts[1])
+                except ValueError:
+                    start_idx = 1
+            else:
+                start_idx = 1
     else:
-        try:
-            float(first_parts[0])
-        except ValueError:
-            start_idx = 1
+        if len(lines) == len(seq_ids) + 1:
+            if kind == "float":
+                try:
+                    float(first_parts[0])
+                except ValueError:
+                    start_idx = 1
+            else:
+                start_idx = 1
     data_lines = lines[start_idx:]
     if not data_lines:
         raise ValueError(f"Annotation file contains no data rows: {path}")
@@ -187,7 +197,10 @@ def _read_seq_annotations(
             parts = line.split("\t")
             if len(parts) < 2:
                 raise ValueError(f"Expected >= 2 tab-separated columns in {path}: {line!r}")
-            mapping[parts[0].strip()] = parts[1].strip()
+            sid_k = parts[0].strip()
+            if sid_k in mapping:
+                raise ValueError(f"Duplicate sequence ID {sid_k!r} in annotation file {path}")
+            mapping[sid_k] = parts[1].strip()
         raw_vals: list[str] = []
         missing: list[str] = []
         for sid in seq_ids:
@@ -212,10 +225,19 @@ def _read_seq_annotations(
             raise ValueError(f"Non-finite covariate value(s) in {path}")
         return arr
 
-    # Integer (or categorical string mapped deterministically to sorted ints)
+    # Integer (or categorical string mapped deterministically to sorted ints).
+    # Reject float-formatted strings like "1.0" rather than sorting lexicographically.
     try:
         return np.array([int(x) for x in raw_vals], dtype=np.int32)
     except ValueError:
+        for x in raw_vals:
+            try:
+                float(x)
+            except ValueError:
+                continue
+            raise ValueError(
+                f"Expected integer or categorical labels in {path}, got numeric non-integer {x!r}"
+            )
         uniq = sorted(set(raw_vals))
         lut = {k: idx for idx, k in enumerate(uniq)}
         return np.array([lut[x] for x in raw_vals], dtype=np.int32)
@@ -262,10 +284,13 @@ def _write_fasta(corpus: Corpus, out_path: Path) -> None:
             fh.write(f">{corpus.seq_ids[i]}\n{''.join(chars.tolist())}\n")
 
 
-def _add_common_scan_args(p: argparse.ArgumentParser) -> None:
+def _add_common_scan_args(p: argparse.ArgumentParser, *, allow_both_strand: bool = True) -> None:
     p.add_argument("--orders", default="2,3,4", help="Comma-separated mask orders (default: 2,3,4).")
     p.add_argument("--max-span", type=int, default=6, help="Maximum mask span w (default: 6).")
-    p.add_argument("--strand", choices=("both", "single"), default="both", help="Strand mode (default: both).")
+    if allow_both_strand:
+        p.add_argument("--strand", choices=("both", "single"), default="both", help="Strand mode (default: both).")
+    else:
+        p.add_argument("--strand", choices=("single",), default="single", help="Strand mode (within-sequence tests require single).")
     p.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling (default: upper).")
     p.add_argument("--dedup", action="store_true", help="Deduplicate exact sequences on load.")
     p.add_argument("--alpha", type=float, default=0.05, help="Family-wise significance threshold (default: 0.05).")
@@ -477,6 +502,7 @@ def _cmd_contrast(args: argparse.Namespace) -> int:
 
 def _cmd_trend(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
+    damask._utils._validate_alpha(args.alpha)
     orders = _parse_orders(args.orders)
     base_c = io.load_corpus(args.fasta, strand_mode=args.strand, lowercase_policy=args.lowercase, dedup_sequences=args.dedup)
     cov = _read_seq_annotations(args.covariates, base_c.seq_ids, kind="float")
@@ -563,6 +589,7 @@ def _cmd_trend(args: argparse.Namespace) -> int:
 
 def _cmd_within(args: argparse.Namespace) -> int:
     t0 = time.perf_counter()
+    damask._utils._validate_alpha(args.alpha)
     orders = _parse_orders(args.orders)
     corp = io.load_corpus(
         args.fasta,
@@ -736,7 +763,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wi.add_argument("--n-bins", type=int, default=4, help="Number of relative position bins for C6_bins (default: 4).")
     p_wi.add_argument("--n-boot", type=int, default=500, help="Rademacher wild-bootstrap draws (default: 500).")
     p_wi.add_argument("--block-size", type=int, default=50_000, help="Block size in bp for long C7 contigs (default: 50000).")
-    _add_common_scan_args(p_wi)
+    _add_common_scan_args(p_wi, allow_both_strand=False)
     p_wi.set_defaults(handler=_cmd_within)
 
     p_su = sub.add_parser("surrogate", help="Generate composition/codon-matched surrogate FASTA sequences.")

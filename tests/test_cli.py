@@ -202,3 +202,28 @@ def test_cli_surrogate_roundtrip_and_errors(tmp_path: Path) -> None:
     assert cli.main(["background", str(tmp_path / "missing.fa"), "--out-dir", str(tmp_path / "bad")]) == 2
     assert cli.main(["contrast", "--fg", str(cds_fa), "--out-dir", str(tmp_path / "bad2")]) == 2
     assert cli.main(["background", str(cds_fa), "--orders", "1", "--out-dir", str(tmp_path / "bad3")]) == 2
+
+    # Pass 9 regressions:
+    # 1. `within` rejects `--strand both`.
+    assert cli.main(["within", str(cds_fa), "--strand", "both", "--out-dir", str(tmp_path / "bad_w")]) == 2
+    # 2. `trend` and `within` validate `--alpha`.
+    cov_f = tmp_path / "cov_bad.tsv"
+    cov_f.write_text("\n".join(str(float(i)) for i in range(10)) + "\n", encoding="utf-8")
+    assert cli.main(["trend", str(cds_fa), "--covariates", str(cov_f), "--alpha", "-0.1", "--out-dir", str(tmp_path / "bad_a1")]) == 2
+    assert cli.main(["within", str(cds_fa), "--alpha", "1.5", "--out-dir", str(tmp_path / "bad_a2")]) == 2
+    # 3. Headerless categorical labels (1-col and 2-col) preserve row 0, and duplicate seq_ids fail loudly.
+    sids = [f"c{i}" for i in range(10)]
+    cat_1col = tmp_path / "cat1.tsv"
+    cat_1col.write_text("\n".join("bg" if i < 5 else "fg" for i in range(10)) + "\n", encoding="utf-8")
+    assert cli._read_seq_annotations(cat_1col, sids, kind="int").tolist() == [0] * 5 + [1] * 5
+    cat_2col = tmp_path / "cat2.tsv"
+    cat_2col.write_text("\n".join(f"c{i}\t{'bg' if i < 5 else 'fg'}" for i in range(10)) + "\n", encoding="utf-8")
+    assert cli._read_seq_annotations(cat_2col, sids, kind="int").tolist() == [0] * 5 + [1] * 5
+    dup_2col = tmp_path / "dup2.tsv"
+    dup_2col.write_text("\n".join(f"c{i}\t0" for i in range(10)) + "\nc0\t1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate sequence ID"):
+        cli._read_seq_annotations(dup_2col, sids, kind="int")
+    float_lab = tmp_path / "flab.tsv"
+    float_lab.write_text("\n".join(f"{float(i % 2)}" for i in range(10)) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="numeric non-integer"):
+        cli._read_seq_annotations(float_lab, sids, kind="int")
