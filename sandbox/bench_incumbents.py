@@ -151,6 +151,41 @@ def _iupac_matches_pattern(motif: str, pattern: str, *, both_strands: bool = Tru
     return False
 
 
+def _iupac_matches_anchored_acng(motif: str) -> bool:
+    """Strict forward-strand match to planted ``ACNG`` (rejects ``N``/3-way wildcards at anchored A/C/G)."""
+    m = re.sub(r"[^A-Z]", "", motif.upper())
+    if len(m) < 4:
+        return False
+    anchors = ((0, "A"), (1, "C"), (3, "G"))
+    for i in range(len(m) - 3):
+        sub = m[i : i + 4]
+        ok = True
+        for pos, req in anchors:
+            opts = _IUPAC_MAP.get(sub[pos], "")
+            if not opts or len(opts) > 2 or req not in opts:
+                ok = False
+                break
+        if ok:
+            return True
+    return False
+
+
+def _sanitize_rfc8259(obj: Any) -> Any:
+    """Recursively convert non-finite floats (NaN/Inf/-Inf) to None for strict RFC 8259 JSON."""
+    if isinstance(obj, dict):
+        return {k: _sanitize_rfc8259(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_rfc8259(v) for v in obj]
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        fv = float(obj)
+        return fv if math.isfinite(fv) else None
+    return obj
+
+
 def _ctcf_best_match_score(motif: str) -> dict[str, Any]:
     """Compute best ungapped exact-base compatibility fraction against 19-bp CTCF consensus."""
     m = re.sub(r"[^A-Z]", "", motif.upper())
@@ -561,7 +596,11 @@ def _kmer_spectrum_jsd(corpus: Corpus, order: int = 4, *, n_perm: int = 199, see
 
 
 def _rmes_mk2_4mer(corpus: Corpus) -> dict[str, Any]:
-    """Exact analytical Prum-Rodolphe-de Turckheim (1995) R'MES-style Gauss-Markov-2 test for 4-mers."""
+    """Exact analytical Prum-Rodolphe-de Turckheim (1995) R'MES-style Gauss-Markov-2 test for 4-mers.
+
+    In ``both``-strand mode, outputs are restricted to the 136 canonical
+    reverse-complement orbits so denominators match Damask ``E3``.
+    """
     t0 = time.perf_counter()
     m4 = Mask((0, 1, 2, 3))
     n4 = counting.count_mask(corpus, m4).counts.reshape(4, 4, 4, 4).astype(np.float64)
@@ -572,26 +611,34 @@ def _rmes_mk2_4mer(corpus: Corpus) -> dict[str, Any]:
     pa = n3_l[:, :, :, None] / n2_bc[None, :, :, None]
     pd = n3_r[None, :, :, :] / n2_bc[None, :, :, None]
     var = mu * np.maximum(1.0 - pa, 1e-12) * np.maximum(1.0 - pd, 1e-12)
+    rc_perm = masks_mod.build_rc_word_perm(4)
     if corpus.strand_mode == "both":
-        rc_perm = masks_mod.build_rc_word_perm(4)
         is_pal = (np.arange(256) == rc_perm).reshape(4, 4, 4, 4)
         var = np.where(is_pal, 2.0 * var, var)
-    sd = np.sqrt(np.maximum(var, 1e-12))
-    z = (n4 - mu) / sd
-    z_flat = z.ravel()
-    obs_flat = n4.ravel()
-    mu_flat = mu.ravel()
-    # Two-sided normal p-value with Bonferroni over canonical words
-    p_flat = 2.0 * sp_stats.norm.sf(np.abs(z_flat))
-    if corpus.strand_mode == "both":
-        rc_perm = masks_mod.build_rc_word_perm(4)
-        n_tests = int(np.sum(np.arange(256) <= rc_perm))
+        canon_idx = np.flatnonzero(np.arange(256) <= rc_perm)
     else:
-        n_tests = 256
+        canon_idx = np.arange(256, dtype=np.int64)
+    sd = np.sqrt(np.maximum(var, 1e-12))
+    z_all = ((n4 - mu) / sd).ravel()
+    obs_all = n4.ravel()
+    mu_all = mu.ravel()
+
+    obs_flat = obs_all[canon_idx]
+    mu_flat = mu_all[canon_idx]
+    z_flat = z_all[canon_idx]
+    p_flat = 2.0 * sp_stats.norm.sf(np.abs(z_flat))
+    n_tests = int(canon_idx.size)
     z_bonf = float(sp_stats.norm.isf(0.05 / (2.0 * n_tests)))
     rej = np.abs(z_flat) >= z_bonf
+    code_to_canon: dict[int, int] = {}
+    for pos, wc in enumerate(canon_idx.tolist()):
+        code_to_canon[int(wc)] = pos
+        if corpus.strand_mode == "both":
+            code_to_canon[int(rc_perm[int(wc)])] = pos
     return {
         "elapsed_sec": float(time.perf_counter() - t0),
+        "canon_idx": canon_idx,
+        "code_to_canon": code_to_canon,
         "obs": obs_flat,
         "exp": mu_flat,
         "z": z_flat,
@@ -636,10 +683,26 @@ def _hamming_1_neighbors(word: str) -> list[str]:
     return out
 
 
-def _word_hits_from_cards(res: pipeline.ContrastScanResult, top_n: int = 10) -> list[dict[str, Any]]:
+def _word_hits_from_cards(
+    res: pipeline.ContrastScanResult,
+    top_n: int = 10,
+    *,
+    enriched_only: bool = False,
+    mask_filter: list[int] | None = None,
+) -> list[dict[str, Any]]:
     rej_idx = np.flatnonzero(res.rejected)
     if rej_idx.size == 0:
         return []
+    if enriched_only:
+        dd = np.asarray(res.contrasts.joint_delta_diff[rej_idx], dtype=np.float64)
+        rej_idx = rej_idx[dd > 0.0]
+        if rej_idx.size == 0:
+            return []
+    if mask_filter is not None:
+        keep_m = [i for i in rej_idx.tolist() if list(res.masks[int(res.contrasts.mask_idx[i])].positions) == mask_filter]
+        rej_idx = np.asarray(keep_m, dtype=np.int64)
+        if rej_idx.size == 0:
+            return []
     ord_idx = rej_idx[np.argsort(-np.asarray(res.contrasts.g2_contrast[rej_idx], dtype=np.float64))[:top_n]]
     out = []
     for idx in ord_idx.tolist():
@@ -695,6 +758,8 @@ def run_b1_equal_freq_contrast() -> dict[str, Any]:
     streme_null_test_any = []
     streme_alt_test_any = []
     streme_has_holdout = []
+    homer_null_p1e10 = []
+    homer_alt_p1e10 = []
     lsgkm_null_auc = []
     lsgkm_alt_auc = []
     sample_motifs: dict[str, list[str]] = {"streme_alt": [], "homer2_alt": []}
@@ -748,8 +813,7 @@ def run_b1_equal_freq_contrast() -> dict[str, Any]:
             s_train_any = any(np.isfinite(m["train_pvalue"]) and m["train_pvalue"] <= 0.05 for m in sm)
             s_test_any = any(m["has_holdout"] and np.isfinite(m["test_pvalue"]) and m["test_pvalue"] <= 0.05 for m in sm)
             s_tgt = any(
-                _iupac_matches_pattern(m["consensus"], "ANCG", both_strands=False)
-                or _iupac_matches_pattern(m["consensus"], "ACNG", both_strands=False)
+                _iupac_matches_anchored_acng(m["consensus"])
                 for m in sm
                 if np.isfinite(m["train_pvalue"]) and m["train_pvalue"] <= 0.05
             )
@@ -768,15 +832,16 @@ def run_b1_equal_freq_contrast() -> dict[str, Any]:
             hr = _run_homer2(corp, motif_len=6, nmotifs=5)
             hm = hr.get("motifs", [])
             h_any = any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 0.05 for m in hm)
+            h_strict = any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 1e-10 for m in hm)
             h_tgt = any(
-                _iupac_matches_pattern(m["consensus"], "ANCG", both_strands=False)
-                or _iupac_matches_pattern(m["consensus"], "ACNG", both_strands=False)
+                _iupac_matches_anchored_acng(m["consensus"])
                 for m in hm
                 if np.isfinite(m["pvalue"]) and m["pvalue"] <= 0.05
             )
             records["homer2"][f"{split_name}_any"].append(h_any)
             records["homer2"][f"{split_name}_target"].append(h_tgt)
             records["homer2"][f"{split_name}_t"].append(hr["elapsed_sec"])
+            (homer_null_p1e10 if split_name == "null" else homer_alt_p1e10).append(h_strict)
             if split_name == "alt" and s < 3 and hm:
                 sample_motifs["homer2_alt"].append(hm[0]["consensus"])
 
@@ -819,10 +884,12 @@ def run_b1_equal_freq_contrast() -> dict[str, Any]:
             out["null_test_fwer"] = float(np.mean(streme_null_test_any))
             out["alt_test_detection_rate"] = float(np.mean(streme_alt_test_any))
             out["sample_top_alt_motifs"] = sample_motifs["streme_alt"]
-            out["note"] = "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0); train_pvalue fires on global T-base composition difference in S9."
+            out["note"] = "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0). Null FWER=1.000 reflects unadjusted in-sample motif-search train_pvalue<=0.05 (no T-shift on null), whereas alt fires on the global T-base composition shift in S9. STREME --dna also scans both strands despite single-strand corpus."
         elif name == "homer2":
+            out["null_fwer_p1e10"] = float(np.mean(homer_null_p1e10))
+            out["alt_detection_rate_p1e10"] = float(np.mean(homer_alt_p1e10))
             out["sample_top_alt_motifs"] = sample_motifs["homer2_alt"]
-            out["note"] = "Fires on global T-base composition difference in S9 without matching 1-/2-mer background."
+            out["note"] = "Null FWER at p<=0.05 reflects unadjusted in-sample motif search (no T-shift on null), whereas alt fires on the global T-base composition shift in S9 without matching 1-/2-mer background."
         elif name == "lsgkm":
             out["null_mean_auc"] = float(np.mean(lsgkm_null_auc)) if lsgkm_null_auc else float("nan")
             out["alt_mean_auc"] = float(np.mean(lsgkm_alt_auc)) if lsgkm_alt_auc else float("nan")
@@ -1071,7 +1138,7 @@ def run_b2_composition_confounded_null() -> dict[str, Any]:
             "n_reps": n_beta,
             "n_seqs_per_group": 40,
             "seq_len": 500,
-            "gc_priors": "Beta(5,3) fg vs Beta(30,50) bg",
+            "gc_priors": "Beta(30,50) fg vs Beta(5,3) bg",
             "tools": beta_tools,
         },
         "e5_pfalciparum": e5_block,
@@ -1097,20 +1164,24 @@ def _eval_focal_dataset(
         decomposition=dcfg,
     )
     t_d = float(time.perf_counter() - t0)
-    top_words = _word_hits_from_cards(res, top_n=12)
-    contig_hits = [w["word"] for w in top_words if w["mask"] == [0, 1, 2, 3]]
+    top_words_all_enr = _word_hits_from_cards(res, top_n=12, enriched_only=True)
+    top_contig_enr = _word_hits_from_cards(res, top_n=10, enriched_only=True, mask_filter=[0, 1, 2, 3])
     rc_core = frozenset(core_4mers) | frozenset(_rc_iupac(k) for k in core_4mers)
-    damask_core_hits = [w for w in contig_hits if w in rc_core]
+    damask_core_contig = [w["word"] for w in top_contig_enr if w["word"] in rc_core]
+    damask_core_all12 = [w["word"] for w in top_words_all_enr if w["mask"] == [0, 1, 2, 3] and w["word"] in rc_core]
     cards = _cards_summary(res.decomposition_cards)
     contig_card = next((c for c in cards if c["mask"] == [0, 1, 2, 3]), cards[0] if cards else None)
     damask_out = {
-        "status": "PASS" if len(damask_core_hits) > 0 else "FAIL",
+        "status": "PASS" if len(damask_core_contig) > 0 else "FAIL",
         "elapsed_sec": t_d,
         "n_masks": len(res.masks),
         "n_rejected_words": int(res.rejected.sum()),
-        "core_recovered": bool(len(damask_core_hits) > 0),
-        "core_4mer_hits": damask_core_hits,
-        "top_words": top_words[:8],
+        "core_recovered": bool(len(damask_core_contig) > 0),
+        "core_4mer_hits": damask_core_contig,
+        "core_4mer_hits_all_masks_top12": damask_core_all12,
+        "top_words": top_words_all_enr[:8],
+        "top_contig_enriched_words": top_contig_enr,
+        "ranking_criterion": "joint_delta_diff > 0 (fg-enriched), ranked by g2_contrast",
         "contig_mask_regime": contig_card["regime"] if contig_card else None,
         "contig_mask_f1": contig_card["f1"] if contig_card else None,
         "cards": cards,
@@ -1470,7 +1541,7 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
                 "k_fp": int(np.sum(rmes_fp)),
                 "n": n_s2,
                 "mean_elapsed_sec": float(np.mean(rmes_t)),
-                "note": "Exact marginalized Markov-2 expectation with binomial/Poisson variance (no peeling; uncalibrated for block autocorrelation).",
+                "note": "Uses unadjusted plug-in binomial variance mu*(1-q) with in-sample M2 MLEs, which overestimates variance ~2.3x (median Var(z) ≈ 0.43) and is therefore conservative on S2 (no peeling; uncalibrated for block autocorrelation).",
             },
         },
     }
@@ -1506,16 +1577,19 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
         rm_ec = _rmes_mk2_4mer(ecoli)
         code_ctag = masks_mod.str_to_word_code("CTAG")
         code_caag = masks_mod.str_to_word_code("CAAG")
+        p_ctag = rm_ec["code_to_canon"][code_ctag]
+        p_caag = rm_ec["code_to_canon"][code_caag]
         ctag_h1_codes = [masks_mod.str_to_word_code(nb) for nb in _hamming_1_neighbors("CTAG")]
-        rm_ctag_h1_rej = int(sum(1 for c in ctag_h1_codes if rm_ec["rejected"][c]))
-        # Count Damask E3 rejected non-aliased Hamming-1 neighbors of CTAG
-        d_ctag_h1_unaliased = 0
-        for c in ctag_h1_codes:
-            rr = d_code_to_row.get(c)
-            if rr is not None and res_ec.rejected[rr] and str(w.test_kind[rr]) != "T2a_aliased":
-                d_ctag_h1_unaliased += 1
+        ctag_h1_orbits = sorted({rm_ec["code_to_canon"][c] for c in ctag_h1_codes})
+        rm_ctag_h1_rej = int(sum(1 for pos in ctag_h1_orbits if rm_ec["rejected"][pos]))
+        # Count Damask E3 rejected non-aliased Hamming-1 canonical orbits of CTAG
+        d_ctag_h1_rows = sorted({d_code_to_row[c] for c in ctag_h1_codes if c in d_code_to_row})
+        d_ctag_h1_unaliased = int(
+            sum(1 for rr in d_ctag_h1_rows if res_ec.rejected[rr] and str(w.test_kind[rr]) != "T2a_aliased")
+        )
         sections["ecoli_ctag_caag"] = {
             "status": "PASS" if alias_detected else "FAIL",
+            "n_canonical_orbits": int(rm_ec["n_tests"]),
             "damask_e3": {
                 "status": "PASS" if alias_detected else "FAIL",
                 "elapsed_sec": t_ec,
@@ -1530,14 +1604,15 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
             "rmes_style_mk2_analytical": {
                 "status": "PASS",
                 "elapsed_sec": rm_ec["elapsed_sec"],
+                "n_tests": int(rm_ec["n_tests"]),
                 "alias_masked": False,
-                "ctag_z": float(rm_ec["z"][code_ctag]),
-                "caag_z": float(rm_ec["z"][code_caag]),
-                "ctag_rejected": bool(rm_ec["rejected"][code_ctag]),
-                "caag_rejected": bool(rm_ec["rejected"][code_caag]),
+                "ctag_z": float(rm_ec["z"][p_ctag]),
+                "caag_z": float(rm_ec["z"][p_caag]),
+                "ctag_rejected": bool(rm_ec["rejected"][p_ctag]),
+                "caag_rejected": bool(rm_ec["rejected"][p_caag]),
                 "n_rejected_total": int(rm_ec["rejected"].sum()),
                 "ctag_hamming1_rejected_shadows": rm_ctag_h1_rej,
-                "note": "Unpeeled Markov-2 z-score flags CTAG and CAAG separately without alias-masking and propagates Hamming-1 neighbor shadows.",
+                "note": "Canonicalized to 136 RC orbits matching Damask E3. Unpeeled Markov-2 z-score flags CTAG and CAAG separately without alias-masking and propagates Hamming-1 neighbor shadows.",
             },
         }
     else:
@@ -1560,43 +1635,45 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
         d_top10_idx = d_pos[np.argsort(-np.abs(np.asarray(res_d.words.z_score[d_pos], dtype=np.float64)))[:10]]
         d_top10 = [masks_mod.word_code_to_str(int(c), 4) for c in res_d.words.word_code[d_top10_idx]]
         d_has_core = any(w_s in cores for w_s in d_top10)
-        # Count Hamming-1 shadows outside core set in Damask E3 vs unpeeled R'MES-style
+        # Count Hamming-1 canonical orbits outside core set in Damask E3 vs unpeeled R'MES-style
         core_h1 = {nb for cw in cores for nb in _hamming_1_neighbors(cw)} - set(cores)
+        core_h1_codes = [masks_mod.str_to_word_code(nb) for nb in core_h1]
         rc_perm4 = masks_mod.build_rc_word_perm(4)
         d_c2r: dict[int, int] = {}
         for ri, wc in enumerate(res_d.words.word_code.tolist()):
             d_c2r[int(wc)] = ri
             d_c2r.setdefault(int(rc_perm4[int(wc)]), ri)
-        d_shadow = sum(
-            1 for nb in core_h1
-            if (rr := d_c2r.get(masks_mod.str_to_word_code(nb))) is not None and bool(res_d.rejected[rr])
-        )
+        d_h1_rows = sorted({d_c2r[c] for c in core_h1_codes if c in d_c2r})
+        d_shadow = int(sum(1 for rr in d_h1_rows if bool(res_d.rejected[rr])))
 
         rm = _rmes_mk2_4mer(corp)
         rm_pos = np.flatnonzero(rm["rejected"] & (rm["obs"] > rm["exp"]))
         rm_top10_idx = rm_pos[np.argsort(-np.abs(rm["z"][rm_pos]))[:10]]
-        rm_top10 = [masks_mod.word_code_to_str(int(c), 4) for c in rm_top10_idx]
+        rm_top10 = [masks_mod.word_code_to_str(int(rm["canon_idx"][i]), 4) for i in rm_top10_idx]
         rm_has_core = any(w_s in cores for w_s in rm_top10)
-        rm_shadow = sum(1 for nb in core_h1 if bool(rm["rejected"][masks_mod.str_to_word_code(nb)]))
+        rm_h1_orbits = sorted({rm["code_to_canon"][c] for c in core_h1_codes})
+        rm_shadow = int(sum(1 for pos in rm_h1_orbits if bool(rm["rejected"][pos])))
 
         sections[key] = {
             "status": "PASS" if d_has_core else "FAIL",
             "motif": motif,
+            "n_canonical_orbits": int(rm["n_tests"]),
             "damask_e3": {
                 "status": "PASS" if d_has_core else "FAIL",
                 "elapsed_sec": t_d,
                 "n_rejected_total": int(d_rej.size),
                 "has_core_top10": d_has_core,
                 "top10_enriched": d_top10,
-                "hamming1_non_core_rejected": int(d_shadow),
+                "hamming1_non_core_rejected": d_shadow,
             },
             "rmes_style_mk2_analytical": {
                 "status": "PASS",
                 "elapsed_sec": rm["elapsed_sec"],
+                "n_tests": int(rm["n_tests"]),
                 "n_rejected_total": int(rm["rejected"].sum()),
                 "has_core_top10": rm_has_core,
                 "top10_enriched": rm_top10,
-                "hamming1_non_core_rejected_shadows": int(rm_shadow),
+                "hamming1_non_core_rejected_shadows": rm_shadow,
             },
         }
 
@@ -1659,6 +1736,7 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     lines.append(f"| `YMF` | not installed | {tv['ymf']['note']} |")
     lines.append("")
     lines.append(f"> **Exclusion note:** {payload['corduroy_exclusion']}")
+    lines.append(f"> **STREME strand note:** {payload.get('streme_strand_caveat', '')}")
     lines.append("")
 
     tasks = payload["tasks"]
@@ -1669,7 +1747,7 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     lines.append("")
     lines.append(f"Matched `n={b1['design']['n_null']}` null + `n={b1['design']['n_alt']}` planted (`delta={b1['design']['delta']}` on mask `{b1['design']['mask']}`, word `{b1['design']['word']}`, `{b1['design']['n_seqs_per_group']}` seqs/group × `{b1['design']['seq_len']}` bp).")
     lines.append("")
-    lines.append("| Tool | Status | Null FWER | Planted Detection | Target `ACNG`/`ANCG` Rate | Mean Runtime (s) |")
+    lines.append("| Tool | Status | Null FWER | Planted Detection | Target `ACNG` Rate (strict) | Mean Runtime (s) |")
     lines.append("|---|---|---:|---:|---:|---:|")
     for tn, td in b1["tools"].items():
         lines.append(
@@ -1681,6 +1759,7 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     if st_b1.get("sample_top_alt_motifs"):
         lines.append(f"- Sample STREME alt top motifs: `{st_b1['sample_top_alt_motifs']}`.")
     hm_b1 = b1["tools"]["homer2"]
+    lines.append(f"- **HOMER2 strict threshold (`p <= 1e-10`):** null FWER = {_fmt(hm_b1.get('null_fwer_p1e10'))}, alt detection = {_fmt(hm_b1.get('alt_detection_rate_p1e10'))}. {hm_b1.get('note', '')}")
     if hm_b1.get("sample_top_alt_motifs"):
         lines.append(f"- Sample HOMER2 alt top motifs: `{hm_b1['sample_top_alt_motifs']}`.")
     lg_b1 = b1["tools"]["lsgkm"]
@@ -1703,6 +1782,9 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     lines.append(f"| `homer2` | `{bt['homer2']['status']}` | `p<=0.05`: {_fmt(bt['homer2']['fpr_p05'])} ({bt['homer2']['k_fp_p05']}/{bt['homer2']['n']}) | `p<=1e-10`: {_fmt(bt['homer2']['fpr_p1e10'])} ({bt['homer2']['k_fp_p1e10']}/{bt['homer2']['n']}) | {_fmt(bt['homer2']['mean_elapsed_sec'], 3)} |")
     lines.append(f"| `lsgkm` | `{bt['lsgkm']['status']}` | {_fmt(bt['lsgkm']['fpr'])} ({bt['lsgkm']['k_fp']}/{bt['lsgkm']['n']}) | mean AUC={_fmt(bt['lsgkm']['mean_auc'])} | {_fmt(bt['lsgkm']['mean_elapsed_sec'], 3)} |")
     lines.append("")
+    if bt["streme"].get("note"):
+        lines.append(f"- **STREME hold-out caveat:** {bt['streme']['note']}")
+        lines.append("")
 
     e5 = b2["e5_pfalciparum"]
     if e5["status"] == "SKIPPED":
@@ -1799,6 +1881,9 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     for k, v in s2["tools"].items():
         lines.append(f"| `{k}` | `{v['status']}` | {_fmt(v['fwer'])} | {v['k_fp']}/{v['n']} | {_fmt(v['mean_elapsed_sec'], 3)} |")
     lines.append("")
+    if s2["tools"]["rmes_style_mk2_analytical"].get("note"):
+        lines.append(f"- **Analytical baseline variance caveat:** {s2['tools']['rmes_style_mk2_analytical']['note']}")
+        lines.append("")
     ec = sec["ecoli_ctag_caag"]
     if ec["status"] != "SKIPPED":
         lines.append(f"### B5b: *E. coli* K-12 `CTAG`/`CAAG` (`{ec['status']}`)")
@@ -1862,6 +1947,9 @@ def main() -> None:
             if tk not in runners:
                 raise ValueError(f"Unknown task {tk!r}; expected one of {sorted(runners)}")
             tasks[tk] = runners[tk]()
+        # Sync metadata label fix on B2a when reusing cached B2 measurements
+        if "B2" in tasks and "beta_gc_mismatch" in tasks["B2"]:
+            tasks["B2"]["beta_gc_mismatch"]["gc_priors"] = "Beta(30,50) fg vs Beta(5,3) bg"
         total_elapsed = float(sum(float(v.get("elapsed_sec", 0.0)) for v in tasks.values()))
     else:
         tasks = {tk: fn() for tk, fn in runners.items()}
@@ -1878,11 +1966,13 @@ def main() -> None:
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tool_versions": tool_versions,
         "corduroy_exclusion": "Corduroy nucleosome phase tests are excluded by design.",
+        "streme_strand_caveat": "STREME 5.5.9 --dna scans both strands even when corpus.strand_mode=='single' (B1, B2a, B4 CS1/CS2), whereas Damask, HOMER2 (-strand +), and lsgkm (-R) run single-strand.",
         "tasks": tasks,
     }
-    JSON_OUT.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    write_benchmark_summary(payload, SUMMARY_OUT)
-    print(f"Wrote {JSON_OUT} and {SUMMARY_OUT} (status={payload['status']}, elapsed={payload['elapsed_sec']:.1f}s)")
+    clean_payload = _sanitize_rfc8259(payload)
+    JSON_OUT.write_text(json.dumps(clean_payload, indent=2, allow_nan=False), encoding="utf-8")
+    write_benchmark_summary(clean_payload, SUMMARY_OUT)
+    print(f"Wrote {JSON_OUT} and {SUMMARY_OUT} (status={clean_payload['status']}, elapsed={clean_payload['elapsed_sec']:.1f}s)")
 
 
 if __name__ == "__main__":

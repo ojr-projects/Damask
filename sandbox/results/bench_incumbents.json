@@ -1,10 +1,10 @@
 {
   "experiment": "phase_5b_incumbent_benchmarks",
   "status": "PASS",
-  "elapsed_sec": 295.229687664998,
+  "elapsed_sec": 294.6643289269996,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T17:07:52Z",
+  "timestamp_utc": "2026-12-22T17:18:56Z",
   "tool_versions": {
     "streme": {
       "path": "/home/oliver/micromamba/envs/meme/bin/streme",
@@ -35,12 +35,13 @@
     }
   },
   "corduroy_exclusion": "Corduroy nucleosome phase tests are excluded by design.",
+  "streme_strand_caveat": "STREME 5.5.9 --dna scans both strands even when corpus.strand_mode=='single' (B1, B2a, B4 CS1/CS2), whereas Damask, HOMER2 (-strand +), and lsgkm (-R) run single-strand.",
   "tasks": {
     "B1": {
       "task": "B1",
       "title": "Equal-frequency differential interaction (S9 synthetic contrast)",
       "status": "PASS",
-      "elapsed_sec": 19.731225185998483,
+      "elapsed_sec": 19.6744948380001,
       "design": {
         "n_null": 10,
         "n_alt": 10,
@@ -63,7 +64,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": 1.0,
-          "mean_elapsed_sec": 0.025810298299893474
+          "mean_elapsed_sec": 0.02665242599987323
         },
         "rung1_fisher_oracle": {
           "status": "PASS",
@@ -72,7 +73,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 0.1,
           "alt_target_acng_rate": 0.1,
-          "mean_elapsed_sec": 0.0011121882001134508,
+          "mean_elapsed_sec": 0.001117502949819027,
           "role": "oracle_fail_expected_low_power"
         },
         "streme": {
@@ -81,8 +82,8 @@
           "n_alt": 10,
           "null_fwer": 1.0,
           "alt_detection_rate": 1.0,
-          "alt_target_acng_rate": 0.7,
-          "mean_elapsed_sec": 0.5051480805500432,
+          "alt_target_acng_rate": 0.6,
+          "mean_elapsed_sec": 0.5022329886001898,
           "has_holdout_frac": 0.0,
           "null_test_fwer": 0.0,
           "alt_test_detection_rate": 0.0,
@@ -91,7 +92,7 @@
             "AGTGTAA",
             "ATTACTA"
           ],
-          "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0); train_pvalue fires on global T-base composition difference in S9."
+          "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0). Null FWER=1.000 reflects unadjusted in-sample motif-search train_pvalue<=0.05 (no T-shift on null), whereas alt fires on the global T-base composition shift in S9. STREME --dna also scans both strands despite single-strand corpus."
         },
         "homer2": {
           "status": "PASS",
@@ -100,13 +101,15 @@
           "null_fwer": 1.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": 0.3,
-          "mean_elapsed_sec": 0.032485491350053054,
+          "mean_elapsed_sec": 0.032189910000033704,
+          "null_fwer_p1e10": 0.7,
+          "alt_detection_rate_p1e10": 1.0,
           "sample_top_alt_motifs": [
             "TTTGTT",
             "TATTTT",
             "ATTTTT"
           ],
-          "note": "Fires on global T-base composition difference in S9 without matching 1-/2-mer background."
+          "note": "Null FWER at p<=0.05 reflects unadjusted in-sample motif search (no T-shift on null), whereas alt fires on the global T-base composition shift in S9 without matching 1-/2-mer background."
         },
         "lsgkm": {
           "status": "PASS",
@@ -115,7 +118,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": null,
-          "mean_elapsed_sec": 0.4204212523500246,
+          "mean_elapsed_sec": 0.41979117764994955,
           "null_mean_auc": 0.5279999999999999,
           "alt_mean_auc": 1.0,
           "note": "Discriminates global T-base composition difference; cannot localize the gapped interaction."
@@ -131,7 +134,7 @@
         "n_reps": 10,
         "n_seqs_per_group": 40,
         "seq_len": 500,
-        "gc_priors": "Beta(5,3) fg vs Beta(30,50) bg",
+        "gc_priors": "Beta(30,50) fg vs Beta(5,3) bg",
         "tools": {
           "damask_gc_stratified_c1": {
             "status": "PASS",
@@ -242,7 +245,7 @@
       "task": "B3",
       "title": "Real focal motif contrasts (MAX HT-SELEX CACGTG + CTCF ChIP-seq)",
       "status": "PASS",
-      "elapsed_sec": 65.27804764100074,
+      "elapsed_sec": 64.80964516800123,
       "datasets": {
         "max_selex": {
           "dataset": "MAX_HT_SELEX_CACGTG",
@@ -254,11 +257,15 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.1825602059998346,
+              "elapsed_sec": 1.1914869619995443,
               "n_masks": 7,
               "n_rejected_words": 277,
               "core_recovered": true,
               "core_4mer_hits": [
+                "CACG",
+                "ACGT"
+              ],
+              "core_4mer_hits_all_masks_top12": [
                 "CACG",
                 "ACGT"
               ],
@@ -360,6 +367,129 @@
                   "p_adj": 0.005
                 }
               ],
+              "top_contig_enriched_words": [
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CACG",
+                  "delta_diff": 3.0506304144134444,
+                  "g2_contrast": 895.9128058481704,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "ACGT",
+                  "delta_diff": 2.815635813567085,
+                  "g2_contrast": 292.4933162565328,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CGCA",
+                  "delta_diff": 1.5400856076457812,
+                  "g2_contrast": 220.69723869075756,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "AGGG",
+                  "delta_diff": 1.193391042001624,
+                  "g2_contrast": 86.5653367929674,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "GTCA",
+                  "delta_diff": 1.0020511857412588,
+                  "g2_contrast": 77.97143463538237,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CGCC",
+                  "delta_diff": 0.877133519413382,
+                  "g2_contrast": 62.76401519246724,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "AGTC",
+                  "delta_diff": 1.0496966345152154,
+                  "g2_contrast": 62.1431445537346,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CCAG",
+                  "delta_diff": 1.0861131297295943,
+                  "g2_contrast": 61.6580735623761,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "ACTG",
+                  "delta_diff": 0.9792432688425864,
+                  "g2_contrast": 47.78060154339528,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CTAG",
+                  "delta_diff": 1.3503064957496953,
+                  "g2_contrast": 45.64599780008007,
+                  "p_adj": 0.005
+                }
+              ],
+              "ranking_criterion": "joint_delta_diff > 0 (fg-enriched), ranked by g2_contrast",
               "contig_mask_regime": "hybrid",
               "contig_mask_f1": 0.632377376317007,
               "cards": [
@@ -486,7 +616,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 3.4324098209999647,
+              "elapsed_sec": 3.491437759999826,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -551,7 +681,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.1420358989998931,
+              "elapsed_sec": 0.14644439900075668,
               "motif_len": 6,
               "core_recovered": true,
               "top_motif": {
@@ -601,7 +731,7 @@
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 2.124473386000318,
+              "elapsed_sec": 2.1493567430006806,
               "status": "PASS"
             }
           },
@@ -620,13 +750,16 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.0264037569995708,
+              "elapsed_sec": 1.069704671999716,
               "n_masks": 7,
               "n_rejected_words": 303,
               "core_recovered": true,
               "core_4mer_hits": [
-                "GCTA"
+                "GCCA",
+                "AGGG",
+                "CCAC"
               ],
+              "core_4mer_hits_all_masks_top12": [],
               "top_words": [
                 {
                   "mask": [
@@ -638,18 +771,6 @@
                   "word": "CATA",
                   "delta_diff": 0.6868116259250558,
                   "g2_contrast": 142.87663580046933,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1,
-                    3,
-                    4
-                  ],
-                  "word": "AGAG",
-                  "delta_diff": -0.4653779635872134,
-                  "g2_contrast": 119.34254349780406,
                   "p_adj": 0.005
                 },
                 {
@@ -674,18 +795,6 @@
                   "word": "AGGG",
                   "delta_diff": 0.4168075742532554,
                   "g2_contrast": 107.06647006380206,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1,
-                    3,
-                    4
-                  ],
-                  "word": "GATA",
-                  "delta_diff": -0.6054982552660745,
-                  "g2_contrast": 101.82290217648472,
                   "p_adj": 0.005
                 },
                 {
@@ -719,12 +828,159 @@
                     2,
                     3
                   ],
-                  "word": "AGTG",
-                  "delta_diff": -0.45064789345524425,
-                  "g2_contrast": 95.55643754940616,
+                  "word": "GAGC",
+                  "delta_diff": 0.3875273235268721,
+                  "g2_contrast": 91.57013638810247,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    5
+                  ],
+                  "word": "GTAA",
+                  "delta_diff": 0.6198620506167438,
+                  "g2_contrast": 90.73965326113262,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    3,
+                    4
+                  ],
+                  "word": "GAAA",
+                  "delta_diff": 0.4550950335093848,
+                  "g2_contrast": 86.02132856499793,
                   "p_adj": 0.005
                 }
               ],
+              "top_contig_enriched_words": [
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CTAG",
+                  "delta_diff": 0.7470176536099434,
+                  "g2_contrast": 96.03703460612189,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "GAGC",
+                  "delta_diff": 0.3875273235268721,
+                  "g2_contrast": 91.57013638810247,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CTGC",
+                  "delta_diff": 0.3392900258891468,
+                  "g2_contrast": 74.13812307803073,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "GCCA",
+                  "delta_diff": 0.33750076167381193,
+                  "g2_contrast": 64.27026131616685,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "AGGG",
+                  "delta_diff": 0.3055363838961328,
+                  "g2_contrast": 55.8566330741221,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CATC",
+                  "delta_diff": 0.3153529347002636,
+                  "g2_contrast": 49.370384234216544,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "ATTG",
+                  "delta_diff": 0.3402454067976594,
+                  "g2_contrast": 34.461263666068135,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CCAC",
+                  "delta_diff": 0.23482014707753782,
+                  "g2_contrast": 29.625483773985707,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "GTAC",
+                  "delta_diff": 0.49212919971487346,
+                  "g2_contrast": 29.327682567221245,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "word": "CCTA",
+                  "delta_diff": 0.30462132142736537,
+                  "g2_contrast": 28.830983085724483,
+                  "p_adj": 0.005
+                }
+              ],
+              "ranking_criterion": "joint_delta_diff > 0 (fg-enriched), ranked by g2_contrast",
               "contig_mask_regime": "diffuse",
               "contig_mask_f1": 0.15252221532775231,
               "cards": [
@@ -851,7 +1107,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 19.884407207999175,
+              "elapsed_sec": 19.821962424000958,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -921,7 +1177,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 15.303215252000882,
+              "elapsed_sec": 14.852068955000505,
               "motif_len": 12,
               "core_recovered": true,
               "top_motif": {
@@ -976,7 +1232,7 @@
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 21.806649724001545,
+              "elapsed_sec": 21.703856439000447,
               "status": "PASS"
             }
           },
@@ -1996,7 +2252,7 @@
       "task": "B5",
       "title": "Background genome scan & gapped Markov shadow (R'MES-style baseline)",
       "status": "PASS",
-      "elapsed_sec": 1.1974435760002962,
+      "elapsed_sec": 1.157217658999798,
       "unavailable_incumbents": [
         "R'MES",
         "RSAT dyad-analysis",
@@ -2017,7 +2273,7 @@
               "fwer": 0.05,
               "k_fp": 1,
               "n": 20,
-              "mean_elapsed_sec": 0.004585670049982582
+              "mean_elapsed_sec": 0.004309730650038546
             },
             "damask_e2_oracle": {
               "status": "PASS",
@@ -2025,50 +2281,53 @@
               "fwer": 1.0,
               "k_fp": 20,
               "n": 20,
-              "mean_elapsed_sec": 0.029519918949881686
+              "mean_elapsed_sec": 0.027612207349829988
             },
             "rmes_style_mk2_analytical": {
               "status": "PASS",
               "fwer": 0.0,
               "k_fp": 0,
               "n": 20,
-              "mean_elapsed_sec": 0.00031986524991225453,
-              "note": "Exact marginalized Markov-2 expectation with binomial/Poisson variance (no peeling; uncalibrated for block autocorrelation)."
+              "mean_elapsed_sec": 0.0003246300999308005,
+              "note": "Uses unadjusted plug-in binomial variance mu*(1-q) with in-sample M2 MLEs, which overestimates variance ~2.3x (median Var(z) \u2248 0.43) and is therefore conservative on S2 (no peeling; uncalibrated for block autocorrelation)."
             }
           }
         },
         "ecoli_ctag_caag": {
           "status": "PASS",
+          "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.11904135100121493,
+            "elapsed_sec": 0.12248459399961575,
             "alias_detected": true,
             "ctag_kind": "T2a_aliased",
             "caag_kind": "T2a_aliased",
-            "ctag_z": NaN,
-            "caag_z": NaN,
+            "ctag_z": null,
+            "caag_z": null,
             "n_rejected_total": 89,
-            "ctag_hamming1_rejected_non_aliased": 8
+            "ctag_hamming1_rejected_non_aliased": 4
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0014357159998326097,
+            "elapsed_sec": 0.0014567760008503683,
+            "n_tests": 136,
             "alias_masked": false,
             "ctag_z": -49.939097710161356,
             "caag_z": -70.51104923519341,
             "ctag_rejected": true,
             "caag_rejected": true,
-            "n_rejected_total": 243,
-            "ctag_hamming1_rejected_shadows": 12,
-            "note": "Unpeeled Markov-2 z-score flags CTAG and CAAG separately without alias-masking and propagates Hamming-1 neighbor shadows."
+            "n_rejected_total": 129,
+            "ctag_hamming1_rejected_shadows": 6,
+            "note": "Canonicalized to 136 RC orbits matching Damask E3. Unpeeled Markov-2 z-score flags CTAG and CAAG separately without alias-masking and propagates Hamming-1 neighbor shadows."
           }
         },
         "hinf_uss": {
           "status": "PASS",
           "motif": "AAGTGCGGT",
+          "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.08271378700010246,
+            "elapsed_sec": 0.09303614500095136,
             "n_rejected_total": 100,
             "has_core_top10": true,
             "top10_enriched": [
@@ -2083,34 +2342,36 @@
               "TAGA",
               "GATA"
             ],
-            "hamming1_non_core_rejected": 74
+            "hamming1_non_core_rejected": 40
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0009243879994755844,
-            "n_rejected_total": 199,
+            "elapsed_sec": 0.0008457690000795992,
+            "n_tests": 136,
+            "n_rejected_total": 107,
             "has_core_top10": true,
             "top10_enriched": [
               "CCGC",
-              "GCGG",
               "CGCC",
-              "GGCG",
               "CATC",
-              "GATG",
-              "TATT",
               "AATA",
-              "CATT",
-              "AATG"
+              "AATG",
+              "AGAA",
+              "TAAA",
+              "GCGA",
+              "ACCG",
+              "CTAA"
             ],
-            "hamming1_non_core_rejected_shadows": 77
+            "hamming1_non_core_rejected_shadows": 42
           }
         },
         "nmen_dus": {
           "status": "PASS",
           "motif": "GCCGTCTGAA",
+          "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.08046081099928415,
+            "elapsed_sec": 0.08157838700026332,
             "n_rejected_total": 96,
             "has_core_top10": true,
             "top10_enriched": [
@@ -2125,26 +2386,27 @@
               "ACCT",
               "CGCC"
             ],
-            "hamming1_non_core_rejected": 81
+            "hamming1_non_core_rejected": 42
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0009848720001173206,
-            "n_rejected_total": 222,
-            "has_core_top10": false,
+            "elapsed_sec": 0.0008818099995551165,
+            "n_tests": 136,
+            "n_rejected_total": 118,
+            "has_core_top10": true,
             "top10_enriched": [
               "CGCC",
-              "GGCG",
               "GGCA",
-              "TGCC",
-              "GATG",
               "CATC",
-              "GCGG",
               "CCGC",
               "AATC",
-              "GATT"
+              "ACGG",
+              "CTTC",
+              "CGTC",
+              "CGGC",
+              "CCGA"
             ],
-            "hamming1_non_core_rejected_shadows": 106
+            "hamming1_non_core_rejected_shadows": 55
           }
         }
       }
