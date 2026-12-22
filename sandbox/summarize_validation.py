@@ -46,13 +46,13 @@ def main() -> None:
         details.append("| Check | Passed | Details |")
         details.append("|---|---|---|")
         for ck, info in sorted(data.get("checks", {}).items()):
-            ok = "PASS" if info.get("passed") else "FAIL"
+            st = str(info.get("status") or ("SKIPPED" if info.get("skipped") else ("PASS" if info.get("passed") else "FAIL")))
             if "fwer" in info:
                 det = f"{info['k']}/{info['n']} = {info['fwer']:.4f} (Wilson 95% [{info['wilson_ci95_low']:.3f}, {info['wilson_ci95_high']:.3f}])"
             else:
-                short = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in info.items() if k != "passed"}
+                short = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in info.items() if k not in ("passed", "status")}
                 det = ", ".join(f"{k}={v}" for k, v in short.items())
-            details.append(f"| `{ck}` | {ok} | {det} |")
+            details.append(f"| `{ck}` | {st} | {det} |")
         details.append("")
 
     OUTPUT_MD.write_text("\n".join(lines + details) + "\n", encoding="utf-8")

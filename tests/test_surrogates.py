@@ -419,12 +419,12 @@ def test_lsgkm_live_planted_contrast_dedup_and_null() -> None:
     assert float(res_sig["auc"]) > 0.70
     assert float(res_sig["p_value"]) < 0.05
 
-    # Duplicated sequences are dropped before splitting (no leakage).
+    # Same-class duplicates stay grouped inside a single pure cluster (never split across train/test).
     dup_seqs = [s.copy() for s in (neg_seqs[:10] + pos_seqs[:10]) for _ in range(2)]
     dup_labels = np.array([0] * 20 + [1] * 20, dtype=np.int32)
     dup_corp = corpus_from_sequences(dup_seqs, labels=dup_labels, strand_mode="both")
     res_dup = lsgkm_two_sample_test(dup_corp, l=8, k=5, seed=0, gkm_bin_dir=gkm_dir)
-    assert int(res_dup["n_dedup_dropped"]) == 20
+    assert int(res_dup["n_clusters_train"]) + int(res_dup["n_clusters_test"]) == 20
 
     # Short unscorable sequences returning NaN must raise ValueError (not return min p).
     tiny_corp = corpus_from_sequences(
@@ -433,3 +433,27 @@ def test_lsgkm_live_planted_contrast_dedup_and_null() -> None:
     )
     with pytest.raises((ValueError, RuntimeError)):
         lsgkm_two_sample_test(tiny_corp, l=8, k=5, seed=0, gkm_bin_dir=gkm_dir)
+
+
+def test_p4r4_lsgkm_near_duplicate_clustering() -> None:
+    """P4R-4: near-duplicate 1-mismatch families stay in the same cluster (no split leakage)."""
+    from damask import surrogates as _surr
+    rng = np.random.default_rng(707)
+    seqs = []
+    for _ in range(20):
+        y = rng.integers(0, 4, size=150, dtype=np.uint8)
+        for _j in range(4):
+            z = y.copy()
+            z[int(rng.integers(150))] = np.uint8(rng.integers(4))
+            seqs.append(z)
+    corp = corpus_from_sequences(seqs, labels=np.repeat([0, 1], 40).astype(np.int32))
+    clusters = _surr._cluster_similar_sequences(corp, jaccard_threshold=0.20)
+    assert len(clusters) == 20, f"Expected 20 similarity clusters for 20 1-sub families, got {len(clusters)}"
+    # Mixed-class near-duplicate cluster must be dropped entirely.
+    labels_mix = np.repeat([0, 1], 40).astype(np.int32)
+    labels_mix[1] = 1  # flip one member of family 0 into class 1
+    corp_mix = corpus_from_sequences(seqs, labels=labels_mix)
+    res_mix = lsgkm_two_sample_test(corp_mix, seed=1, gkm_bin_dir="/home/oliver/micromamba/envs/gkm/bin")
+    if res_mix["available"]:
+        assert int(res_mix["n_dedup_dropped"]) == 4
+        assert int(res_mix["n_clusters_train"]) + int(res_mix["n_clusters_test"]) == 19

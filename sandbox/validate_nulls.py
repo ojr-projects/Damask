@@ -44,24 +44,24 @@ def main() -> None:
     checks: dict[str, dict] = {}
     findings: list[str] = []
 
-    # 1. i.i.d. (r=3 contiguous) and Markov-2 (gapped (0,1,3), where E3 fits Markov-2) nulls
+    # 1. i.i.d. (r=3 contiguous) and Markov-2 (gapped (0,1,3), where E3 fits Markov-2) nulls (n=400, P4R-5)
     m3 = Mask((0, 1, 2))
     m3g = Mask((0, 1, 3))
     m4 = Mask((0, 1, 2, 3))
     cfg3 = ScanConfig(max_span=4, orders=(3,), explainer="E3", strand_mode="single", block_size=5_000)
     k_iid = k_mk2 = 0
-    n_rep = 20
+    n_rep = 400
     for s in range(n_rep):
         c_iid = synth.generate_iid(10, 10_000, seed=100 + s, strand_mode="single")
         k_iid += int(np.any(pipeline.scan_background(c_iid, cfg3, masks=[m3]).rejected))
         c_mk2, _, _ = synth.generate_markov(10, 10_000, order=2, dirichlet_alpha=0.5, seed=200 + s, strand_mode="single")
         k_mk2 += int(np.any(pipeline.scan_background(c_mk2, cfg3, masks=[m3g]).rejected))
-    checks["iid_r3_scan_background"] = rate_record(k_iid, n_rep)
-    checks["markov2_gapped_r3_e3"] = rate_record(k_mk2, n_rep)
+    checks["iid_r3_scan_background"] = rate_record(k_iid, n_rep, upper_tol=0.08)
+    checks["markov2_gapped_r3_e3"] = rate_record(k_mk2, n_rep, upper_tol=0.08)
 
     # 2. Randomised unaligned isochores (P4-B4): r=2 descriptive, r=3 calibrated
     k_iso_r2 = k_iso_r3 = 0
-    n_iso = 40
+    n_iso = 80
     for s in range(n_iso):
         rng = np.random.default_rng(300 + s)
         c_iso = _rand_isochore_corpus(rng, total_bp=200_000)
@@ -69,14 +69,14 @@ def main() -> None:
         k_iso_r2 += int(np.any(r2.rejected))
         r3 = pipeline.scan_background(c_iso, ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", block_size=10_000), masks=[m3])
         k_iso_r3 += int(np.any(r3.rejected))
-    checks["unaligned_isochores_r2_descriptive"] = rate_record(k_iso_r2, n_iso)
-    checks["unaligned_isochores_r3_gc_bj"] = rate_record(k_iso_r3, n_iso)
+    checks["unaligned_isochores_r2_descriptive"] = rate_record(k_iso_r2, n_iso, upper_tol=0.08)
+    checks["unaligned_isochores_r3_gc_bj"] = rate_record(k_iso_r3, n_iso, upper_tol=0.08)
 
-    # 3. Simultaneous GC mixture + tandem repeats gcrep (P4-B6)
+    # 3. Simultaneous GC mixture + tandem repeats gcrep (P4-B6, n=120)
     p_lo = np.array([0.40, 0.10, 0.10, 0.40], dtype=np.float64)
     p_hi = np.array([0.10, 0.40, 0.40, 0.10], dtype=np.float64)
     k_gcrep_nom = k_gcrep_gbj = 0
-    n_gc = 20
+    n_gc = 120
     for s in range(n_gc):
         rng = np.random.default_rng(400 + s)
         seqs = [np.tile(rng.choice(4, size=2_500, p=p_lo if i < 20 else p_hi).astype(np.uint8), 4) for i in range(40)]
@@ -85,12 +85,13 @@ def main() -> None:
         k_gcrep_nom += int(np.any(pipeline.explore(corp, cfg_gc, masks=[m3]).rejected))
         k_gcrep_gbj += int(np.any(pipeline.scan_background(corp, cfg_gc, masks=[m3]).rejected))
     checks["gcrep_oracle_explore"] = rate_record(k_gcrep_nom, n_gc)
-    checks["gcrep_oracle_explore"]["passed"] = bool(k_gcrep_nom >= 15)  # oracle must fail
-    checks["gcrep_r3_scan_background"] = rate_record(k_gcrep_gbj, n_gc)
+    checks["gcrep_oracle_explore"]["passed"] = bool(k_gcrep_nom >= int(0.75 * n_gc))
+    checks["gcrep_oracle_explore"]["status"] = "PASS" if checks["gcrep_oracle_explore"]["passed"] else "FAIL"
+    checks["gcrep_r3_scan_background"] = rate_record(k_gcrep_gbj, n_gc, upper_tol=0.08)
 
-    # 4. Beta(5,3) vs Beta(30,50) GC-variance-mismatched contrast (P4-W4)
+    # 4. Beta(5,3) vs Beta(30,50) GC-variance-mismatched contrast (P4-W4, n=100)
     k_beta_un = k_beta_st = 0
-    n_beta = 20
+    n_beta = 100
     for s in range(n_beta):
         rng = np.random.default_rng(500 + s)
         seqs = []
@@ -110,12 +111,13 @@ def main() -> None:
         k_beta_un += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=False).rejected))
         k_beta_st += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=True).rejected))
     checks["beta_gc_mismatch_unstratified"] = rate_record(k_beta_un, n_beta)
-    checks["beta_gc_mismatch_unstratified"]["passed"] = bool(k_beta_un >= 15)  # oracle must fail
-    checks["beta_gc_mismatch_stratified"] = rate_record(k_beta_st, n_beta)
+    checks["beta_gc_mismatch_unstratified"]["passed"] = bool(k_beta_un >= int(0.70 * n_beta))
+    checks["beta_gc_mismatch_unstratified"]["status"] = "PASS" if checks["beta_gc_mismatch_unstratified"]["passed"] else "FAIL"
+    checks["beta_gc_mismatch_stratified"] = rate_record(k_beta_st, n_beta, upper_tol=0.08)
 
-    # 5. 1:5 imbalanced tandem repeats contrast max-T (P4-B3 exact audit design: 40 vs 200)
+    # 5. 1:5 imbalanced tandem repeats contrast max-T (P4-B3, n=120)
     k_tand = 0
-    n_tand = 20
+    n_tand = 120
     for s in range(n_tand):
         rng = np.random.default_rng(700 + s)
         seqs = [np.tile(rng.integers(0, 4, size=500, dtype=np.uint8), 4) for _ in range(40)]
@@ -124,19 +126,54 @@ def main() -> None:
         corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=labels)
         res = pipeline.scan_contrast(corp, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=800 + s), masks=[m3], n_perm=99, stratified=False)
         k_tand += int(np.any(res.rejected))
-    checks["tandem_1to5_contrast_max_t"] = rate_record(k_tand, n_tand)
+    checks["tandem_1to5_contrast_max_t"] = rate_record(k_tand, n_tand, upper_tol=0.08)
 
-    # 6. K=3 multiclass null default max-T (P4-B11)
+    # 6. K=3 single-class 4x tandem repeat null — pairwise+Bonferroni (P4R-2, n=200)
     k_k3 = 0
-    n_k3 = 20
+    n_k3 = 200
     for s in range(n_k3):
         rng = np.random.default_rng(900 + s)
-        seqs = [rng.integers(0, 4, size=500, dtype=np.uint8) for _ in range(60)]
-        labels = np.array([0] * 20 + [1] * 20 + [2] * 20, dtype=np.int32)
+        seqs = [np.tile(rng.integers(0, 4, size=100, dtype=np.uint8), 4) for _ in range(20)]
+        seqs += [rng.integers(0, 4, size=400, dtype=np.uint8) for _ in range(120)]
+        labels = np.array([2] * 20 + [1] * 60 + [0] * 60, dtype=np.int32)
         corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=labels)
-        res = pipeline.run_contrast_scan(corp, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=950 + s), masks=[m3], n_perm=99)
+        res = pipeline.run_contrast_scan(corp, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=950 + s), masks=[m3], n_perm=99, stratified_perm=False)
         k_k3 += int(np.any(res.rejected))
-    checks["k3_null_default_max_t"] = rate_record(k_k3, n_k3)
+    checks["k3_tandem_1class_pairwise"] = rate_record(k_k3, n_k3, upper_tol=0.08)
+
+    # 6b. C4 matched pairs (pair-specific GC), C5/C9 trend (4x tandem r4), C6 bins (GC grad + tandem), C7 strand (G-skew + tandem)
+    k_c4 = k_c5 = k_c6 = k_c7 = 0
+    n_ext = 200
+    p_gskew = np.array([0.25, 0.15, 0.35, 0.25], dtype=np.float64)
+    gcs_b = [0.30, 0.43, 0.57, 0.70]
+    for s in range(n_ext):
+        rng = np.random.default_rng(1400 + s)
+        # C4
+        s4, st4, l4 = [], [], []
+        for pi in range(40):
+            g = float(rng.beta(2, 2) * 0.6 + 0.2)
+            pg = [(1 - g) / 2, g / 2, g / 2, (1 - g) / 2]
+            for lv in (0, 1):
+                s4.append(rng.choice(4, 300, p=pg).astype(np.uint8)); st4.append(pi); l4.append(lv)
+        c4 = io.corpus_from_sequences(s4, strand_mode="single", labels=np.array(l4, np.int32), strata=np.array(st4, np.int32))
+        k_c4 += int(np.any(pipeline.scan_contrast(c4, ScanConfig(strand_mode="single", seed=s), masks=[m3], n_perm=99).rejected))
+        # C5/C9
+        s5 = [rng.integers(0, 4, 400, dtype=np.uint8) for _ in range(90)] + [np.tile(rng.integers(0, 4, 100, dtype=np.uint8), 4) for _ in range(30)]
+        y5 = np.array([0]*30 + [1]*30 + [3]*30 + [4]*30, dtype=np.float64)
+        c5 = io.corpus_from_sequences(s5, strand_mode="single")
+        k_c5 += int(float(np.nanmin(pipeline.scan_trend(c5, ScanConfig(strand_mode="single", seed=s), masks=[m3], covariates=y5, n_perm=99, stratified=False).word_p_adj[0])) <= 0.05)
+        # C6
+        s6 = [np.concatenate([np.tile(rng.choice(4, 40, p=[(1-g)/2, g/2, g/2, (1-g)/2]).astype(np.uint8), 4) for g in gcs_b]) for _ in range(40)]
+        c6 = io.corpus_from_sequences(s6, strand_mode="single")
+        k_c6 += int(float(np.nanmin(pipeline.scan_within_sequence(c6, ScanConfig(strand_mode="single", seed=s), masks=[m3], mode="C6_bins", n_bins=4, n_boot=99).word_p_adj[0])) <= 0.05)
+        # C7
+        s7 = [np.tile(rng.choice(4, 100, p=p_gskew).astype(np.uint8), 4) for _ in range(40)]
+        c7 = io.corpus_from_sequences(s7, strand_mode="single")
+        k_c7 += int(float(np.nanmin(pipeline.scan_within_sequence(c7, ScanConfig(strand_mode="single", seed=s), masks=[m3], mode="C7_strand", n_boot=99).word_p_adj[0])) <= 0.05)
+    checks["c4_matched_pairs"] = rate_record(k_c4, n_ext, upper_tol=0.08)
+    checks["c5_selex_4x_r4"] = rate_record(k_c5, n_ext, upper_tol=0.08)
+    checks["c6_gcgrad_tandem"] = rate_record(k_c6, n_ext, upper_tol=0.08)
+    checks["c7_gskew_tandem"] = rate_record(k_c7, n_ext, upper_tol=0.08)
 
     # 7. P4-B22: rank-1 dominant-direction (B=24,64) + isotropic (B=10,40) WB vs F
     rng_wb = np.random.default_rng(2026)

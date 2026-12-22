@@ -1697,11 +1697,8 @@ def peel_contrast_mask_curve(
         diff_flat = (obs - m0_cur.expected).ravel()
         exp_flat = m0_cur.expected.ravel()
         rel_lev = np.where(exp_flat > 0.0, fisher_cur.diag_var / np.maximum(exp_flat, 1e-300), 0.0)
-        z2_cells = np.where(
-            rel_lev > _LEVERAGE_GUARD,
-            (diff_flat ** 2) / np.maximum(fisher_cur.diag_var, 1e-300),
-            0.0,
-        )
+        z2_cells = np.zeros_like(diff_flat)
+        np.divide(diff_flat ** 2, fisher_cur.diag_var, out=z2_cells, where=rel_lev > _LEVERAGE_GUARD)
         z2_orb = z2_cells.reshape(n_words, k_levels).max(axis=1)[sel]
         act_orb = fisher_cur.active_mask.reshape(n_words, k_levels).all(axis=1)[sel]
         z2_orb = np.where(act_orb, z2_orb, 0.0)

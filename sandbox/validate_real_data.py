@@ -71,7 +71,7 @@ def main() -> None:
             and w.alias_group[r_caag] >= 0
             and w.alias_group[r_caag] == w.alias_group[r_ctag]
         )
-        checks["ecoli_ctag_caag_alias"] = {"passed": alias_ok, "caag_kind": str(w.test_kind[r_caag]), "ctag_kind": str(w.test_kind[r_ctag])}
+        checks["ecoli_ctag_caag_alias"] = {"status": "PASS" if alias_ok else "FAIL", "passed": alias_ok, "caag_kind": str(w.test_kind[r_caag]), "ctag_kind": str(w.test_kind[r_ctag])}
         findings.append(f"E. coli CTAG/CAAG aliased={alias_ok}")
 
         # Matched pooled Markov-2 negative control on E3-matched masks (0,1,3) & (0,1,2,3)
@@ -82,7 +82,7 @@ def main() -> None:
             masks=[Mask((0, 1, 3)), Mask((0, 1, 2, 3))],
         )
         n_neg_rej = int(res_neg.rejected.sum())
-        checks["ecoli_markov2_neg_ctrl"] = {"n_rejected": n_neg_rej, "passed": bool(n_neg_rej == 0)}
+        checks["ecoli_markov2_neg_ctrl"] = {"status": "PASS" if n_neg_rej == 0 else "FAIL", "n_rejected": n_neg_rej, "passed": bool(n_neg_rej == 0)}
         findings.append(f"E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected={n_neg_rej}")
 
         # 4. Committed max_span=12 timed benchmark (P4-W3)
@@ -92,40 +92,76 @@ def main() -> None:
             ScanConfig(max_span=12, orders=(3, 4), explainer="E3", strand_mode="both"),
         )
         bench_sec = float(time.perf_counter() - tb0)
+        bench_ok = bool(bench_sec < 180.0 and len(res_bench.masks) > 0)
         checks["ecoli_max_span12_bench"] = {
+            "status": "PASS" if bench_ok else "FAIL",
             "elapsed_sec": bench_sec,
             "n_masks": len(res_bench.masks),
             "n_words": len(res_bench.words),
             "n_rejected": int(res_bench.rejected.sum()),
-            "passed": bool(bench_sec < 180.0 and len(res_bench.masks) > 0),
+            "passed": bench_ok,
         }
         findings.append(f"E. coli max_span=12 orders=(3,4) timed benchmark: {bench_sec:.2f} s, {len(res_bench.masks)} masks, {int(res_bench.rejected.sum())} rejections")
     else:
-        checks["ecoli_ctag_caag_alias"] = {"passed": True, "skipped": True}
+        checks["ecoli_ctag_caag_alias"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
-    # 2. H. influenzae USS (AAGTGCGGT)
+    # 2. H. influenzae USS (AAGTGCGGT) — count enrichment + scan_background core 4-mers
     if HINF_PATH.exists():
         hinf = io.load_corpus(HINF_PATH, strand_mode="both")
         uss_obs = _count_motif(hinf, "AAGTGCGGT")
         mk2_h = surrogates.generate_local_block_markov_surrogate(hinf, order=2, block_bp=5_000, seed=1)
         uss_exp = max(1, _count_motif(mk2_h, "AAGTGCGGT"))
         fold_uss = uss_obs / uss_exp
-        checks["hinf_uss_enrichment"] = {"obs": uss_obs, "mk2_exp": uss_exp, "fold": fold_uss, "passed": bool(fold_uss > 10.0)}
-        findings.append(f"H. influenzae USS AAGTGCGGT: obs={uss_obs}, mk2={uss_exp}, fold={fold_uss:.1f}x")
+        res_h = pipeline.scan_background(
+            hinf,
+            ScanConfig(max_span=4, orders=(4,), explainer="E3", strand_mode="both"),
+            masks=[Mask((0, 1, 2, 3))],
+        )
+        h_hits = {masks_mod.word_code_to_str(int(c), 4) for c in res_h.words.word_code[res_h.rejected]}
+        uss_cores = ("AAGT", "GTGC", "GCGG", "TGCG", "ACTT", "GCAC", "CCGC", "CGCA")
+        has_uss_core = any(w in h_hits for w in uss_cores)
+        uss_ok = bool(fold_uss > 10.0 and has_uss_core)
+        checks["hinf_uss_enrichment"] = {
+            "status": "PASS" if uss_ok else "FAIL",
+            "obs": uss_obs,
+            "mk2_exp": uss_exp,
+            "fold": fold_uss,
+            "scan_n_rejected": len(h_hits),
+            "scan_has_uss_core": has_uss_core,
+            "passed": uss_ok,
+        }
+        findings.append(f"H. influenzae USS AAGTGCGGT: obs={uss_obs}, mk2={uss_exp}, fold={fold_uss:.1f}x, scan_rej={len(h_hits)}, core={has_uss_core}")
     else:
-        checks["hinf_uss_enrichment"] = {"passed": True, "skipped": True}
+        checks["hinf_uss_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
-    # 3. N. meningitidis DUS (GCCGTCTGAA)
+    # 3. N. meningitidis DUS (GCCGTCTGAA) — count enrichment + scan_background core 4-mers
     if NMEN_PATH.exists():
         nmen = io.load_corpus(NMEN_PATH, strand_mode="both")
         dus_obs = _count_motif(nmen, "GCCGTCTGAA")
         mk2_n = surrogates.generate_local_block_markov_surrogate(nmen, order=2, block_bp=5_000, seed=2)
         dus_exp = max(1, _count_motif(mk2_n, "GCCGTCTGAA"))
         fold_dus = dus_obs / dus_exp
-        checks["nmen_dus_enrichment"] = {"obs": dus_obs, "mk2_exp": dus_exp, "fold": fold_dus, "passed": bool(fold_dus > 10.0)}
-        findings.append(f"N. meningitidis DUS GCCGTCTGAA: obs={dus_obs}, mk2={dus_exp}, fold={fold_dus:.1f}x")
+        res_n = pipeline.scan_background(
+            nmen,
+            ScanConfig(max_span=4, orders=(4,), explainer="E3", strand_mode="both"),
+            masks=[Mask((0, 1, 2, 3))],
+        )
+        n_hits = {masks_mod.word_code_to_str(int(c), 4) for c in res_n.words.word_code[res_n.rejected]}
+        dus_cores = ("GCCG", "CCGT", "CGTC", "GTCT", "TCTG", "CTGA", "TGAA", "CGGC", "ACGG", "GACG", "AGAC", "CAGA", "TCAG", "TTCA")
+        has_dus_core = any(w in n_hits for w in dus_cores)
+        dus_ok = bool(fold_dus > 10.0 and has_dus_core)
+        checks["nmen_dus_enrichment"] = {
+            "status": "PASS" if dus_ok else "FAIL",
+            "obs": dus_obs,
+            "mk2_exp": dus_exp,
+            "fold": fold_dus,
+            "scan_n_rejected": len(n_hits),
+            "scan_has_dus_core": has_dus_core,
+            "passed": dus_ok,
+        }
+        findings.append(f"N. meningitidis DUS GCCGTCTGAA: obs={dus_obs}, mk2={dus_exp}, fold={fold_dus:.1f}x, scan_rej={len(n_hits)}, core={has_dus_core}")
     else:
-        checks["nmen_dus_enrichment"] = {"passed": True, "skipped": True}
+        checks["nmen_dus_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
     # 4. MAX HT-SELEX CACGTG contrast (if present)
     pair = _find_max_selex_pair()
@@ -149,14 +185,21 @@ def main() -> None:
             rej_sorted = rej_idx[np.argsort(-np.asarray(r_max.contrasts.g2_contrast[rej_idx], dtype=np.float64))]
             hits = [masks_mod.word_code_to_str(int(r_max.contrasts.word_code[i]), 4) for i in rej_sorted]
             has_core = any(w in hits for w in ("CACG", "ACGT", "CGTG"))
-            checks["max_selex_cacgtg"] = {"n_rejected": len(hits), "has_cacg_or_acgt": has_core, "top_hits": hits[:6], "passed": bool(len(hits) > 0 and has_core)}
+            max_ok = bool(len(hits) > 0 and has_core)
+            checks["max_selex_cacgtg"] = {
+                "status": "PASS" if max_ok else "FAIL",
+                "n_rejected": len(hits),
+                "has_cacg_or_acgt": has_core,
+                "top_hits": hits[:6],
+                "passed": max_ok,
+            }
             findings.append(f"MAX HT-SELEX r=4 contrast: {len(hits)} rejections (top: {hits[:6]})")
         except Exception as exc:
-            checks["max_selex_cacgtg"] = {"passed": True, "skipped": True, "reason": str(exc)}
+            checks["max_selex_cacgtg"] = {"status": "ERROR", "passed": False, "error": str(exc)}
     else:
-        checks["max_selex_cacgtg"] = {"passed": True, "skipped": True}
+        checks["max_selex_cacgtg"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
-    all_pass = all(bool(v.get("passed", False)) for v in checks.values())
+    all_pass = all(v.get("status") in ("PASS", "SKIPPED") and v.get("passed") is not False for v in checks.values())
     out_path = save_result_json(
         "validate_real_data.json",
         {

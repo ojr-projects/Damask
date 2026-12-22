@@ -807,6 +807,9 @@ def classify_mask_regime(
     if admissibility_flags.get("calibrated") is not True:
         return ("uncalibrated", "none")
 
+    if admissibility_flags.get("behrens_fisher_flag") is True:
+        return ("uncalibrated", "none")
+
     if delta0_mask > 0.0 and (not math.isfinite(p_min_effect) or p_min_effect > alpha_m):
         return ("below_min_effect", "none")
 
@@ -985,6 +988,10 @@ def apply_decomposition_fwer(
     for c, p_res_adj in zip(g8_cards, p_res_adjs):
         flags_g = dict(c.admissibility_flags)
         flags_g["post_peel_residual_sig"] = bool(math.isfinite(p_res_adj) and p_res_adj <= eff_alpha)
+        flags_g["min_effect_passed"] = bool(
+            c.delta0_mask <= 0.0
+            or (math.isfinite(c.p_min_effect) and c.p_min_effect <= eff_alpha)
+        )
         is_comp = flags_g.get("compositional_domain") is True
         if c.diffuse_subtype != "none":
             sub_cand: DiffuseSubtype = c.diffuse_subtype

@@ -12,6 +12,7 @@
       "cp_ci95_low": 0.0,
       "cp_ci95_high": 0.1371851715307125,
       "nominal": 0.05,
+      "status": "PASS",
       "passed": true
     },
     "s9_joint_max_t_power": {
@@ -84,8 +85,8 @@
     "X1 accuracy=0.971 (102/105), subtype=1.000 (43/43)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 5.126748018010403,
+  "elapsed_sec": 6.856998045000182,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T13:48:50Z"
+  "timestamp_utc": "2026-12-22T15:18:19Z"
 }

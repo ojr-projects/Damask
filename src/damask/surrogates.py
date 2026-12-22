@@ -1045,6 +1045,103 @@ def _locate_gkm_binary(name: str, gkm_bin_dir: str | None) -> str | None:
     return shutil.which(name)
 
 
+def _seq_kmer_set(seq: np.ndarray, k_seed: int, *, canonical: bool) -> set[int]:
+    """Extract set of valid ``k_seed``-mer integer codes (canonical if double-strand)."""
+    if seq.size < k_seed:
+        return set()
+    shifts = (np.arange(k_seed - 1, -1, -1, dtype=np.int64) * 2)
+    n_w = int(seq.size) - k_seed + 1
+    idx = np.arange(n_w, dtype=np.int64)[:, None] + np.arange(k_seed, dtype=np.int64)[None, :]
+    vals = seq[idx].astype(np.int64)
+    valid = np.all(vals < ALPHABET_SIZE, axis=1)
+    if not np.any(valid):
+        return set()
+    vv = vals[valid]
+    fwd = np.sum(vv << shifts[None, :], axis=1)
+    if not canonical:
+        return set(fwd.tolist())
+    rc_v = (ALPHABET_SIZE - 1) - vv[:, ::-1]
+    rev = np.sum(rc_v << shifts[None, :], axis=1)
+    return set(np.minimum(fwd, rev).tolist())
+
+
+def _cluster_similar_sequences(
+    corpus: Corpus,
+    *,
+    jaccard_threshold: float = 0.20,
+) -> list[list[int]]:
+    """Cluster exact and near-duplicate sequences via k-mer Jaccard similarity (P4R-4).
+
+    Uses an inverted index over non-ubiquitous k-mers and Union-Find so homologous
+    or mutated-copy families stay in the same train/test split (eliminating
+    near-duplicate leakage in ``lsgkm_two_sample_test``).
+    """
+    n = corpus.n_seqs
+    if n == 0:
+        return []
+    canonical = corpus.strand_mode == "both"
+    min_len = int(np.min(corpus.lengths))
+    k_seed = min(11, max(6, min_len // 3))
+    kmer_sets = [_seq_kmer_set(corpus.seq_view(i), k_seed, canonical=canonical) for i in range(n)]
+
+    inv: dict[int, list[int]] = {}
+    for i, ks in enumerate(kmer_sets):
+        for km in ks:
+            inv.setdefault(km, []).append(i)
+
+    max_freq = max(50, int(0.20 * n))
+    parent = list(range(n))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    checked: set[tuple[int, int]] = set()
+    for idxs in inv.values():
+        if len(idxs) < 2 or len(idxs) > max_freq:
+            continue
+        for a_i in range(len(idxs)):
+            u = idxs[a_i]
+            su = kmer_sets[u]
+            if not su:
+                continue
+            for b_i in range(a_i + 1, len(idxs)):
+                v = idxs[b_i]
+                ru, rv = _find(u), _find(v)
+                if ru == rv:
+                    continue
+                pair = (u, v) if u < v else (v, u)
+                if pair in checked:
+                    continue
+                checked.add(pair)
+                sv = kmer_sets[v]
+                if not sv:
+                    continue
+                inter = len(su & sv)
+                union = len(su) + len(sv) - inter
+                if union > 0 and (float(inter) / float(union)) >= jaccard_threshold:
+                    parent[rv] = ru
+
+    # Also merge exact byte-identical short sequences (< k_seed).
+    seen_exact: dict[bytes, int] = {}
+    for i in range(n):
+        key = corpus.seq_view(i).tobytes()
+        prev = seen_exact.get(key)
+        if prev is not None:
+            ri, rp = _find(i), _find(prev)
+            if ri != rp:
+                parent[ri] = rp
+        else:
+            seen_exact[key] = i
+
+    groups: dict[int, list[int]] = {}
+    for i in range(n):
+        groups.setdefault(_find(i), []).append(i)
+    return [sorted(v) for _, v in sorted(groups.items())]
+
+
 def lsgkm_two_sample_test(
     corpus: Corpus,
     *,
@@ -1053,13 +1150,15 @@ def lsgkm_two_sample_test(
     seed: int = 0,
     gkm_bin_dir: str | None = None,
     timeout_sec: int = 120,
+    jaccard_threshold: float = 0.20,
 ) -> dict[str, object]:
-    """Run deduplicated 50/50 hold-out ``lsgkm`` + Mann-Whitney U test (P4-B21).
+    """Run similarity-cluster-split 50/50 hold-out ``lsgkm`` + Mann-Whitney U test (P4-B21, P4R-4).
 
-    - Deduplicates exact sequences before splitting (dropping any sequence
-      appearing in both classes so zero leakage can occur).
-    - Uses a single stratified 50/50 hold-out split and exact two-sided
-      ``scipy.stats.mannwhitneyu`` (no dependent k-fold permutation bias).
+    - Clusters exact and near-duplicate sequences via k-mer Jaccard similarity
+      (default ``0.20``), dropping any cluster spanning both classes so zero
+      near-duplicate leakage can occur across train/test splits.
+    - Splits pure-class clusters 50/50 and runs exact two-sided
+      ``scipy.stats.mannwhitneyu`` on **per-cluster mean scores**.
     - Raises ``ValueError`` if any predicted score or AUC is non-finite / ``NaN``.
     - Locates ``gkmtrain`` / ``gkmpredict`` via ``gkm_bin_dir`` (if supplied) or
       ``PATH`` (no hard-coded home directory). Returns ``{"available": False, ...}``
@@ -1073,6 +1172,8 @@ def lsgkm_two_sample_test(
             "p_value": float("nan"),
             "n_train": 0,
             "n_test": 0,
+            "n_clusters_train": 0,
+            "n_clusters_test": 0,
             "n_dedup_dropped": 0,
             "available": False,
             "backend": "lsgkm",
@@ -1093,36 +1194,40 @@ def lsgkm_two_sample_test(
         raise ValueError(f"lsgkm_two_sample_test requires exactly 2 label classes, got {uniq}")
     y_raw = (corpus.labels == uniq[1]).astype(np.int8)
 
-    # Deduplicate exact sequences; drop sequences appearing in both classes.
-    seen_labels: dict[bytes, set[int]] = {}
-    first_idx: dict[bytes, int] = {}
-    for i in range(corpus.n_seqs):
-        key = corpus.seq_view(i).tobytes()
-        seen_labels.setdefault(key, set()).add(int(y_raw[i]))
-        first_idx.setdefault(key, i)
-    kept_indices = np.array(
-        sorted(first_idx[k_b] for k_b, ls in seen_labels.items() if len(ls) == 1),
-        dtype=np.int64,
-    )
-    n_dedup_dropped = int(corpus.n_seqs - kept_indices.size)
-    if kept_indices.size < 4:
-        raise ValueError(f"Too few unique non-conflicting sequences for lsgkm hold-out: {kept_indices.size}")
+    # Cluster exact and near-duplicate sequences; drop mixed-class clusters (P4R-4).
+    all_clusters = _cluster_similar_sequences(corpus, jaccard_threshold=float(jaccard_threshold))
+    pure_clusters: list[list[int]] = []
+    cluster_labels_l: list[int] = []
+    n_dropped_seqs = 0
+    for cl in all_clusters:
+        ls = {int(y_raw[i]) for i in cl}
+        if len(ls) == 1:
+            pure_clusters.append(cl)
+            cluster_labels_l.append(next(iter(ls)))
+        else:
+            n_dropped_seqs += len(cl)
 
-    dedup_corpus = corpus.take(kept_indices, keep_strata=False)
-    y = y_raw[kept_indices]
-    n_pos = int(np.count_nonzero(y == 1))
-    n_neg = int(len(y) - n_pos)
-    if n_pos < 2 or n_neg < 2:
+    n_pure_cl = len(pure_clusters)
+    if n_pure_cl < 4:
+        raise ValueError(f"Too few pure similarity clusters for lsgkm hold-out: {n_pure_cl}")
+
+    cl_y = np.asarray(cluster_labels_l, dtype=np.int8)
+    n_pos_cl = int(np.count_nonzero(cl_y == 1))
+    n_neg_cl = int(n_pure_cl - n_pos_cl)
+    if n_pos_cl < 2 or n_neg_cl < 2:
         raise ValueError(
-            f"Each deduplicated class must have >= 2 sequences for 50/50 hold-out (n_pos={n_pos}, n_neg={n_neg})"
+            f"Each class must have >= 2 pure similarity clusters for 50/50 hold-out "
+            f"(n_pos_cl={n_pos_cl}, n_neg_cl={n_neg_cl})"
         )
 
     rng = np.random.default_rng(seed)
-    train_idx, test_idx = _stratified_half_split(y, len(y), rng)
-    pos_train = train_idx[y[train_idx] == 1]
-    neg_train = train_idx[y[train_idx] == 0]
-    y_test = y[test_idx]
-    single_strand = dedup_corpus.strand_mode == "single"
+    tr_cl_idx, te_cl_idx = _stratified_half_split(cl_y, n_pure_cl, rng)
+    # Train on one representative per pure cluster (or all members? one rep prevents family over-weighting!).
+    train_idx = np.sort(np.array([i for ci in tr_cl_idx.tolist() for i in pure_clusters[ci]], dtype=np.int64))
+    test_idx = np.sort(np.array([i for ci in te_cl_idx.tolist() for i in pure_clusters[ci]], dtype=np.int64))
+    pos_train = train_idx[y_raw[train_idx] == 1]
+    neg_train = train_idx[y_raw[train_idx] == 0]
+    single_strand = corpus.strand_mode == "single"
     d = min(3, li - ki)
 
     with tempfile.TemporaryDirectory(prefix="damask_lsgkm_") as tmpdir:
@@ -1133,9 +1238,9 @@ def lsgkm_two_sample_test(
         prefix = tmp / "model"
         model_txt = tmp / "model.model.txt"
         pred_txt = tmp / "pred.txt"
-        _write_fasta_subset(dedup_corpus, pos_train, pos_fa)
-        _write_fasta_subset(dedup_corpus, neg_train, neg_fa)
-        _write_fasta_subset(dedup_corpus, test_idx, test_fa)
+        _write_fasta_subset(corpus, pos_train, pos_fa)
+        _write_fasta_subset(corpus, neg_train, neg_fa)
+        _write_fasta_subset(corpus, test_idx, test_fa)
 
         train_cmd = [gkmtrain_path, "-l", str(li), "-k", str(ki), "-d", str(d), "-v", "0"]
         if single_strand:
@@ -1162,12 +1267,21 @@ def lsgkm_two_sample_test(
             sid, score_str = stripped.split("\t")
             score_map[int(sid[1:])] = float(score_str)
 
-    test_scores = np.array([score_map.get(int(i), float("nan")) for i in test_idx.tolist()], dtype=np.float64)
-    if not np.all(np.isfinite(test_scores)):
-        raise ValueError("lsgkm predicted non-finite / NaN score(s) on held-out sequences")
+    # Aggregate held-out predictions to per-cluster mean scores (independent units).
+    cl_pos_scores: list[float] = []
+    cl_neg_scores: list[float] = []
+    for ci in te_cl_idx.tolist():
+        vals = np.array([score_map.get(i, float("nan")) for i in pure_clusters[ci]], dtype=np.float64)
+        if not np.all(np.isfinite(vals)):
+            raise ValueError("lsgkm predicted non-finite / NaN score(s) on held-out sequences")
+        mu_cl = float(np.mean(vals))
+        if cl_y[ci] == 1:
+            cl_pos_scores.append(mu_cl)
+        else:
+            cl_neg_scores.append(mu_cl)
 
-    pos_scores = test_scores[y_test == 1]
-    neg_scores = test_scores[y_test == 0]
+    pos_scores = np.asarray(cl_pos_scores, dtype=np.float64)
+    neg_scores = np.asarray(cl_neg_scores, dtype=np.float64)
     mw = mannwhitneyu(pos_scores, neg_scores, alternative="two-sided")
     auc = float(mw.statistic) / float(pos_scores.size * neg_scores.size)
     p_val = float(mw.pvalue)
@@ -1179,7 +1293,9 @@ def lsgkm_two_sample_test(
         "p_value": p_val,
         "n_train": int(train_idx.size),
         "n_test": int(test_idx.size),
-        "n_dedup_dropped": n_dedup_dropped,
+        "n_clusters_train": int(tr_cl_idx.size),
+        "n_clusters_test": int(te_cl_idx.size),
+        "n_dedup_dropped": int(n_dropped_seqs),
         "available": True,
         "backend": "lsgkm",
     }

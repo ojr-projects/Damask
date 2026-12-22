@@ -55,6 +55,7 @@ def rate_record(k: int, n: int, *, nominal: float = 0.05, upper_tol: float = 0.1
         "cp_ci95_low": cp_lo,
         "cp_ci95_high": cp_hi,
         "nominal": float(nominal),
+        "status": "PASS" if passed else "FAIL",
         "passed": passed,
     }
 
