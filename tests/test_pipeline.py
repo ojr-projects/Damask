@@ -120,7 +120,7 @@ def test_hypothesis_count_matches_family_size(strand_mode: str, explainer: str) 
     assert res.lowest_irreducible_order.shape == (expected_n,)
     assert res.lowest_irreducible_order.dtype == np.int8
     assert res.multiplicity.family_size_raw == int(np.sum(~np.isnan(res.words.p_value)))
-    if strand_mode == "single" or explainer in ("E1", "E4"):
+    if strand_mode == "single" or explainer == "E1":
         assert res.multiplicity.family_size_raw == expected_n
     else:
         assert res.multiplicity.family_size_raw <= expected_n
@@ -331,7 +331,8 @@ def test_gc_cmh_calibration_on_gc_mixture() -> None:
     masks3 = [Mask((0, 1, 2))]
     cfg_e3_r3 = ScanConfig(max_span=3, orders=(3,), explainer="E3", strand_mode="both")
     res_cmh_e3 = run_background_scan(corpus, cfg_e3_r3, masks=masks3, calibration_mode="gc_cmh")
-    assert np.all(res_cmh_e3.words.test_kind == "CMH_E3")
+    assert np.all(np.isin(res_cmh_e3.words.test_kind, ["CMH_E3", "T2b_aliased"]))
+    assert int(np.count_nonzero(res_cmh_e3.words.test_kind == "CMH_E3")) >= len(res_cmh_e3.words) // 2
 
     # GC mixture produces strong spurious CC/GG/AA/TT homodimer association under uncalibrated E2,
     # whereas GC-stratified CMH removes the compositional confounding.

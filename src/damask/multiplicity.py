@@ -6,18 +6,11 @@ Implements the full suite of multiple-testing procedures specified in
 
 - :func:`holm_adjust`: global Holm (1979) step-down FWER control under arbitrary
   dependence.
-- :func:`order_budget_holm`: order-weighted Holm splitting
-  ``alpha = sum_r alpha_r`` across distinct mask orders so high orders do not
-  dominate the testing budget.
 - :func:`bh_adjust`: Benjamini–Hochberg (1995) step-up FDR control.
 - :func:`tarone_fwer`: Tarone (1990) discrete FWER pruning (single-step
   Bonferroni–Tarone and step-down Tarone–Holm), enforcing ``mid_p_used=False``
   and ``p_min <= p_values + 1e-12`` in strict ``"exact"`` mode and emitting a
   ``UserWarning`` in ``"asymptotic"`` mode.
-- :func:`meinshausen_mask_then_word`: fixed-share hierarchical mask-then-word
-  FWER control (Meinshausen 2008) — **never** gate order ``r`` on order
-  ``r - 1``, because pure higher-order interactions have flat lower-order
-  margins.
 - :func:`westfall_young_max_t`: Westfall–Young (1993) max-T permutation FWER
   control consuming :class:`damask.types.MaxTAccumulator`.
 - :func:`exploration_summary`: computes raw and Tarone family sizes plus

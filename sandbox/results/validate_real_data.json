@@ -13,10 +13,10 @@
       "passed": true
     },
     "ecoli_max_span12_bench": {
-      "elapsed_sec": 6.2647371550119715,
+      "elapsed_sec": 15.221026433995576,
       "n_masks": 125,
       "n_words": 23080,
-      "n_rejected": 3161,
+      "n_rejected": 1731,
       "passed": true
     },
     "hinf_uss_enrichment": {
@@ -34,19 +34,27 @@
     "max_selex_cacgtg": {
       "n_rejected": 47,
       "has_cacg_or_acgt": true,
+      "top_hits": [
+        "CACG",
+        "CGCG",
+        "ACGT",
+        "CGTC",
+        "CGCA",
+        "CACC"
+      ],
       "passed": true
     }
   },
   "key_findings": [
     "E. coli CTAG/CAAG aliased=True",
     "E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0",
-    "E. coli max_span=12 orders=(3,4) timed benchmark: 6.26 s, 125 masks, 3161 rejections",
+    "E. coli max_span=12 orders=(3,4) timed benchmark: 15.22 s, 125 masks, 1731 rejections",
     "H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x",
     "N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x",
-    "MAX HT-SELEX r=4 contrast: 47 rejections (top: ['AACG', 'AACT', 'AAGG', 'AAGT', 'ACAC', 'ACAT'])"
+    "MAX HT-SELEX r=4 contrast: 47 rejections (top: ['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'])"
   ],
-  "elapsed_sec": 8.819336105996626,
-  "omp_num_threads": "2",
+  "elapsed_sec": 17.705636732003768,
+  "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T13:11:25Z"
+  "timestamp_utc": "2026-12-22T13:49:07Z"
 }

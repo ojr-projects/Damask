@@ -288,3 +288,266 @@ def test_oracle_p4_b17_b19_b20_controls() -> None:
         mr, _ = contrasts.test_contrast_c1_mask(tbl, compute_rungs=False)
         rej0 += int(mr.p_value <= 0.05)
     assert rej0 <= 5, f"P4-B20 epsilon=0 spike-in inflated: {rej0}/20"
+
+
+# ---------------------------------------------------------------------------
+# 8. Pass-7 Carbon remediation regression tests ([CRITICAL-1..3], [IMPORTANT-1..4])
+# ---------------------------------------------------------------------------
+def test_pass7_critical1_gc_bj_peels_ctag_no_shadows() -> None:
+    """CRITICAL-1: default scan_background (gc_block_jackknife) peels CTAG with 0 shadow FPs."""
+    m4 = Mask((0, 1, 2, 3))
+    ctag = str_to_word_code("CTAG")
+    base = synth.generate_iid(25, 4_000, seed=_seed(6100), strand_mode="single")
+    planted = synth.plant_word(base, m4, ctag, log_fold_lambda=1.5, seed=_seed(6101))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res = pipeline.scan_background(
+            planted,
+            ScanConfig(max_span=4, orders=(4,), explainer="E2", strand_mode="single", block_size=4_000),
+            masks=[m4],
+        )
+    row_ctag = int(np.flatnonzero(res.words.word_code == ctag)[0])
+    assert int(res.words.peel_step[row_ctag]) >= 1, "CTAG must be peeled under gc_block_jackknife"
+    assert bool(res.rejected[row_ctag]), "CTAG must be rejected"
+    # Verify ZERO Hamming-1 shadow FPs around CTAG (was 15-28 before fix).
+    ctag_s = "CTAG"
+    from damask.masks import word_code_to_str
+    shadow_fps = [
+        word_code_to_str(int(res.words.word_code[i]), 4)
+        for i in np.flatnonzero(res.rejected)
+        if int(res.words.word_code[i]) != ctag
+        and sum(a != b for a, b in zip(word_code_to_str(int(res.words.word_code[i]), 4), ctag_s)) == 1
+    ]
+    assert len(shadow_fps) == 0, f"Expected 0 Hamming-1 shadow FPs after peeling CTAG, got {shadow_fps}"
+    assert int(np.sum(res.rejected)) <= 2, f"Expected <=2 total rejections, got {int(np.sum(res.rejected))}"
+
+
+def test_pass7_critical2_max_span12_ctag_not_starved_by_mc_floor() -> None:
+    """CRITICAL-2: max_span=12 orders=(2,3,4) CTAG lambda=2.0 on B=25 rejects r=4 card."""
+    m4 = Mask((0, 1, 2, 3))
+    ctag = str_to_word_code("CTAG")
+    base = synth.generate_iid(25, 4_000, seed=_seed(6200), strand_mode="single")
+    planted = synth.plant_word(base, m4, ctag, log_fold_lambda=2.0, seed=_seed(6201))
+    dcfg = DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res = pipeline.scan_background(
+            planted,
+            ScanConfig(max_span=12, orders=(2, 3, 4), explainer="E2", strand_mode="single", block_size=4_000),
+            decomposition=dcfg,
+        )
+    assert res.decomposition_cards is not None
+    card_4 = [c for c in res.decomposition_cards if c.mask == m4][0]
+    assert math.isfinite(card_4.p_mask_adj) and card_4.p_mask_adj <= 0.05, (
+        f"Expected r=4 CTAG card rejected under max_span=12 FWER, got p_mask_adj={card_4.p_mask_adj}"
+    )
+    assert card_4.regime in ("focal", "multi_motif"), f"Expected focal/multi_motif, got {card_4.regime}"
+
+
+def test_pass7_critical3_stratified_cmh_decomposition_and_pythagorean() -> None:
+    """CRITICAL-3: bimodal GC+CTAG & Markov-2+ACG (E4) both classify focal; CMH metric exact."""
+    m4 = Mask((0, 1, 2, 3))
+    ctag = str_to_word_code("CTAG")
+    rng = np.random.default_rng(_seed(6300))
+    p_lo = np.array([0.375, 0.125, 0.125, 0.375], dtype=np.float64)
+    p_hi = np.array([0.125, 0.375, 0.375, 0.125], dtype=np.float64)
+    seqs = [rng.choice(4, size=4_000, p=p_lo if i < 12 else p_hi).astype(np.uint8) for i in range(24)]
+    c_mix = io.corpus_from_sequences(seqs, strand_mode="single")
+    p_mix = synth.plant_word(c_mix, m4, ctag, log_fold_lambda=1.4, seed=_seed(6301))
+    dcfg = DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_gc = pipeline.scan_background(
+            p_mix,
+            ScanConfig(max_span=4, orders=(4,), explainer="E2", strand_mode="single", block_size=4_000),
+            masks=[m4],
+            decomposition=dcfg,
+        )
+    assert r_gc.decomposition_cards is not None
+    c_gc = r_gc.decomposition_cards[0]
+    assert c_gc.regime in ("focal", "multi_motif", "hybrid") and c_gc.f_peel_star_1 >= 0.80, (
+        f"Expected focal-dominant GC-mix+CTAG (f1>=0.80), got {c_gc.regime} (f1={c_gc.f_peel_star_1:.3f})"
+    )
+    assert c_gc.g2_res_kmax < 0.45 * c_gc.g2_init, (
+        f"Expected post-peel residual drop on GC-mix+CTAG, got g2_init={c_gc.g2_init:.1f}, g2_res={c_gc.g2_res_kmax:.1f}"
+    )
+
+    # (b) Markov-2 + planted ACG on gapped (0,1,3): unstratified E2 falsely calls 'diffuse'
+    # (f1 < 0.40), whereas stratified E4 removes the Markov-2 background and recovers ACG
+    # as step-1 dominant (f1 > 0.50, never 'diffuse'; overwriting shifts create minor secondary spikes).
+    m_gap = Mask((0, 1, 3))
+    c_mk2, *_ = synth.generate_markov(24, 4_000, order=2, seed=_seed(6310), strand_mode="single")
+    p_mk2 = synth.plant_word(c_mk2, m_gap, str_to_word_code("ACG"), log_fold_lambda=1.4, seed=_seed(6311))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_e4 = pipeline.scan_background(
+            p_mk2,
+            ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4, block_size=4_000),
+            masks=[m_gap],
+            decomposition=dcfg,
+        )
+        r_e2_oracle = pipeline.scan_background(
+            p_mk2,
+            ScanConfig(max_span=4, orders=(3,), explainer="E2", strand_mode="single", block_size=4_000),
+            masks=[m_gap],
+            decomposition=dcfg,
+        )
+        r_e4_null = pipeline.scan_background(
+            c_mk2,
+            ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4, block_size=4_000),
+            masks=[m_gap],
+            decomposition=dcfg,
+        )
+    assert r_e4.decomposition_cards is not None and r_e2_oracle.decomposition_cards is not None
+    c_e4 = r_e4.decomposition_cards[0]
+    c_e2 = r_e2_oracle.decomposition_cards[0]
+    assert c_e4.regime in ("focal", "multi_motif", "hybrid") and c_e4.f_peel_star_1 > 0.50, (
+        f"Expected E4 to peel dominant ACG (f1 > 0.50, not diffuse), got {c_e4.regime} (f1={c_e4.f_peel_star_1:.3f})"
+    )
+    assert c_e4.g2_init < c_e2.g2_init, "E4 should strip Markov-2 background deviance from decomposition"
+    assert r_e4_null.decomposition_cards is not None and r_e4_null.decomposition_cards[0].regime != "diffuse"
+
+    # (c) Exact Cauchy-Schwarz & Pythagorean identity check on CMH Rao metric.
+    cmh = calibration.stratified_cmh_core(p_mix, m4, mode="gc_cmh", n_strata=4, compute_blocks=False)
+    assert cmh.b0_basis is not None
+    rao_cmh, _ = decomposition._stratified_cmh_pre_peel_rao_and_subtype(
+        m4, cmh.u_cmh, cmh.sigma_cmh, cmh.b0_basis, strand_mode="single", is_pal_both=False
+    )
+    chi2_val = float(rao_cmh["chi2_score_adj"])
+    assert chi2_val > 0.0
+    for name, entry in rao_cmh["templates"].items():  # type: ignore[union-attr]
+        if entry["identifiable"] and math.isfinite(float(entry["z"])):
+            z_v = float(entry["z"])
+            assert z_v * z_v <= chi2_val * (1.0 + 1e-9), (
+                f"Cauchy-Schwarz violated for {name}: z^2={z_v*z_v} > chi2={chi2_val}"
+            )
+    # Full WH basis spans b0 on single-strand -> ||z_wh||^2 == chi2_score_adj.
+    evals, evecs = la.eigh(0.5 * (cmh.sigma_cmh + cmh.sigma_cmh.T))
+    keep = evals > 1e-10 * max(1.0, float(np.max(evals)))
+    ev_k, evec_k = evals[keep], evecs[:, keep]
+    z_cmh = (evec_k.T @ cmh.u_cmh) / np.sqrt(ev_k)
+    b_wh = decomposition.build_tau_adapted_wh_basis(4, is_palindromic_both_strand=False)
+    m_wh = (evec_k.T @ (cmh.b0_basis.T @ b_wh)) * np.sqrt(ev_k)[:, None]
+    f_wh = 0.5 * (m_wh.T @ m_wh + (m_wh.T @ m_wh).T)
+    ew, evw = la.eigh(f_wh)
+    kw = ew > 1e-12 * float(np.max(ew))
+    inv_sqrt_ew = np.zeros_like(ew)
+    inv_sqrt_ew[kw] = 1.0 / np.sqrt(ew[kw])
+    z_wh = evw @ (inv_sqrt_ew * (evw.T @ (m_wh.T @ z_cmh)))
+    assert abs(float(np.dot(z_wh, z_wh)) - chi2_val) <= 1e-6 * max(1.0, chi2_val)
+
+
+def test_pass7_important1_tandem_contrast_forwards_cal_scale() -> None:
+    """IMPORTANT-1: 4x tandem-duplicated contrast + CTAG forwards mask_c_bf -> focal."""
+    m4 = Mask((0, 1, 2, 3))
+    ctag = str_to_word_code("CTAG")
+    rng = np.random.default_rng(_seed(6400))
+    fg_base = io.corpus_from_sequences(
+        [rng.integers(0, 4, size=1_500, dtype=np.uint8) for _ in range(30)], strand_mode="single"
+    )
+    fg_planted = synth.plant_word(fg_base, m4, ctag, log_fold_lambda=1.8, seed=_seed(6401))
+    fg_tand = [np.tile(fg_planted.seq_view(i), 4) for i in range(fg_planted.n_seqs)]
+    bg_tand = [np.tile(rng.integers(0, 4, size=1_500, dtype=np.uint8), 4) for _ in range(30)]
+    corp = io.corpus_from_sequences(
+        bg_tand + fg_tand,
+        strand_mode="single",
+        labels=np.array([0] * 30 + [1] * 30, dtype=np.int32),
+    )
+    dcfg = DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res = pipeline.scan_contrast(
+            corp,
+            ScanConfig(max_span=4, orders=(4,), strand_mode="single", seed=_seed(6402)),
+            masks=[m4],
+            n_perm=99,
+            stratified=False,
+            decomposition=dcfg,
+        )
+    assert res.decomposition_cards is not None
+    card = res.decomposition_cards[0]
+    assert card.cal_scale > 1.5, f"Expected forwarded cal_scale > 1.5 on 4x tandem, got {card.cal_scale}"
+    assert card.regime == "focal", f"Expected focal on 4x tandem + CTAG contrast, got {card.regime}"
+
+
+def test_pass7_important2_k3_decomposition_and_k4_wh_guards() -> None:
+    """IMPORTANT-2: K=3 contrast + decomposition raises ValueError; K=4 WH raises ValueError."""
+    rng = np.random.default_rng(_seed(6500))
+    corp_k3 = io.corpus_from_sequences(
+        [rng.integers(0, 4, size=200, dtype=np.uint8) for _ in range(30)],
+        strand_mode="single",
+        labels=np.array([0] * 10 + [1] * 10 + [2] * 10, dtype=np.int32),
+    )
+    with pytest.raises(ValueError, match="binary"):
+        pipeline.scan_contrast(
+            corp_k3,
+            ScanConfig(max_span=2, orders=(2,), strand_mode="single"),
+            masks=[Mask((0, 1))],
+            n_perm=20,
+            decomposition=DecompositionConfig(),
+        )
+    obs_k4 = np.full((4, 4, 4), 10.0, dtype=np.float64)
+    f_dummy = stats.build_null_space_fisher(np.full((4, 4), 10.0, dtype=np.float64))
+    with pytest.raises(ValueError, match="binary"):
+        decomposition.lowdin_whiten_wh_scores(obs_k4, obs_k4, f_dummy, is_contrast=True)
+
+
+def test_pass7_important3_nan_budget_and_explore_e4_uncalibrated() -> None:
+    """IMPORTANT-3: NaN r=2 cards excluded from FWER budget; explore(E4) stays uncalibrated."""
+    c_r2_nan = decomposition.MaskDecompositionCard(
+        mask=Mask((0, 1)), order=2, span=2, gaps=0, geometry_family="pair",
+        g2_init=0.0, df_eff=9.0, cal_scale=1.0, p_mask_cal=float("nan"), p_mask_adj=float("nan"),
+        epsilon_rms=0.0, p_min_effect=float("nan"), delta0_mask=0.0, amari_order_kl=(0.0, 0.0),
+        f_peel_star_1=0.0, f_peel_star_kmax=0.0, k_peeled=0, n_aliased_peels=0, alias_flag=False,
+        g2_res_kmax=0.0, p_res_cal=float("nan"), k_max_used=3, sw_all_share=0.0, sw_all_sign=0.0,
+        top_phys_axis=None, top_phys_z=float("nan"), top_phys_p_adj=float("nan"), top_phys_share=0.0,
+        regime="null", diffuse_subtype="none", geometry_concentration=0.0,
+        admissibility_flags={"calibrated": True},
+    )
+    c_r3 = decomposition.MaskDecompositionCard(
+        mask=Mask((0, 1, 2)), order=3, span=3, gaps=0, geometry_family="triad",
+        g2_init=120.0, df_eff=27.0, cal_scale=1.0, p_mask_cal=0.02, p_mask_adj=0.02,
+        epsilon_rms=0.1, p_min_effect=0.02, delta0_mask=0.0, amari_order_kl=(0.0, 0.0, 0.0),
+        f_peel_star_1=0.9, f_peel_star_kmax=0.9, k_peeled=1, n_aliased_peels=0, alias_flag=False,
+        g2_res_kmax=10.0, p_res_cal=0.9, k_max_used=4, sw_all_share=0.0, sw_all_sign=0.0,
+        top_phys_axis=None, top_phys_z=float("nan"), top_phys_p_adj=float("nan"), top_phys_share=0.0,
+        regime="focal", diffuse_subtype="none", geometry_concentration=0.0,
+        admissibility_flags={"calibrated": True},
+    )
+    out = decomposition.apply_decomposition_fwer([c_r2_nan, c_r3], alpha=0.05)
+    assert math.isnan(out[0].p_mask_adj)
+    # Only order 3 is testable -> w_m = 1.0 -> p_mask_adj == 0.02 (NOT 0.04!).
+    assert abs(out[1].p_mask_adj - 0.02) < 1e-12
+
+    m_gap = Mask((0, 1, 3))
+    c_base = synth.generate_iid(12, 1_500, seed=_seed(6600), strand_mode="single")
+    p_gap = synth.plant_word(c_base, m_gap, str_to_word_code("ACG"), log_fold_lambda=1.5, seed=_seed(6601))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_exp = pipeline.explore(
+            p_gap,
+            ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4),
+            masks=[m_gap],
+            decomposition=DecompositionConfig(min_effect_mask_delta0=0.0),
+        )
+    assert r_exp.decomposition_cards is not None
+    assert r_exp.decomposition_cards[0].admissibility_flags["calibrated"] is False
+    assert r_exp.decomposition_cards[0].regime == "uncalibrated"
+
+
+def test_pass7_important4_e4_contrast_non01_labels_and_warning() -> None:
+    """IMPORTANT-4: binary {1,2} labels + E4 warns about mask_results-only and matches {0,1}."""
+    m_gap = Mask((0, 1, 3))
+    c01 = synth.generate_equal_freq_contrast(
+        20, 400, m_gap, str_to_word_code("ACG"), interaction_delta=0.7, seed=_seed(6700), strand_mode="single"
+    )
+    labels_12 = np.asarray(c01.labels, dtype=np.int32) + 1
+    c12 = io.corpus_from_sequences(
+        [c01.seq_view(i) for i in range(c01.n_seqs)], strand_mode="single", labels=labels_12
+    )
+    cfg = ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4, seed=_seed(6701))
+    with pytest.warns(UserWarning, match="mask_results only"):
+        r01 = pipeline.run_contrast_scan(c01, cfg, masks=[m_gap], multiplicity_mode="holm", compute_rungs=False)
+    with pytest.warns(UserWarning, match="mask_results only"):
+        r12 = pipeline.run_contrast_scan(c12, cfg, masks=[m_gap], multiplicity_mode="holm", compute_rungs=False)
+    assert abs(float(r01.mask_results[0].g2) - float(r12.mask_results[0].g2)) < 1e-10

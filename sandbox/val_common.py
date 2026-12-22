@@ -45,7 +45,7 @@ def rate_record(k: int, n: int, *, nominal: float = 0.05, upper_tol: float = 0.1
     rate = float(k) / float(n) if n > 0 else 0.0
     lo, hi = wilson_ci(k, n)
     cp_lo, cp_hi = clopper_pearson_ci(k, n)
-    passed = bool((lo <= nominal + 0.02) and (rate <= upper_tol))
+    passed = bool((lo <= nominal) and (rate <= upper_tol))
     return {
         "k": int(k),
         "n": int(n),

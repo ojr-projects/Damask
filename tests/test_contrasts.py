@@ -432,33 +432,15 @@ def test_s9_equal_freq_contrast_rung3_irreducible() -> None:
         strand_mode="single",
     )
     tbl4 = contrasts.build_contrast_table(corpus4, mask4, label_levels=("bg", "fg"))
-    pres4 = contrasts.count_seq_presence_by_label(corpus4, mask4)
 
-    # Window-level Rung 1 + Rung 2 + Rung 3
+    # Window-level Rung 1 + Rung 2 + Rung 3 (per-sequence Fisher Rung 1 removed per Audit C #9)
     _, scan_win = contrasts.test_contrast_c1_mask(tbl4, alpha_rung=0.05, compute_rungs=True)
-    # Per-sequence Fisher Rung 1 (min(600, 600) >= 20)
-    _, scan_seq = contrasts.test_contrast_c1_mask(
-        tbl4, alpha_rung=0.05, compute_rungs=True, seq_presence_counts=pres4
-    )
 
     assert scan_win.rung3_p[acgt] < 1e-6
     assert scan_win.rung1_p[acgt] > 0.05
     assert scan_win.rung2_p[acgt] > 0.05
     assert scan_win.irreducible_rung[acgt] == 3
     assert scan_win.joint_delta_diff[acgt] > 0.4
-
-    assert scan_seq.rung3_p[acgt] < 1e-6
-    assert scan_seq.rung1_p[acgt] > 0.05
-    assert scan_seq.rung2_p[acgt] > 0.05
-    assert scan_seq.irreducible_rung[acgt] == 3
-
-    # Per-sequence Fisher Rung 1 removed per Audit C #9; window-level Rung 1 is used consistently.
-    assert np.allclose(scan_seq.rung1_p, scan_win.rung1_p)
-
-    # Small sequence count (< 20) also uses window-level Rung 1
-    small_pres = (np.zeros((256, 2), dtype=np.int64), 10, 10)
-    _, scan_fb = contrasts.test_contrast_c1_mask(tbl4, seq_presence_counts=small_pres)
-    assert np.allclose(scan_fb.rung1_p, scan_win.rung1_p)
 
     # compute_rungs=False leaves rung1_p and rung2_p as NaN
     _, scan_norung = contrasts.test_contrast_c1_mask(tbl4, compute_rungs=False)

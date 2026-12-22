@@ -6,9 +6,9 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 
 | Suite | Status | Runtime | OMP Threads | Scope |
 |---|---|---:|---:|---|
-| `validate_nulls.json` | **PASS** | 6.6 s | 2 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
-| `validate_power_and_regimes.json` | **PASS** | 4.9 s | 2 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
-| `validate_real_data.json` | **PASS** | 8.8 s | 2 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
+| `validate_nulls.json` | **PASS** | 6.7 s | 4 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
+| `validate_power_and_regimes.json` | **PASS** | 5.1 s | 4 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
+| `validate_real_data.json` | **PASS** | 17.7 s | 4 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
 
 ## 2. Detailed Checks & Key Findings
 
@@ -61,17 +61,17 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 ### `validate_real_data.json` (PASS)
 - E. coli CTAG/CAAG aliased=True
 - E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0
-- E. coli max_span=12 orders=(3,4) timed benchmark: 6.26 s, 125 masks, 3161 rejections
+- E. coli max_span=12 orders=(3,4) timed benchmark: 15.22 s, 125 masks, 1731 rejections
 - H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x
 - N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x
-- MAX HT-SELEX r=4 contrast: 47 rejections (top: ['AACG', 'AACT', 'AAGG', 'AAGT', 'ACAC', 'ACAT'])
+- MAX HT-SELEX r=4 contrast: 47 rejections (top: ['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'])
 
 | Check | Passed | Details |
 |---|---|---|
 | `ecoli_ctag_caag_alias` | PASS | caag_kind=T2a_aliased, ctag_kind=T2a_aliased |
 | `ecoli_markov2_neg_ctrl` | PASS | n_rejected=0 |
-| `ecoli_max_span12_bench` | PASS | elapsed_sec=6.2647, n_masks=125, n_words=23080, n_rejected=3161 |
+| `ecoli_max_span12_bench` | PASS | elapsed_sec=15.221, n_masks=125, n_words=23080, n_rejected=1731 |
 | `hinf_uss_enrichment` | PASS | obs=1545, mk2_exp=19, fold=81.3158 |
-| `max_selex_cacgtg` | PASS | n_rejected=47, has_cacg_or_acgt=True |
+| `max_selex_cacgtg` | PASS | n_rejected=47, has_cacg_or_acgt=True, top_hits=['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'] |
 | `nmen_dus_enrichment` | PASS | obs=1915, mk2_exp=6, fold=319.1667 |
 

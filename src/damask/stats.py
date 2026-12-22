@@ -53,9 +53,6 @@ from damask.types import (
 _LEVERAGE_GUARD: float = 1e-10
 _SVD_RANK_TOL: float = 1e-10
 _EXTRAP_ZERO_TOL: float = 1e-15
-_PCG_MIN_DF: int = 32
-_PCG_MAX_ITER: int = 16
-_PCG_ENERGY_TOL: float = 1e-20
 
 
 # ---------------------------------------------------------------------------

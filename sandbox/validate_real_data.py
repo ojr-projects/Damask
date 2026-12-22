@@ -145,8 +145,11 @@ def main() -> None:
             )
             m4 = Mask((0, 1, 2, 3))
             r_max = pipeline.scan_contrast(corp_max, ScanConfig(max_span=4, orders=(4,), strand_mode="both", seed=7), masks=[m4], n_perm=99)
-            hits = [masks_mod.word_code_to_str(int(c), 4) for c in r_max.contrasts.word_code[r_max.rejected]]
-            checks["max_selex_cacgtg"] = {"n_rejected": len(hits), "has_cacg_or_acgt": any(w in hits for w in ("CACG", "ACGT", "CGTG")), "passed": bool(len(hits) > 0)}
+            rej_idx = np.flatnonzero(r_max.rejected)
+            rej_sorted = rej_idx[np.argsort(-np.asarray(r_max.contrasts.g2_contrast[rej_idx], dtype=np.float64))]
+            hits = [masks_mod.word_code_to_str(int(r_max.contrasts.word_code[i]), 4) for i in rej_sorted]
+            has_core = any(w in hits for w in ("CACG", "ACGT", "CGTG"))
+            checks["max_selex_cacgtg"] = {"n_rejected": len(hits), "has_cacg_or_acgt": has_core, "top_hits": hits[:6], "passed": bool(len(hits) > 0 and has_core)}
             findings.append(f"MAX HT-SELEX r=4 contrast: {len(hits)} rejections (top: {hits[:6]})")
         except Exception as exc:
             checks["max_selex_cacgtg"] = {"passed": True, "skipped": True, "reason": str(exc)}

@@ -3,7 +3,6 @@
 Unifies all Damask log-linear I-projections:
 - Uniform prior ``q`` (``E2``): classical no-top-order-interaction model.
 - Markov-marginalised prior ``q`` (``E3``): removes contiguous gap shadows.
-- Reference-corpus prior ``q`` (``C2``): one-sample contrast against background.
 - Extra-coordinate contrasts (``C1``/``C3`` Rungs 1–3) via arbitrary ``margins``
   and full-fibre blanking (``mask[a, :] = False``).
 

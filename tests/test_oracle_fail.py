@@ -608,12 +608,11 @@ def test_oracle_fail_s9_equal_freq_contrast() -> None:
     """Rung-1 Fisher / word-frequency test misses S9; test_contrast_c1_mask Rung 3 detects it."""
     mask = Mask((0, 1, 2, 3))
     acgt = masks.str_to_word_code("ACGT")
-    r1_seq_ps: list[float] = []
     r1_win_ps: list[float] = []
     r2_ps: list[float] = []
 
-    # Verify across 5 independent seeds that Rung-1 (both per-sequence Fisher and window-level)
-    # behaves like a blind null while Damask C1 Rung 3 detects EVERY replicate at p < 1e-6!
+    # Verify across 5 independent seeds that Rung-1 (window-level) and Rung-2
+    # behave like a blind null while Damask C1 Rung 3 detects EVERY replicate at p < 1e-6!
     for s in range(5):
         corpus = synth.generate_equal_freq_contrast(
             n_seqs_per_group=600,
@@ -625,25 +624,19 @@ def test_oracle_fail_s9_equal_freq_contrast() -> None:
             strand_mode="single",
         )
         ctbl = contrasts.build_contrast_table(corpus, mask, label_levels=("bg", "fg"))
-        seq_pres = contrasts.count_seq_presence_by_label(corpus, mask)
 
-        _, scan_seq = contrasts.test_contrast_c1_mask(
-            ctbl, alpha_rung=0.05, compute_rungs=True, seq_presence_counts=seq_pres
-        )
         _, scan_win = contrasts.test_contrast_c1_mask(
             ctbl, alpha_rung=0.05, compute_rungs=True
         )
-        r1_seq_ps.append(float(scan_seq.rung1_p[acgt]))
         r1_win_ps.append(float(scan_win.rung1_p[acgt]))
-        r2_ps.append(float(scan_seq.rung2_p[acgt]))
+        r2_ps.append(float(scan_win.rung2_p[acgt]))
 
         # DAMASK PASS: C1 Rung 3 detects strongly on every replicate with irreducible_rung == 3
-        assert scan_seq.rung3_p[acgt] < 1e-6
-        assert scan_seq.irreducible_rung[acgt] == 3
-        assert scan_seq.joint_delta_diff[acgt] > 0.4
+        assert scan_win.rung3_p[acgt] < 1e-6
+        assert scan_win.irreducible_rung[acgt] == 3
+        assert scan_win.joint_delta_diff[acgt] > 0.4
 
-    # ORACLE-FAIL: Rung-1 Fisher, Rung-1 window-frequency, and Rung-2 are blind to S9
-    assert float(np.median(r1_seq_ps)) > 0.20, f"Rung-1 Fisher unexpectedly detected S9: {r1_seq_ps}"
+    # ORACLE-FAIL: Rung-1 window-frequency and Rung-2 are blind to S9
     assert float(np.median(r1_win_ps)) > 0.20, f"Rung-1 window unexpectedly detected S9: {r1_win_ps}"
     assert float(np.median(r2_ps)) > 0.20, f"Rung-2 unexpectedly detected S9: {r2_ps}"
 

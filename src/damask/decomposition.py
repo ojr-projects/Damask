@@ -299,6 +299,7 @@ def lowdin_whiten_wh_scores(
     is_palindromic_both_strand: bool = False,
     *,
     rc_word_perm: np.ndarray | None = None,
+    is_contrast: bool | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute symmetric Löwdin-whitened ``tau``-adapted WH scores.
 
@@ -311,11 +312,22 @@ def lowdin_whiten_wh_scores(
         raise ValueError(f"obs shape {o.shape} != exp shape {e.shape}")
 
     is_pal_both = bool(is_palindromic_both_strand or fisher.is_palindromic_both_strand)
-    is_binary_contrast = (
-        o.ndim >= 3
-        and o.shape[-1] == 2
-        and all(s == ALPHABET_SIZE for s in o.shape[:-1])
-    )
+    if is_contrast is True:
+        if o.ndim < 3 or o.shape[-1] != 2 or not all(s == ALPHABET_SIZE for s in o.shape[:-1]):
+            raise ValueError(
+                f"Only binary contrast tables (4,)*r + (2,) are supported; got shape {o.shape}"
+            )
+        is_binary_contrast = True
+    elif is_contrast is False:
+        if not all(s == ALPHABET_SIZE for s in o.shape):
+            raise ValueError(f"Unsupported background table shape {o.shape}; expected (4,)*r")
+        is_binary_contrast = False
+    else:
+        is_binary_contrast = (
+            o.ndim >= 3
+            and o.shape[-1] == 2
+            and all(s == ALPHABET_SIZE for s in o.shape[:-1])
+        )
     if is_binary_contrast:
         r = o.ndim - 1
         resid_w, var_w, active_w = _collapse_contrast_to_word_table(o, e, fisher.active_mask, r)
@@ -435,6 +447,7 @@ def post_peel_rao_projections(
     strand_mode: StrandMode,
     block_var: calibration.BlockVarianceResult | None = None,
     alpha: float = 0.05,
+    is_contrast: bool | None = None,
 ) -> dict[str, object]:
     """Exact 1-df Rao score template projections on ``NullSpaceFisher``."""
     o_arr = np.asarray(obs, dtype=np.float64)
@@ -446,7 +459,20 @@ def post_peel_rao_projections(
         raise ValueError(f"obs shape {o_arr.shape} != model_m0 shape {e_arr.shape}")
 
     r = mask.order
-    is_binary_contrast = (o_arr.ndim == r + 1 and o_arr.shape[-1] == 2)
+    if is_contrast is True:
+        if o_arr.ndim != r + 1 or o_arr.shape[-1] != 2:
+            raise ValueError(
+                f"Only binary contrast tables (4,)*{r} + (2,) are supported; got shape {o_arr.shape}"
+            )
+        is_binary_contrast = True
+    elif is_contrast is False:
+        if o_arr.ndim != r:
+            raise ValueError(
+                f"Expected background table shape (4,)*{r}, got shape {o_arr.shape}"
+            )
+        is_binary_contrast = False
+    else:
+        is_binary_contrast = (o_arr.ndim == r + 1 and o_arr.shape[-1] == 2)
     is_pal_both = bool(fisher.is_palindromic_both_strand)
     kappa = 2.0 if is_pal_both else 1.0
 
@@ -902,34 +928,46 @@ def apply_decomposition_fwer(
         eff_alpha = float(alpha)
 
     order_counts: dict[int, int] = {}
-    for c in cards:
-        order_counts[c.order] = order_counts.get(c.order, 0) + 1
+    is_testable: list[bool] = []
+    for idx_c, c in enumerate(cards):
+        if p_mask_adj_overrides is not None and idx_c < len(p_mask_adj_overrides):
+            testable = math.isfinite(float(p_mask_adj_overrides[idx_c]))
+        else:
+            testable = math.isfinite(float(c.p_mask_cal))
+        is_testable.append(testable)
+        if testable:
+            order_counts[c.order] = order_counts.get(c.order, 0) + 1
     n_orders = len(order_counts)
 
     # First pass: assign adjusted p-values before running G8 SW-majority rule.
     adj_cards: list[MaskDecompositionCard] = []
     p_res_adjs: list[float] = []
     for idx_c, c in enumerate(cards):
-        w_m = 1.0 / (float(n_orders) * float(order_counts[c.order]))
-        if p_mask_adj_overrides is not None and idx_c < len(p_mask_adj_overrides):
-            ov = float(p_mask_adj_overrides[idx_c])
-            p_mask_adj = ov if math.isfinite(ov) else float("nan")
+        if not is_testable[idx_c] or n_orders == 0 or order_counts.get(c.order, 0) == 0:
+            p_mask_adj = float("nan")
+            p_res_adj = float("nan")
+            top_p_adj_g = float("nan")
         else:
-            p_mask_adj = (
-                min(1.0, float(c.p_mask_cal) / w_m)
-                if math.isfinite(c.p_mask_cal)
+            w_m = 1.0 / (float(n_orders) * float(order_counts[c.order]))
+            if p_mask_adj_overrides is not None and idx_c < len(p_mask_adj_overrides):
+                ov = float(p_mask_adj_overrides[idx_c])
+                p_mask_adj = ov if math.isfinite(ov) else float("nan")
+            else:
+                p_mask_adj = (
+                    min(1.0, float(c.p_mask_cal) / w_m)
+                    if math.isfinite(c.p_mask_cal)
+                    else float("nan")
+                )
+            p_res_adj = (
+                min(1.0, float(c.p_res_cal) / w_m)
+                if math.isfinite(c.p_res_cal)
                 else float("nan")
             )
-        p_res_adj = (
-            min(1.0, float(c.p_res_cal) / w_m)
-            if math.isfinite(c.p_res_cal)
-            else float("nan")
-        )
-        top_p_adj_g = (
-            min(1.0, float(c.top_phys_p_adj) / w_m)
-            if math.isfinite(c.top_phys_p_adj)
-            else float("nan")
-        )
+            top_p_adj_g = (
+                min(1.0, float(c.top_phys_p_adj) / w_m)
+                if math.isfinite(c.top_phys_p_adj)
+                else float("nan")
+            )
         p_res_adjs.append(p_res_adj)
         adj_cards.append(
             dataclasses.replace(
@@ -994,6 +1032,205 @@ def _default_k_max(d_base: int, k_max_cap: int) -> int:
     return int(min(max(1, k_max_cap), max(2, d_base // 3)))
 
 
+def _stratified_cmh_pre_peel_rao_and_subtype(
+    mask: Mask,
+    u_cmh: np.ndarray,
+    sigma_cmh: np.ndarray,
+    b0: np.ndarray,
+    *,
+    strand_mode: StrandMode,
+    is_pal_both: bool,
+    alpha: float = 0.05,
+    share_cutoff: float = 0.50,
+) -> tuple[dict[str, object], DiffuseSubtype]:
+    """Exact 1-df Rao template projections & WH subtype on stratified CMH ``(u, Sigma)``."""
+    r = mask.order
+    raw_templates: dict[str, np.ndarray] = {
+        "SW_all": _wh_kron_vec((0,) * r),
+        "RY_all": _wh_kron_vec((1,) * r),
+        "KM_all": _wh_kron_vec((2,) * r),
+    }
+    orth_pairs: dict[str, str] = {}
+    if r == 2:
+        raw_templates["WC_pair"] = _build_pairwise_wc_vector()
+        if strand_mode == "single":
+            raw_templates["GU_wobble_orth"] = _build_pairwise_gu_raw_vector()
+            orth_pairs["GU_wobble_orth"] = "WC_pair"
+        raw_templates["ID_pair"] = _build_pairwise_id_vector()
+    elif r == 4:
+        p = mask.positions
+        if (p[1] - p[0]) == (p[3] - p[2]):
+            wc_stack, gu_stack_raw, cpg_coupling = _build_r4_stack_templates()
+            raw_templates["WC_stack"] = wc_stack
+            if strand_mode == "single":
+                raw_templates["GU_stack_orth"] = gu_stack_raw
+                orth_pairs["GU_stack_orth"] = "WC_stack"
+            raw_templates["CpG_coupling"] = cpg_coupling
+
+    sym_sig = 0.5 * (sigma_cmh + sigma_cmh.T)
+    evals, evecs = la.eigh(sym_sig)
+    max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
+    keep = evals > 1e-10 * max(1.0, max_ev) if max_ev > 0.0 else np.zeros(evals.size, dtype=bool)
+    d_eff = int(np.count_nonzero(keep))
+    templates_out: dict[str, dict[str, float | bool]] = {}
+    if d_eff <= 0:
+        for name in raw_templates:
+            templates_out[name] = {
+                "z": float("nan"), "p": float("nan"), "p_adj": float("nan"),
+                "r2": float("nan"), "debiased_share": 0.0, "identifiable": False,
+            }
+        return (
+            {
+                "templates": templates_out,
+                "top_phys_axis": None,
+                "top_phys_z": float("nan"),
+                "top_phys_p_adj": float("nan"),
+                "top_phys_share": 0.0,
+                "sw_all_share": 0.0,
+                "sw_all_sign": 0.0,
+                "chi2_score_adj": 0.0,
+                "n_active_templates": 0,
+            },
+            "isotropic_cloud",
+        )
+
+    evals_k = evals[keep]
+    evecs_k = evecs[:, keep]
+    sqrt_ev = np.sqrt(evals_k)
+    inv_sqrt_ev = 1.0 / sqrt_ev
+    z_cmh = inv_sqrt_ev * (evecs_k.T @ u_cmh)
+    chi2_score_adj = float(np.dot(z_cmh, z_cmh))
+    excess_denom = max(chi2_score_adj - float(d_eff), _MIN_DENOM)
+    lev_scale = math.sqrt(max_ev)
+
+    def _score_w(w_v: np.ndarray, v_norm: float) -> tuple[float, float, float, float, bool]:
+        w_norm = float(np.linalg.norm(w_v))
+        if v_norm <= 0.0 or w_norm <= _LEVERAGE_GUARD * lev_scale * v_norm:
+            return (float("nan"), float("nan"), float("nan"), 0.0, False)
+        z_nom = float(np.dot(w_v, z_cmh)) / w_norm
+        r2_v = (
+            float(np.clip((z_nom * z_nom) / max(chi2_score_adj, 1e-30), 0.0, 1.0))
+            if chi2_score_adj > 0.0
+            else 0.0
+        )
+        deb_share = (
+            float(np.clip((z_nom * z_nom - 1.0) / excess_denom, 0.0, 1.0))
+            if chi2_score_adj > float(d_eff)
+            else 0.0
+        )
+        return (float(z_nom), _norm_two_sided_p(z_nom), r2_v, deb_share, True)
+
+    w_cache: dict[str, np.ndarray] = {}
+    for name, phi in raw_templates.items():
+        if name in orth_pairs:
+            continue
+        v_b = b0.T @ phi
+        w_v = sqrt_ev * (evecs_k.T @ v_b)
+        w_cache[name] = w_v
+        z_v, p_v, r2_v, deb_v, ident = _score_w(w_v, float(np.linalg.norm(phi)))
+        templates_out[name] = {
+            "z": z_v, "p": p_v, "p_adj": float("nan"),
+            "r2": r2_v, "debiased_share": deb_v, "identifiable": ident,
+        }
+
+    for name, ref_name in orth_pairs.items():
+        phi = raw_templates[name]
+        w_raw = sqrt_ev * (evecs_k.T @ (b0.T @ phi))
+        w_ref = w_cache[ref_name]
+        ref_norm2 = float(np.dot(w_ref, w_ref))
+        if ref_norm2 > 0.0:
+            beta = float(np.dot(w_raw, w_ref)) / ref_norm2
+            w_orth = w_raw - beta * w_ref
+            v_norm = float(np.linalg.norm(phi - beta * raw_templates[ref_name]))
+        else:
+            w_orth, v_norm = w_raw, float(np.linalg.norm(phi))
+        z_v, p_v, r2_v, deb_v, ident = _score_w(w_orth, v_norm)
+        templates_out[name] = {
+            "z": z_v, "p": p_v, "p_adj": float("nan"),
+            "r2": r2_v, "debiased_share": deb_v, "identifiable": ident,
+        }
+
+    active_names = [
+        n for n in raw_templates
+        if templates_out[n]["identifiable"] and math.isfinite(float(templates_out[n]["p"]))
+    ]
+    if active_names:
+        p_raw = np.array([float(templates_out[n]["p"]) for n in active_names], dtype=np.float64)
+        p_adj, _, _ = multiplicity.holm_adjust(p_raw, alpha=alpha)
+        for name, pa in zip(active_names, p_adj.tolist()):
+            templates_out[name]["p_adj"] = float(pa)
+        top_name = min(
+            active_names,
+            key=lambda n: (
+                float(templates_out[n]["p_adj"]),
+                -float(templates_out[n]["debiased_share"]),
+                -abs(float(templates_out[n]["z"])),
+                n,
+            ),
+        )
+        top_z = float(templates_out[top_name]["z"])
+        top_pa = float(templates_out[top_name]["p_adj"])
+        top_share = float(templates_out[top_name]["debiased_share"])
+    else:
+        top_name, top_z, top_pa, top_share = None, float("nan"), float("nan"), 0.0
+
+    sw_entry = templates_out.get("SW_all", {})
+    sw_z = float(sw_entry.get("z", float("nan")))
+    sw_share = float(sw_entry.get("debiased_share", 0.0)) if bool(sw_entry.get("identifiable", False)) else 0.0
+    sw_sign = (1.0 if sw_z > 0.0 else (-1.0 if sw_z < 0.0 else 0.0)) if math.isfinite(sw_z) else 0.0
+
+    rao_pre = {
+        "templates": templates_out,
+        "top_phys_axis": top_name,
+        "top_phys_z": top_z,
+        "top_phys_p_adj": top_pa,
+        "top_phys_share": top_share,
+        "sw_all_share": sw_share,
+        "sw_all_sign": sw_sign,
+        "chi2_score_adj": chi2_score_adj,
+        "n_active_templates": len(active_names),
+    }
+
+    best_phys_share = 0.0
+    best_wh_share = 0.0
+    for name, entry in templates_out.items():
+        if not bool(entry.get("identifiable", False)):
+            continue
+        sh = float(entry.get("debiased_share", 0.0))
+        if name in ("SW_all", "RY_all", "KM_all"):
+            best_wh_share = max(best_wh_share, sh)
+        else:
+            best_phys_share = max(best_phys_share, sh)
+
+    b_wh = build_tau_adapted_wh_basis(r, is_palindromic_both_strand=is_pal_both)
+    m_wh = (evecs_k.T @ (b0.T @ b_wh)) * sqrt_ev[:, None]
+    f_wh = m_wh.T @ m_wh
+    f_wh = 0.5 * (f_wh + f_wh.T)
+    ew, ev = la.eigh(f_wh)
+    max_ew = float(np.max(ew)) if ew.size > 0 else 0.0
+    if max_ew > 0.0:
+        kw = ew > 1e-12 * max_ew
+        is_ew = np.zeros_like(ew)
+        is_ew[kw] = 1.0 / np.sqrt(ew[kw])
+        z_wh = ev @ (is_ew * (ev.T @ (m_wh.T @ z_cmh)))
+        chi2_wh = float(np.dot(z_wh, z_wh))
+        d_wh_eff = int(np.count_nonzero(kw))
+        if chi2_wh > float(d_wh_eff):
+            wh_coord_share = float(
+                np.clip((float(np.max(z_wh * z_wh)) - 1.0) / max(chi2_wh - float(d_wh_eff), _MIN_DENOM), 0.0, 1.0)
+            )
+            best_wh_share = max(best_wh_share, wh_coord_share)
+
+    best = max(best_wh_share, best_phys_share)
+    if best < float(share_cutoff):
+        subtype: DiffuseSubtype = "isotropic_cloud"
+    elif best_wh_share >= best_phys_share:
+        subtype = "degenerate_iupac"
+    else:
+        subtype = "structured_low_rank"
+    return rao_pre, subtype
+
+
 def _build_card_from_state(
     *,
     mask: Mask,
@@ -1006,8 +1243,8 @@ def _build_card_from_state(
     cal_scale: float,
     p_mask_cal: float,
     n_phys: float,
-    pre_m0: IPFResult,
-    pre_fisher: NullSpaceFisher,
+    pre_m0: IPFResult | None,
+    pre_fisher: NullSpaceFisher | None,
     peel_g2_trace: np.ndarray,
     g2_res_kmax: float,
     n_aliased_peels: int,
@@ -1021,6 +1258,8 @@ def _build_card_from_state(
     max_iter: int,
     f1_override: float | None = None,
     fk_override: float | None = None,
+    rao_pre_override: dict[str, object] | None = None,
+    subtype_override: DiffuseSubtype | None = None,
 ) -> MaskDecompositionCard:
     r = mask.order
     eps_rms, p_min_eff = test_mask_min_effect(
@@ -1036,14 +1275,20 @@ def _build_card_from_state(
     k_peeled = int(peel_g2_trace.size)
 
     # Pre-peel Rao template projections & WH subtype (for both background and contrast, P4-B13, W5).
-    rao_pre = post_peel_rao_projections(
-        obs, pre_m0, pre_fisher, mask,
-        strand_mode=strand_mode, block_var=block_var_pre, alpha=alpha_m,
-    )
-    subtype_cand = _infer_pre_peel_subtype(
-        obs, pre_m0, pre_fisher, mask,
-        strand_mode=strand_mode, is_pal_both=is_pal_both, rao_pre=rao_pre,
-    )
+    if rao_pre_override is not None and subtype_override is not None:
+        rao_pre = rao_pre_override
+        subtype_cand = subtype_override
+    else:
+        assert pre_m0 is not None and pre_fisher is not None
+        rao_pre = post_peel_rao_projections(
+            obs, pre_m0, pre_fisher, mask,
+            strand_mode=strand_mode, block_var=block_var_pre, alpha=alpha_m,
+            is_contrast=is_contrast,
+        )
+        subtype_cand = _infer_pre_peel_subtype(
+            obs, pre_m0, pre_fisher, mask,
+            strand_mode=strand_mode, is_pal_both=is_pal_both, rao_pre=rao_pre,
+        )
 
     min_eff_passed = bool(
         config.min_effect_mask_delta0 <= 0.0
@@ -1115,12 +1360,14 @@ def decompose_background_mask(
     block_tables: BlockCountTables | None = None,
     omnibus_result: MaskTestResult | None = None,
     post_peel_omnibus_fn: Callable[[np.ndarray], MaskTestResult] | None = None,
+    cmh_result: calibration.StratifiedCMHResult | None = None,
     config: DecompositionConfig | None = None,
     alpha: float = 0.05,
     alpha_m: float | None = None,
     admissibility_overrides: dict[str, bool | None] | None = None,
     tol: float = 1e-10,
     max_iter: int = 2000,
+    max_boot: int | None = None,
 ) -> MaskDecompositionCard:
     """Run Phase-4A four-label decomposition on a background ``MaskCountTable``."""
     if table.label_levels is not None:
@@ -1132,6 +1379,79 @@ def decompose_background_mask(
     is_pal_both = bool(mask.is_palindromic and table.strand_mode == "both")
     d_base = palindromic_sym_df(r) if is_pal_both else (3 ** r)
     k_max = _default_k_max(d_base, cfg.k_max_cap)
+    n_phys = float(table.n_loci if is_pal_both else table.n_windows)
+
+    # Stratified CMH / E4 / gc_block_jackknife path: peel & score strictly on (u_cmh, Sigma_cmh) (CRITICAL-3).
+    if cmh_result is not None:
+        m_pre = cmh_result.mask_result
+        g2_init_use = float(m_pre.g2)
+        cal_scale = float(m_pre.rs_scale) if m_pre.rs_scale is not None else 1.0
+        df_eff = float(m_pre.df_eff) if m_pre.df_eff is not None else float(m_pre.df)
+        p_mask_cal = float(m_pre.p_value)
+        trace_arr = (
+            np.asarray(cmh_result.peel_g2_trace, dtype=np.float64)
+            if cmh_result.peel_g2_trace is not None
+            else np.empty(0, dtype=np.float64)
+        )
+        m_post = cmh_result.post_mask_result
+        if m_post is not None:
+            g2_res_kmax = float(m_post.g2)
+            p_res_cal = float(m_post.p_value)
+        elif post_peel_omnibus_fn is not None and cmh_result.blank_mask_post is not None:
+            p_res_obj = post_peel_omnibus_fn(cmh_result.blank_mask_post)
+            g2_res_kmax = float(p_res_obj.g2)
+            p_res_cal = float(p_res_obj.p_value)
+        else:
+            g2_res_kmax = g2_init_use
+            p_res_cal = p_mask_cal
+
+        b0_use = (
+            cmh_result.b0_basis
+            if cmh_result.b0_basis is not None
+            else np.asarray(
+                stats._cached_default_symmetric_basis((ALPHABET_SIZE,) * r)
+                if is_pal_both
+                else stats.contrast_basis(r),
+                dtype=np.float64,
+            )
+        )
+        rao_cmh, subtype_cmh = _stratified_cmh_pre_peel_rao_and_subtype(
+            mask,
+            cmh_result.u_cmh,
+            cmh_result.sigma_cmh,
+            b0_use,
+            strand_mode=table.strand_mode,
+            is_pal_both=is_pal_both,
+            alpha=eff_alpha_m,
+        )
+        obs_cmh = np.asarray(cmh_result.obs_sum, dtype=np.float64).reshape((ALPHABET_SIZE,) * r)
+        return _build_card_from_state(
+            mask=mask,
+            obs=obs_cmh,
+            is_contrast=False,
+            is_pal_both=is_pal_both,
+            strand_mode=table.strand_mode,
+            g2_init=g2_init_use,
+            df_eff=df_eff,
+            cal_scale=cal_scale,
+            p_mask_cal=p_mask_cal,
+            n_phys=n_phys,
+            pre_m0=None,
+            pre_fisher=None,
+            peel_g2_trace=trace_arr,
+            g2_res_kmax=g2_res_kmax,
+            n_aliased_peels=int(cmh_result.n_aliased_peels),
+            k_max_used=k_max,
+            p_res_cal=p_res_cal,
+            block_var_pre=None,
+            config=cfg,
+            alpha_m=eff_alpha_m,
+            admissibility_overrides=admissibility_overrides,
+            tol=tol,
+            max_iter=max_iter,
+            rao_pre_override=rao_cmh,
+            subtype_override=subtype_cmh,
+        )
 
     rc_w = build_rc_word_perm(r).astype(np.intp)
     n_orbits = int(np.count_nonzero(np.arange(ALPHABET_SIZE ** r) <= rc_w)) if is_pal_both else (ALPHABET_SIZE ** r)
@@ -1214,7 +1534,8 @@ def decompose_background_mask(
             )
     elif block_tables is not None:
         t1_cal = calibration.rao_scott_scale_t1(
-            t1_res, table, block_tables, fisher_init, order="auto", min_nu_second_order=10.0
+            t1_res, table, block_tables, fisher_init,
+            order="auto", min_nu_second_order=10.0, max_boot=max_boot,
         )
         g2_init_use = float(t1_res.g2)
         cal_scale = float(t1_cal.rs_scale) if t1_cal.rs_scale is not None else 1.0
@@ -1228,7 +1549,7 @@ def decompose_background_mask(
             t1_res_post = stats.test_mask_t1(table, post_state.cur_m0, fisher=post_state.cur_fisher)
             t1_res_cal = calibration.rao_scott_scale_t1(
                 t1_res_post, table, block_tables, post_state.cur_fisher,
-                order="auto", min_nu_second_order=10.0,
+                order="auto", min_nu_second_order=10.0, max_boot=max_boot,
             )
             g2_res_kmax = float(t1_res_post.g2)
             p_res_cal = float(t1_res_cal.p_value)
@@ -1284,6 +1605,7 @@ def decompose_contrast_mask(
     table: MaskCountTable,
     *,
     perm_g2_null: np.ndarray | None = None,
+    cal_scale: float | None = None,
     config: DecompositionConfig | None = None,
     alpha: float = 0.05,
     alpha_m: float | None = None,
@@ -1292,9 +1614,14 @@ def decompose_contrast_mask(
     max_iter: int = 2000,
     use_cpp: bool = True,
 ) -> MaskDecompositionCard:
-    """Run Phase-4A four-label decomposition on a contrast ``MaskCountTable``."""
+    """Run Phase-4A four-label decomposition on a binary contrast ``MaskCountTable``."""
     if table.label_levels is None:
         raise ValueError("decompose_contrast_mask requires a contrast table (label_levels != None)")
+    if len(table.label_levels) != 2 or int(np.asarray(table.counts).shape[-1]) != 2:
+        raise ValueError(
+            f"decompose_contrast_mask currently supports binary contrasts (K=2) only; "
+            f"got label_levels={table.label_levels}, shape={np.asarray(table.counts).shape}"
+        )
     cfg = DecompositionConfig() if config is None else config
     eff_alpha_m = float(alpha if alpha_m is None else alpha_m)
     mask = table.mask
@@ -1307,25 +1634,37 @@ def decompose_contrast_mask(
         table, compute_rungs=False, tol=tol, max_iter=max_iter, use_cpp=use_cpp, return_fisher=True
     )
     df_eff = float(t1_res.df)
-    if perm_g2_null is not None:
+    if cal_scale is not None:
+        cal_scale_use = max(float(cal_scale), _MIN_DENOM)
+        if perm_g2_null is not None:
+            pnull = np.asarray(perm_g2_null, dtype=np.float64).ravel()
+            pnull = pnull[np.isfinite(pnull)]
+            p_mask_cal = (
+                float((int(np.count_nonzero(pnull >= float(t1_res.g2))) + 1.0) / (pnull.size + 1.0))
+                if pnull.size > 0
+                else float(sp_stats.chi2.sf(max(0.0, float(t1_res.g2) / cal_scale_use), df=df_eff))
+            )
+        else:
+            p_mask_cal = float(sp_stats.chi2.sf(max(0.0, float(t1_res.g2) / cal_scale_use), df=df_eff))
+    elif perm_g2_null is not None:
         pnull = np.asarray(perm_g2_null, dtype=np.float64).ravel()
         pnull = pnull[np.isfinite(pnull)]
         if pnull.size > 0 and df_eff > 0.0:
             mean_p = float(np.mean(pnull))
-            cal_scale = max(mean_p / df_eff, _MIN_DENOM)
+            cal_scale_use = max(mean_p / df_eff, _MIN_DENOM)
             p_mask_cal = float((int(np.count_nonzero(pnull >= float(t1_res.g2))) + 1.0) / (pnull.size + 1.0))
         else:
-            cal_scale = 1.0
+            cal_scale_use = 1.0
             p_mask_cal = float(t1_res.p_value)
     else:
-        cal_scale = 1.0
+        cal_scale_use = 1.0
         p_mask_cal = float(t1_res.p_value)
 
     post_state = contrasts.peel_contrast_mask_curve(
         table,
         max_peel=k_max,
         peel_alpha=cfg.peel_alpha_decomp,
-        cal_scale=cal_scale,
+        cal_scale=cal_scale_use,
         tol=tol,
         max_iter=max_iter,
         use_cpp=use_cpp,
@@ -1337,7 +1676,7 @@ def decompose_contrast_mask(
     )
     df_res = int(post_state.cur_fisher.effective_df)
     p_res_cal = (
-        float(sp_stats.chi2.sf(max(0.0, g2_res_kmax / max(cal_scale, _MIN_DENOM)), df=df_res))
+        float(sp_stats.chi2.sf(max(0.0, g2_res_kmax / max(cal_scale_use, _MIN_DENOM)), df=df_res))
         if df_res > 0
         else 1.0
     )
@@ -1354,7 +1693,7 @@ def decompose_contrast_mask(
         strand_mode=table.strand_mode,
         g2_init=float(t1_res.g2),
         df_eff=df_eff,
-        cal_scale=cal_scale,
+        cal_scale=cal_scale_use,
         p_mask_cal=p_mask_cal,
         n_phys=n_phys,
         pre_m0=t1_res.ipf,

@@ -9,6 +9,7 @@ high-level entry points (:func:`run_background_scan`,
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import math
 import time
@@ -63,7 +64,7 @@ _INV_SQRT2: float = 1.0 / math.sqrt(2.0)
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class BackgroundScanResult:
-    """Complete result of a Damask background (or ``C2`` reference-prior) scan."""
+    """Complete result of a Damask background scan."""
 
     config: ScanConfig
     masks: tuple[Mask, ...]
@@ -603,15 +604,12 @@ def run_background_scan(
     """Run a full Damask background scan across canonical masks and orders.
 
     Supports all four explainers (``E1``, ``E2``, ``E3``, ``E4``), calibration
-    modes (``"none"``, ``"block_jackknife"``, ``"gc_cmh"``), optional
-    Wishart-safe Rao–Scott scaling of mask-level ``T1``, minimum-effect null
-    testing (``config.min_effect_delta0 > 0``), all five multiplicity
-    controllers (``"holm"``, ``"order_holm"``, ``"bh"``, ``"tarone"``,
-    ``"meinshausen"``), and post-scan ``lowest_irreducible_order`` annotation.
-
-    Note: under ``explainer="E4"`` or ``calibration_mode="gc_cmh"``, per-word
-    statistics are stratified CMH while ``mask_results`` (``T1``) reports the
-    unstratified marginal mask statistic as a diagnostic.
+    modes (``"none"``, ``"block_jackknife"``, ``"gc_cmh"``,
+    ``"gc_block_jackknife"``), optional Wishart-safe Rao–Scott / studentized
+    Rademacher wild-bootstrap scaling of mask-level ``T1``, minimum-effect null
+    testing (``config.min_effect_delta0 > 0``), multiplicity controllers
+    (``"holm"``, ``"bh"``, ``"tarone"``), and post-scan
+    ``lowest_irreducible_order`` annotation.
     """
     t0 = time.perf_counter()
 
@@ -726,6 +724,26 @@ def run_background_scan(
     r2_gc_warned = False
     n_sparse_masked_total = 0
 
+    # Adaptive Besag-Clifford MC cap so multi-mask decomposition FWER is never
+    # starved by a 5e-4 floor (CRITICAL-2).
+    decomp_max_boot: int | None = None
+    if decomposition is not None and resolved_masks:
+        _ord_counts: dict[int, int] = {}
+        _skip_r2 = (calibration_mode in ("gc_cmh", "gc_block_jackknife")) and (cfg.min_effect_delta0 == 0.0)
+        for _m_b in resolved_masks:
+            if _skip_r2 and _m_b.order == 2:
+                continue
+            _ord_counts[_m_b.order] = _ord_counts.get(_m_b.order, 0) + 1
+        if _ord_counts:
+            _eff_a_d = a * (
+                float(decomposition.joint_fwer_split[1])
+                if decomposition.joint_fwer_split is not None
+                else 1.0
+            )
+            _min_w_m = 1.0 / (float(len(_ord_counts)) * float(max(_ord_counts.values())))
+            _p_target = max(_eff_a_d * _min_w_m, 1e-6)
+            decomp_max_boot = min(200_000, max(1999, int(math.ceil(25.0 / _p_target))))
+
     for idx, (m, tbl) in enumerate(zip(resolved_masks, count_tables)):
         is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
         cur_df_t = np.full(0, np.inf, dtype=np.float64)
@@ -752,6 +770,7 @@ def run_background_scan(
             continue
 
         use_unified_cmh = (cfg.explainer == "E4") or (calibration_mode in ("gc_cmh", "gc_block_jackknife"))
+        is_r2_desc_gc = False
         if use_unified_cmh:
             use_gc = calibration_mode in ("gc_cmh", "gc_block_jackknife")
             use_e4 = cfg.explainer == "E4"
@@ -775,6 +794,11 @@ def run_background_scan(
                 tol=cfg.ipf_tol,
                 max_iter=cfg.ipf_max_iter,
                 compute_blocks=want_blocks,
+                max_peel=max_peel_i,
+                peel_alpha=cfg.peel_alpha,
+                use_jk_peel_gate=(calibration_mode == "gc_block_jackknife"),
+                max_boot=decomp_max_boot,
+                seed=cfg.seed,
             )
             w_tbl = cmh_res.word_table
             m_res = cmh_res.mask_result
@@ -790,6 +814,7 @@ def run_background_scan(
 
             # P4-B4: unaligned isochore boundaries bias r==2 under GC stratification.
             if use_gc and m.order == 2 and cfg.min_effect_delta0 == 0.0 and len(w_tbl) > 0:
+                is_r2_desc_gc = True
                 if not r2_gc_warned:
                     warnings.warn(
                         "Under GC stratification with min_effect_delta0=0, r=2 masks are "
@@ -898,7 +923,9 @@ def run_background_scan(
                 cur_df_t = np.full(len(w_tbl), np.inf, dtype=np.float64)
 
             if rao_scott and block_tbl is not None:
-                m_res = calibration.rao_scott_scale_t1(m_res, tbl, block_tbl, fisher0)
+                m_res = calibration.rao_scott_scale_t1(
+                    m_res, tbl, block_tbl, fisher0, max_boot=decomp_max_boot
+                )
 
         # Sparse-cell guard for asymptotic E2/E3/E4 scans (P3-C3, P4-B9).
         # If the whole mask violates Cochran's mean-cell-count floor (n_windows / 4^r
@@ -955,66 +982,101 @@ def run_background_scan(
 
         # Phase 4A: optional mask-level diffuse/focal decomposition card (P4-B1, B16, X1).
         if decomposition is not None:
-            d_prior: np.ndarray | None = None
-            if cfg.explainer == "E3":
-                m_ord_d = priors.markov_order_for_mask(m)
-                k_arr_d = None if m_ord_d == 0 else kmer_counts_by_k[m_ord_d + 1]
-                d_prior = priors.markov_mixture_prior_for_mask(
-                    m, k_arr_d, pseudocount=cfg.prior_pseudocount, strand_mode=cfg.strand_mode
-                )
-            d_blk: BlockCountTables | None = None
-            if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
-                d_blk = counting.count_mask_blocks(
-                    work_corpus, m, block_size=cfg.block_size, max_blocks=cfg.max_blocks
-                )
-            post_omnibus_fn = None
-            if use_unified_cmh:
-                def _post_peel_cmh(
-                    blank_mask: np.ndarray,
-                    _m: Mask = m,
-                    _cmh_mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = cmh_mode,
-                    _use_gc: bool = use_gc,
-                    _want_blocks: bool = want_blocks,
-                ) -> MaskTestResult:
-                    return calibration.stratified_cmh_core(
-                        work_corpus,
-                        _m,
-                        mode=_cmh_mode,
-                        n_strata=int(n_strata) if _use_gc else 1,
-                        gc_window_bp=gc_window_bp if _use_gc else None,
-                        prior_mode="E3" if cfg.explainer == "E3" else "E2",
-                        pseudocount=cfg.prior_pseudocount,
-                        e4_max_span=cfg.e4_max_span,
-                        min_expected_cell=cfg.min_expected_cell,
-                        blank_mask=blank_mask,
-                        block_size=cfg.block_size if _want_blocks else None,
-                        max_blocks=cfg.max_blocks,
-                        tol=cfg.ipf_tol,
-                        max_iter=cfg.ipf_max_iter,
-                        compute_blocks=_want_blocks,
-                    ).mask_result
-                post_omnibus_fn = _post_peel_cmh
-
             is_calibrated_bg = bool(
                 calibration_mode in ("block_jackknife", "gc_cmh", "gc_block_jackknife")
                 or rao_scott
-                or cfg.explainer == "E4"
             )
             overrides_bg: dict[str, bool | None] = {
                 "calibrated": is_calibrated_bg,
             }
-            card = decomp_mod.decompose_background_mask(
-                tbl,
-                prior=d_prior,
-                block_tables=d_blk,
-                omnibus_result=m_res if use_unified_cmh else None,
-                post_peel_omnibus_fn=post_omnibus_fn,
-                config=decomposition,
-                alpha=a,
-                admissibility_overrides=overrides_bg,
-                tol=cfg.ipf_tol,
-                max_iter=cfg.ipf_max_iter,
-            )
+            if use_unified_cmh:
+                d_base_m = (
+                    decomp_mod.palindromic_sym_df(m.order)
+                    if is_pal_both
+                    else (3 ** m.order)
+                )
+                k_max_d = decomp_mod._default_k_max(d_base_m, decomposition.k_max_cap)
+                rc_w_d = build_rc_word_perm(m.order).astype(np.intp)
+                n_orbits_d = (
+                    int(np.count_nonzero(np.arange(ALPHABET_SIZE ** m.order) <= rc_w_d))
+                    if is_pal_both
+                    else (ALPHABET_SIZE ** m.order)
+                )
+                gate_alpha_d = min(
+                    float(decomposition.peel_alpha_decomp), 0.05 / max(1, n_orbits_d)
+                )
+                cmh_decomp = calibration.stratified_cmh_core(
+                    work_corpus,
+                    m,
+                    mode=cmh_mode,
+                    n_strata=int(n_strata) if use_gc else 1,
+                    gc_window_bp=gc_window_bp if use_gc else None,
+                    prior_mode="E3" if cfg.explainer == "E3" else "E2",
+                    pseudocount=cfg.prior_pseudocount,
+                    e4_max_span=cfg.e4_max_span,
+                    min_expected_cell=cfg.min_expected_cell,
+                    block_size=cfg.block_size if want_blocks else None,
+                    max_blocks=cfg.max_blocks,
+                    mask_idx=idx,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                    compute_blocks=want_blocks,
+                    max_peel=0 if is_r2_desc_gc else k_max_d,
+                    peel_alpha=gate_alpha_d,
+                    use_jk_peel_gate=(calibration_mode == "gc_block_jackknife"),
+                    stop_half_df=True,
+                    max_boot=decomp_max_boot,
+                    seed=cfg.seed,
+                )
+                if is_r2_desc_gc:
+                    cmh_decomp = dataclasses.replace(
+                        cmh_decomp,
+                        mask_result=MaskTestResult(
+                            mask=cmh_decomp.mask_result.mask,
+                            g2=cmh_decomp.mask_result.g2,
+                            df=cmh_decomp.mask_result.df,
+                            p_value=float(np.nan),
+                            rs_scale=cmh_decomp.mask_result.rs_scale,
+                            df_eff=cmh_decomp.mask_result.df_eff,
+                            ipf=cmh_decomp.mask_result.ipf,
+                        ),
+                    )
+                card = decomp_mod.decompose_background_mask(
+                    tbl,
+                    cmh_result=cmh_decomp,
+                    config=decomposition,
+                    alpha=a,
+                    admissibility_overrides=overrides_bg,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                    max_boot=decomp_max_boot,
+                )
+            else:
+                d_prior: np.ndarray | None = None
+                if cfg.explainer == "E3":
+                    m_ord_d = priors.markov_order_for_mask(m)
+                    k_arr_d = None if m_ord_d == 0 else kmer_counts_by_k[m_ord_d + 1]
+                    d_prior = priors.markov_mixture_prior_for_mask(
+                        m, k_arr_d, pseudocount=cfg.prior_pseudocount, strand_mode=cfg.strand_mode
+                    )
+                d_blk: BlockCountTables | None = None
+                if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
+                    d_blk = counting.count_mask_blocks(
+                        work_corpus, m, block_size=cfg.block_size, max_blocks=cfg.max_blocks
+                    )
+                card = decomp_mod.decompose_background_mask(
+                    tbl,
+                    prior=d_prior,
+                    block_tables=d_blk,
+                    omnibus_result=None,
+                    post_peel_omnibus_fn=None,
+                    config=decomposition,
+                    alpha=a,
+                    admissibility_overrides=overrides_bg,
+                    tol=cfg.ipf_tol,
+                    max_iter=cfg.ipf_max_iter,
+                    max_boot=decomp_max_boot,
+                )
             raw_decomp_cards.append(card)
 
         mask_results_list.append(m_res)
@@ -1116,7 +1178,7 @@ def run_background_scan(
 
 
 # ---------------------------------------------------------------------------
-# Contrast scan orchestrator (C1 / C2)
+# Contrast scan orchestrator (C1 / C3)
 # ---------------------------------------------------------------------------
 def run_contrast_scan(
     corpus: Corpus,
@@ -1132,20 +1194,16 @@ def run_contrast_scan(
     n_strata: int = 8,
     max_peel: int = 8,
     decomposition: DecompositionConfig | None = None,
-) -> ContrastScanResult | BackgroundScanResult:
-    """Run a full Damask contrast scan (``C1`` extra-coordinate or ``C2`` reference prior).
+) -> ContrastScanResult:
+    """Run a full Damask extra-coordinate contrast scan (``C1`` / ``C3``).
 
-    - ``mode="C1"`` builds ``(4,)*r + (K,)`` contrast count tables via
-      :func:`damask.contrasts.build_contrast_table` and tests every canonical
-      mask via :func:`damask.contrasts.test_contrast_c1_mask`, supporting
-      ``"holm"``, ``"order_holm"``, ``"bh"``, ``"tarone"`` (``K = 2``), and
-      ``"max_t"`` (Westfall–Young permutation max-T via
-      :func:`damask.contrasts.permutation_max_t_c1`). Returns
-      :class:`ContrastScanResult`.
-    - ``mode="C2"`` requires binary ``corpus.labels`` in ``{0, 1}``
-      (``0 = bg``, ``1 = fg``), runs :func:`damask.contrasts.test_contrast_c2_prior`
-      per mask, annotates ``lowest_irreducible_order``, and returns
-      :class:`BackgroundScanResult`.
+    Builds ``(4,)*r + (K,)`` contrast count tables via
+    :func:`damask.contrasts.build_contrast_table` and tests every canonical
+    mask via :func:`damask.contrasts.test_contrast_c1_mask`, supporting
+    ``"holm"``, ``"bh"``, ``"tarone"`` (``K = 2``), and ``"max_t"`` (default
+    one-pass Westfall–Young permutation max-T via
+    :func:`damask.contrasts.permutation_max_t_c1`). Returns
+    :class:`ContrastScanResult`.
     """
     t0 = time.perf_counter()
 
@@ -1219,6 +1277,32 @@ def run_contrast_scan(
         raise ValueError(
             f"explainer='E4' in run_contrast_scan requires binary labels (K=2), got K={k_levels}"
         )
+    if decomposition is not None and k_levels != 2:
+        raise ValueError(
+            f"decomposition in run_contrast_scan currently supports binary labels (K=2) only, "
+            f"got K={k_levels}"
+        )
+    e4_work_corpus: Corpus | None = None
+    if cfg.explainer == "E4":
+        warnings.warn(
+            "explainer='E4' in run_contrast_scan applies gap-stratified CMH to mask_results only; "
+            "word-level contrast statistics remain unstratified C1 (or permutation max_t).",
+            UserWarning,
+            stacklevel=2,
+        )
+        if is_binary_01:
+            e4_work_corpus = work_corpus
+        else:
+            _, labels_01 = np.unique(labels_arr, return_inverse=True)
+            e4_work_corpus = Corpus(
+                concat_bases=work_corpus.concat_bases,
+                offsets=work_corpus.offsets,
+                seq_ids=work_corpus.seq_ids,
+                strand_mode=work_corpus.strand_mode,
+                labels=labels_01.astype(np.int64),
+                covariates=work_corpus.covariates,
+                strata=work_corpus.strata,
+            )
 
     if not resolved_masks:
         empty_contrasts = _empty_contrast_scan_table()
@@ -1262,11 +1346,6 @@ def run_contrast_scan(
         )
 
     alpha_rung = min(a, 1.0 - 1e-12) if a >= 1.0 else a
-    use_seq_pres = False
-    if compute_rungs and is_binary_01:
-        n_fg_seqs = int(np.count_nonzero(labels_arr == 1))
-        n_bg_seqs = int(labels_arr.size) - n_fg_seqs
-        use_seq_pres = min(n_fg_seqs, n_bg_seqs) >= 20
 
     mask_results_c1: list[MaskTestResult] = []
     contrast_tables_list: list[ContrastScanTable] = []
@@ -1283,22 +1362,18 @@ def run_contrast_scan(
         ctbl = contrasts.build_contrast_table(work_corpus, m)
         if decomposition is not None:
             contrast_raw_tables.append(ctbl)
-        seq_pres = (
-            contrasts.count_seq_presence_by_label(work_corpus, m) if use_seq_pres else None
-        )
         m_res, c_tbl = contrasts.test_contrast_c1_mask(
             ctbl,
             mask_idx=idx,
             t2a_screen_z=cfg.t2a_screen_z,
             alpha_rung=alpha_rung,
             compute_rungs=compute_rungs,
-            seq_presence_counts=seq_pres,
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
         )
-        if cfg.explainer == "E4" and is_binary_01:
+        if cfg.explainer == "E4" and e4_work_corpus is not None:
             m_res = contrasts.e4_gap_stratified_contrast_c1(
-                work_corpus,
+                e4_work_corpus,
                 m,
                 e4_max_span=cfg.e4_max_span,
                 gc_strata_n=int(n_strata) if stratified_perm else None,
@@ -1432,6 +1507,11 @@ def run_contrast_scan(
         raw_c1_cards = [
             decomp_mod.decompose_contrast_mask(
                 ctbl_i,
+                cal_scale=(
+                    float(perm_res.mask_c_bf[i_c])
+                    if (perm_res is not None and math.isfinite(float(perm_res.mask_c_bf[i_c])))
+                    else None
+                ),
                 config=decomposition,
                 alpha=a,
                 admissibility_overrides={
@@ -1449,7 +1529,8 @@ def run_contrast_scan(
         p_overrides_c1: list[float] | None = None
         if perm_res is not None:
             p_overrides_c1 = [
-                1.0 if bool(perm_res.mask_excluded_sparse[i_c]) or not math.isfinite(float(perm_res.mask_p_adj[i_c]))
+                float("nan")
+                if bool(perm_res.mask_excluded_sparse[i_c]) or not math.isfinite(float(perm_res.mask_p_adj[i_c]))
                 else float(perm_res.mask_p_adj[i_c])
                 for i_c in range(len(raw_c1_cards))
             ]

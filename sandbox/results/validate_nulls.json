@@ -214,8 +214,8 @@
     "Beta(5,3) vs Beta(30,50) unstratified=17/20 vs stratified=1/20",
     "Unaligned isochores r=2 descriptive=0/40, r=3 calibrated=3/40"
   ],
-  "elapsed_sec": 6.60156858600385,
-  "omp_num_threads": "2",
+  "elapsed_sec": 6.681612796994159,
+  "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T13:11:16Z"
+  "timestamp_utc": "2026-12-22T13:48:45Z"
 }

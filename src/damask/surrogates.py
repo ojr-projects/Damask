@@ -396,7 +396,14 @@ def generate_local_block_markov_surrogate(
                             out_concat[o0:o1], runs, m, p1, cdf, init_segs, rng
                         )
         else:
-            out_concat[:] = _sample_block_markov(out_concat, m, rng, mass=mass)
+            for i in range(corpus.n_seqs):
+                o0 = int(corpus.offsets[i])
+                o1 = int(corpus.offsets[i + 1])
+                if o1 <= o0:
+                    continue
+                out_concat[o0:o1] = _sample_block_markov(
+                    out_concat[o0:o1], m, rng, mass=mass
+                )
             # Restore N positions explicitly across sequence boundaries.
             invalid = corpus.concat_bases >= ALPHABET_SIZE
             out_concat[invalid] = corpus.concat_bases[invalid]
@@ -805,12 +812,20 @@ class SpikeInResult:
         if n_fg > 0:
             offs[n_bg + 1 :] = bg.offsets[-1] + fg.offsets[1:]
         labels = np.array([0] * n_bg + [1] * n_fg, dtype=np.int32)
+        strata_out: np.ndarray | None = None
+        if bg.strata is not None and fg.strata is not None:
+            strata_out = np.concatenate([np.asarray(bg.strata), np.asarray(fg.strata)])
+        cov_out: np.ndarray | None = None
+        if bg.covariates is not None and fg.covariates is not None:
+            cov_out = np.concatenate([np.asarray(bg.covariates), np.asarray(fg.covariates)], axis=0)
         return Corpus(
             concat_bases=concat,
             offsets=offs,
             seq_ids=bg.seq_ids + fg.seq_ids,
             strand_mode=bg.strand_mode,
             labels=labels,
+            covariates=cov_out,
+            strata=strata_out,
         )
 
 

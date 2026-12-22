@@ -1,4 +1,4 @@
-"""Contrast tests (C1, C2, C3), nested Rungs 1–3, and streaming max-T permutations.
+"""Contrast tests (C1, C3), nested Rungs 1–3, and streaming max-T permutations.
 
 Every contrast test in Damask follows the unified extra-coordinate I-projection
 principle (Proposal §7.1):
@@ -12,13 +12,9 @@ principle (Proposal §7.1):
 - ``C1`` exact 1D fibre (:func:`test_contrast_c1_exact_fibre`): collapsed
   ``2^r x 2`` exact conditional fibre test and Tarone ``p_min`` via
   :func:`damask.fibre.exact_fibre_batch`.
-- ``C2`` reference-corpus prior (:func:`test_contrast_c2_prior`): one-sample
-  background scan of foreground counts against a Jeffreys-smoothed background
-  reference prior via :func:`damask.priors.reference_corpus_prior` and
-  :func:`damask.stats.scan_mask_with_peeling`.
 - Streaming Westfall–Young max-T (:func:`permutation_max_t_c1`): pre-draws
-  permuted binary foreground indicators once from ``seed`` (optionally
-  stratified within ``corpus.strata``) and streams one mask at a time via
+  permuted group labels once from ``seed`` (optionally stratified within
+  ``corpus.strata``) and streams one mask at a time via
   :func:`damask.counting.extract_sparse_seq_windows` into a bounded-RAM
   :class:`damask.types.MaxTAccumulator`.
 """
@@ -219,95 +215,6 @@ def _compute_rung1_window_p(
     else:
         p_valid = sp_stats.chi2.sf(g2_raw, df_r1)
     p_out[valid] = np.asarray(p_valid, dtype=np.float64)
-    return p_out
-
-
-def _parse_seq_presence_counts(
-    seq_presence_counts: tuple,
-    n_words: int,
-    n_rows: int,
-    sel: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, int, int]:
-    """Normalise ``seq_presence_counts`` to ``(pres_bg_sel, pres_fg_sel, n_seq_fg, n_seq_bg)``."""
-    if len(seq_presence_counts) == 3:
-        pres_raw, n_seq_fg_raw, n_seq_bg_raw = seq_presence_counts
-        pres_arr = np.asarray(pres_raw)
-        if pres_arr.ndim < 2 or pres_arr.shape[-1] != 2:
-            raise ValueError(
-                "3-tuple seq_presence_counts=(present_counts, n_seq_fg, n_seq_bg) requires "
-                "present_counts to have last axis size 2 ([bg_present, fg_present]), "
-                f"got shape {pres_arr.shape}"
-            )
-        pres_2d = pres_arr.reshape(-1, 2)
-        if pres_2d.shape[0] == n_words:
-            pres_bg = pres_2d[sel, 0]
-            pres_fg = pres_2d[sel, 1]
-        elif pres_2d.shape[0] == n_rows:
-            pres_bg = pres_2d[:, 0]
-            pres_fg = pres_2d[:, 1]
-        else:
-            raise ValueError(
-                f"present_counts leading size {pres_2d.shape[0]} does not match "
-                f"n_words={n_words} or n_rows={n_rows}"
-            )
-        n_seq_fg = int(n_seq_fg_raw)
-        n_seq_bg = int(n_seq_bg_raw)
-    elif len(seq_presence_counts) == 4:
-        pres_bg_raw, pres_fg_raw, n_seq_bg_raw, n_seq_fg_raw = seq_presence_counts
-        bg_1d = np.asarray(pres_bg_raw).ravel()
-        fg_1d = np.asarray(pres_fg_raw).ravel()
-        if bg_1d.shape != fg_1d.shape:
-            raise ValueError("present_bg and present_fg must have identical shapes")
-        if bg_1d.size == n_words:
-            pres_bg = bg_1d[sel]
-            pres_fg = fg_1d[sel]
-        elif bg_1d.size == n_rows:
-            pres_bg = bg_1d
-            pres_fg = fg_1d
-        else:
-            raise ValueError(
-                f"present_bg/fg size {bg_1d.size} does not match n_words={n_words} or n_rows={n_rows}"
-            )
-        n_seq_bg = int(n_seq_bg_raw)
-        n_seq_fg = int(n_seq_fg_raw)
-    else:
-        raise ValueError(
-            "seq_presence_counts must be a 3-tuple (present_counts_Nx2, n_seq_fg, n_seq_bg) "
-            "or 4-tuple (present_bg, present_fg, n_seq_bg, n_seq_fg)"
-        )
-
-    if n_seq_fg < 0 or n_seq_bg < 0:
-        raise ValueError("n_seq_fg and n_seq_bg must be non-negative")
-    pres_bg_i = np.asarray(pres_bg, dtype=np.int64)
-    pres_fg_i = np.asarray(pres_fg, dtype=np.int64)
-    if np.any(pres_bg_i < 0) or np.any(pres_bg_i > n_seq_bg):
-        raise ValueError("present_bg counts must lie in [0, n_seq_bg]")
-    if np.any(pres_fg_i < 0) or np.any(pres_fg_i > n_seq_fg):
-        raise ValueError("present_fg counts must lie in [0, n_seq_fg]")
-    return pres_bg_i, pres_fg_i, n_seq_fg, n_seq_bg
-
-
-def _compute_rung1_fisher_seq_p(
-    pres_bg: np.ndarray,
-    pres_fg: np.ndarray,
-    n_seq_fg: int,
-    n_seq_bg: int,
-) -> np.ndarray:
-    """Per-sequence presence 2x2 Fisher exact two-sided p-values with pair caching."""
-    n_rows = int(pres_fg.size)
-    p_out = np.empty(n_rows, dtype=np.float64)
-    cache: dict[tuple[int, int], float] = {}
-    for i in range(n_rows):
-        fg_p = int(pres_fg[i])
-        bg_p = int(pres_bg[i])
-        key = (fg_p, bg_p)
-        cached = cache.get(key)
-        if cached is None:
-            table_2x2 = ((fg_p, n_seq_fg - fg_p), (bg_p, n_seq_bg - bg_p))
-            _, p_val = sp_stats.fisher_exact(table_2x2, alternative="two-sided")
-            cached = float(p_val)
-            cache[key] = cached
-        p_out[i] = cached
     return p_out
 
 
@@ -690,48 +597,6 @@ def build_contrast_table(
     )
 
 
-def count_seq_presence_by_label(
-    corpus: Corpus,
-    mask: Mask,
-    *,
-    use_cpp: bool = True,
-) -> tuple[np.ndarray, int, int]:
-    """Count per-sequence word presence by binary label for Rung 1 Fisher testing.
-
-    Requires binary ``corpus.labels`` in ``{0, 1}`` (``0 = bg``, ``1 = fg``).
-    Returns ``(present_counts, n_seq_fg, n_seq_bg)`` where ``present_counts``
-    has shape ``(4**r, 2)`` (``int64``), column ``0`` is the number of ``bg``
-    sequences containing each word code at least once, and column ``1`` is the
-    number of ``fg`` sequences containing each word code at least once.
-    """
-    if not isinstance(mask, Mask):
-        raise TypeError(f"mask must be a Mask instance, got {type(mask).__name__}")
-    labels = _validate_nonneg_int_labels(corpus.labels)
-    unique_labels = np.unique(labels)
-    if not np.all((unique_labels == 0) | (unique_labels == 1)):
-        raise ValueError(
-            f"count_seq_presence_by_label requires binary labels in {{0, 1}}, got {unique_labels.tolist()}"
-        )
-
-    n_words = ALPHABET_SIZE ** mask.order
-    seq_offsets, word_codes = counting.extract_sparse_seq_windows(corpus, mask, use_cpp=use_cpp)
-    present = np.zeros((n_words, 2), dtype=np.int64)
-
-    n_seqs = corpus.n_seqs
-    n_seq_fg = int(np.count_nonzero(labels == 1))
-    n_seq_bg = n_seqs - n_seq_fg
-
-    for i in range(n_seqs):
-        s0 = int(seq_offsets[i])
-        s1 = int(seq_offsets[i + 1])
-        if s1 <= s0:
-            continue
-        uniq_w = np.unique(word_codes[s0:s1])
-        present[uniq_w, int(labels[i])] += 1
-
-    return present, n_seq_fg, n_seq_bg
-
-
 def test_contrast_c1_mask(
     table: MaskCountTable,
     *,
@@ -739,7 +604,6 @@ def test_contrast_c1_mask(
     t2a_screen_z: float = 2.5,
     alpha_rung: float = 0.05,
     compute_rungs: bool = True,
-    seq_presence_counts: tuple[np.ndarray, int, int] | None = None,
     tol: float = 1e-10,
     max_iter: int = 2000,
     use_cpp: bool = True,
@@ -754,9 +618,7 @@ def test_contrast_c1_mask(
     tables):
 
     - **Rung 1:** margins ``{(r,), (0,...,r-1)}`` (window-level word frequency
-      homogeneity); when ``K == 2`` and ``seq_presence_counts`` is provided with
-      ``min(n_seq_fg, n_seq_bg) >= 20``, uses per-sequence presence 2x2
-      :func:`scipy.stats.fisher_exact` instead.
+      homogeneity).
     - **Rung 2:** margins ``{(0,r), ..., (r-1,r), (0,...,r-1)}`` (differential
       beyond differential position-wise single-base composition).
     - **Rung 3:** all ``r``-way margins of the ``(r+1)``-way table (full
@@ -1770,7 +1632,13 @@ def peel_contrast_mask_curve(
         if fisher_cur.effective_df <= df_init // 2 or fisher_cur.effective_df <= 0:
             break
         diff_flat = (obs - m0_cur.expected).ravel()
-        z2_cells = np.where(fisher_cur.diag_var > _LEVERAGE_GUARD, (diff_flat ** 2) / np.maximum(fisher_cur.diag_var, 1e-30), 0.0)
+        exp_flat = m0_cur.expected.ravel()
+        rel_lev = np.where(exp_flat > 0.0, fisher_cur.diag_var / np.maximum(exp_flat, 1e-300), 0.0)
+        z2_cells = np.where(
+            rel_lev > _LEVERAGE_GUARD,
+            (diff_flat ** 2) / np.maximum(fisher_cur.diag_var, 1e-300),
+            0.0,
+        )
         z2_orb = z2_cells.reshape(n_words, k_levels).max(axis=1)[sel]
         act_orb = fisher_cur.active_mask.reshape(n_words, k_levels).all(axis=1)[sel]
         z2_orb = np.where(act_orb, z2_orb, 0.0)
@@ -1835,7 +1703,6 @@ def e4_gap_stratified_contrast_c1(
     e4_max_span: int = 8,
     min_stratum_count: int = 16,
     gc_strata_n: int | None = None,
-    gc_window_bp: int = 5_000,
     tol: float = 1e-10,
     max_iter: int = 2000,
 ) -> MaskTestResult:
@@ -1966,7 +1833,6 @@ def e4_gap_stratified_contrast_c1(
 __all__ = [
     "PermutationContrastResult",
     "build_contrast_table",
-    "count_seq_presence_by_label",
     "e4_gap_stratified_contrast_c1",
     "peel_contrast_mask_curve",
     "permutation_max_t_c1",
