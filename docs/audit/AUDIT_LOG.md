@@ -19,7 +19,24 @@
 | — (Design review, advisory) | 2026-12-21 | First adversarial review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md`](../DIFFUSE_CONTRAST_OUTCOMES_REVIEW_CARBON.md), `c6aa42e`); proposal only | `f9e5e0a` | Gemini Carbon (`High`) | 0 (advisory: `5 [CRITICAL]`) | 0 (advisory: `7 [IMPORTANT]`, `4 [MINOR]`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — promotion to `[DMK-*]` pending O.J.R. |
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES)` — `dd1f805`–`c8316f1` |
+| 2 (Interim, advisory) | 2026-12-22 | Re-check of `P4-*` fixes and Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..5`) | 2 (`P4R-6..7`) | 0 | `OPEN` — conditional go: `P4R-1`, `P4R-2` and the plan rewrite before 4B; `P4R-3..5` before case studies |
 | — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
+
+---
+
+## Interim Audit Pass 2 Steers (`P4R-*`, Opus 5.6, Phase 4B readiness)
+
+> **Advisory notice:** Evidence and fixes are in [`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md). Promotion or waiver is O.J.R.'s decision. `P4-B11` and `P4-B20`, marked `FIXED` in the Pass 1 table below, are reopened here.
+
+| ID | Severity | Summary | Needed before | Status |
+|---|---|---|---|---|
+| `P4R-1` | `[BLOCKING]` | Spike-in has no effect at its default settings (reopens `P4-B20`) | Phase 4B | `OPEN` |
+| `P4R-2` | `[BLOCKING]` | K = 3 word contrasts reach .18–.20 when one class has repeats (reopens `P4-B11`) | Phase 4B | `OPEN` |
+| `P4R-3` | `[BLOCKING]` | Mask-level contrast max-T about .11–.12 on short sequences with repeats | Case studies | `OPEN` |
+| `P4R-4` | `[BLOCKING]` | `lsgkm` baseline leaks near-duplicates across the hold-out split | Case studies | `OPEN` |
+| `P4R-5` | `[BLOCKING]` | Validation gates too weak, and skips count as passes | Case studies | `OPEN` |
+| `P4R-6` | `[WORDING]` | 7 of 24 unseen seed streams fail; mask-level c_BF has no test | — | `OPEN` |
+| `P4R-7` | `[WORDING]` | Line-count and `FIXED` claims need correcting | — | `OPEN` |
 
 ---
 
