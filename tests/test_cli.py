@@ -34,10 +34,15 @@ def test_cli_info_text_json_and_module(capsys: pytest.CaptureFixture[str]) -> No
     payload = json.loads(capsys.readouterr().out)
     assert "version" in payload and "core_info" in payload
 
+    import os
+    src_dir = str(Path(__file__).resolve().parents[1] / "src")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = f"{src_dir}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_dir
     r = subprocess.run(
         [sys.executable, "-m", "damask", "info", "--json"],
         capture_output=True,
         text=True,
+        env=env,
         check=False,
     )
     assert r.returncode == 0
