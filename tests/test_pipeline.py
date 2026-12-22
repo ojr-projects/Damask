@@ -106,10 +106,11 @@ def test_hypothesis_count_matches_family_size(strand_mode: str, explainer: str) 
         explainer=explainer,
         strand_mode=strand_mode,
         e4_max_span=5,
+        min_expected_cell=0.0,
     )
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        res = run_background_scan(corpus, cfg)
+        res = run_background_scan(corpus, cfg, calibration_mode="none")
 
     expected_n = family_size(5, (2, 3), strand_mode=strand_mode)
     assert isinstance(res, BackgroundScanResult)
@@ -192,16 +193,26 @@ def test_e2_vs_e3_vs_e4_on_markov_gap_shadows() -> None:
         corpus,
         ScanConfig(max_span=4, orders=(2,), explainer="E2", strand_mode="single", min_expected_cell=0.0),
         masks=[gapped_mask],
+        calibration_mode="none",
     )
     res_e3 = run_background_scan(
         corpus,
         ScanConfig(max_span=4, orders=(2,), explainer="E3", strand_mode="single", min_expected_cell=0.0),
         masks=[gapped_mask],
+        calibration_mode="none",
     )
     res_e4 = run_background_scan(
         corpus,
-        ScanConfig(max_span=4, orders=(2,), explainer="E4", strand_mode="single", e4_max_span=4),
+        ScanConfig(
+            max_span=4,
+            orders=(2,),
+            explainer="E4",
+            strand_mode="single",
+            e4_max_span=4,
+            min_expected_cell=0.0,
+        ),
         masks=[gapped_mask],
+        calibration_mode="none",
     )
 
     assert int(res_e2.rejected.sum()) >= 4, "E2 should reject strong Markov gap shadows"
@@ -216,6 +227,7 @@ def test_e2_vs_e3_vs_e4_on_markov_gap_shadows() -> None:
         planted,
         ScanConfig(max_span=4, orders=(2,), explainer="E3", strand_mode="single"),
         masks=[gapped_mask],
+        calibration_mode="none",
     )
     row = _find_word_row(res_e3_planted, gapped_mask, target_code)
     assert res_e3_planted.rejected[row]
@@ -299,19 +311,31 @@ def test_gc_cmh_calibration_on_gc_mixture() -> None:
 
     cfg_e2 = ScanConfig(max_span=3, orders=(2,), explainer="E2", strand_mode="both")
     res_uncal = run_background_scan(corpus, cfg_e2, masks=masks, calibration_mode="none")
-    res_cmh_e2 = run_background_scan(corpus, cfg_e2, masks=masks, calibration_mode="gc_cmh")
-
-    cfg_e3 = ScanConfig(max_span=3, orders=(2,), explainer="E3", strand_mode="both")
-    res_cmh_e3 = run_background_scan(corpus, cfg_e3, masks=masks, calibration_mode="gc_cmh")
-
+    # P4-B4: r=2 under GC stratification with delta0=0 emits warning and marks rows descriptive NaN.
+    with pytest.warns(UserWarning, match="descriptive"):
+        res_cmh_e2 = run_background_scan(corpus, cfg_e2, masks=masks, calibration_mode="gc_cmh")
     assert res_cmh_e2.calibration_applied == "gc_cmh"
-    assert np.all(res_cmh_e2.words.test_kind == "CMH_E2")
+    assert np.all(res_cmh_e2.words.test_kind == "descriptive_r2_gc")
+    assert np.all(np.isnan(res_cmh_e2.words.p_value))
+    assert int(res_cmh_e2.rejected.sum()) == 0
+
+    # With min_effect_delta0 > 0, r=2 is tested normally under GC stratification.
+    cfg_e2_me = ScanConfig(
+        max_span=3, orders=(2,), explainer="E2", strand_mode="both", min_effect_delta0=0.05
+    )
+    res_cmh_e2_me = run_background_scan(corpus, cfg_e2_me, masks=masks, calibration_mode="gc_cmh")
+    assert np.all(res_cmh_e2_me.words.test_kind == "CMH_E2")
+    assert int(res_cmh_e2_me.rejected.sum()) == 0
+
+    # r=3 is tested normally under GC stratification with delta0=0.
+    masks3 = [Mask((0, 1, 2))]
+    cfg_e3_r3 = ScanConfig(max_span=3, orders=(3,), explainer="E3", strand_mode="both")
+    res_cmh_e3 = run_background_scan(corpus, cfg_e3_r3, masks=masks3, calibration_mode="gc_cmh")
     assert np.all(res_cmh_e3.words.test_kind == "CMH_E3")
 
     # GC mixture produces strong spurious CC/GG/AA/TT homodimer association under uncalibrated E2,
     # whereas GC-stratified CMH removes the compositional confounding.
     assert int(res_uncal.rejected.sum()) >= 2
-    assert int(res_cmh_e2.rejected.sum()) == 0
     assert int(res_cmh_e3.rejected.sum()) == 0
 
 
@@ -336,8 +360,8 @@ def test_minimum_effect_null_suppresses_tiny_keeps_large() -> None:
         max_span=3, orders=(3,), explainer="E2", strand_mode="single", min_effect_delta0=0.35
     )
 
-    res_nom = run_background_scan(corpus, cfg_nom, masks=[mask])
-    res_me = run_background_scan(corpus, cfg_me, masks=[mask])
+    res_nom = run_background_scan(corpus, cfg_nom, masks=[mask], calibration_mode="none")
+    res_me = run_background_scan(corpus, cfg_me, masks=[mask], calibration_mode="none")
 
     r_tiny = _find_word_row(res_nom, mask, tiny_code)
     r_large = _find_word_row(res_nom, mask, large_code)
@@ -504,7 +528,7 @@ def test_annotate_lowest_irreducible_order_end_to_end_both_strand_rc() -> None:
     corpus = synth.plant_word(corpus, m3, str_to_word_code("AGG"), log_fold_lambda=0.9, seed=712)
 
     cfg = ScanConfig(max_span=3, orders=(2, 3), explainer="E2", strand_mode="both")
-    res = run_background_scan(corpus, cfg, masks=[m2, m3])
+    res = run_background_scan(corpus, cfg, masks=[m2, m3], calibration_mode="none")
 
     row_cc = _find_word_row(res, m2, str_to_word_code("CC"))
     row_agg = _find_word_row(res, m3, str_to_word_code("AGG"))
@@ -798,3 +822,159 @@ def test_pass4_gc_cmh_n_strata_forwarded() -> None:
         corpus, cfg, masks=[mask], calibration_mode="gc_cmh", n_strata=8
     )
     assert int(np.sum(res.rejected)) == 0
+
+
+# ---------------------------------------------------------------------------
+# 9. Opus 5.6 M3 Regression Tests (P4-B3..B6, B9, B11, B12, W1, X5, X6)
+# ---------------------------------------------------------------------------
+def test_m3_p4_b6_gcrep_simultaneous_gc_and_repeats() -> None:
+    """P4-B6: Default scan_background (gc_block_jackknife) controls GC mixture + tandem repeats."""
+    from damask import io
+
+    p_lo = np.array([0.40, 0.10, 0.10, 0.40], dtype=np.float64)
+    p_hi = np.array([0.10, 0.40, 0.40, 0.10], dtype=np.float64)
+    m2 = Mask((0, 1))
+    m3 = Mask((0, 1, 2))
+
+    nom3 = bj3 = cmh3 = gbj3 = 0
+    nom2 = bj2 = gbj2 = 0
+    n_reps = 6
+    for s in range(n_reps):
+        rng = np.random.default_rng(1001 + s)
+        seqs = []
+        for i in range(40):
+            base = rng.choice(4, size=10_000, p=p_lo if i < 20 else p_hi).astype(np.uint8)
+            seqs.append(np.tile(base[:2500], 4))
+        corpus = io.corpus_from_sequences(seqs, strand_mode="single")
+        cfg3 = ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", block_size=10_000)
+        cfg2 = ScanConfig(
+            max_span=2, orders=(2,), explainer="E2", strand_mode="single", block_size=10_000, min_effect_delta0=0.05
+        )
+        r_nom3 = pipeline.explore(corpus, cfg3, masks=[m3])
+        r_gbj3 = pipeline.scan_background(corpus, cfg3, masks=[m3])
+        if s == 0:
+            assert r_nom3.calibration_applied == "nominal_uncalibrated"
+            assert r_nom3.bh_q is not None and r_nom3.bh_q.shape == (len(r_nom3.words),)
+            assert r_gbj3.calibration_applied == "gc_block_jackknife+rao_scott"
+            assert r_gbj3.bh_q is not None and r_gbj3.bh_q.shape == (len(r_gbj3.words),)
+        nom3 += int(np.any(r_nom3.rejected))
+        bj3 += int(np.any(run_background_scan(corpus, cfg3, masks=[m3], calibration_mode="block_jackknife").rejected))
+        cmh3 += int(np.any(run_background_scan(corpus, cfg3, masks=[m3], calibration_mode="gc_cmh").rejected))
+        gbj3 += int(np.any(r_gbj3.rejected))
+
+        nom2 += int(np.any(pipeline.explore(corpus, cfg2, masks=[m2]).rejected))
+        bj2 += int(np.any(run_background_scan(corpus, cfg2, masks=[m2], calibration_mode="block_jackknife").rejected))
+        gbj2 += int(np.any(pipeline.scan_background(corpus, cfg2, masks=[m2]).rejected))
+
+    # Oracle-fail: explore, gc_cmh (r=3), and block_jackknife (r=2) all inflate.
+    assert nom3 >= 5 and cmh3 >= 5
+    assert nom2 >= 5 and bj2 >= 5
+    # Unified default gc_block_jackknife controls BOTH simultaneously.
+    assert gbj3 <= 1 and gbj2 <= 1
+
+
+def test_m3_p4_b5_fewblocks_min_effect_uses_t_tail_and_jk_se() -> None:
+    """P4-B5: min_effect_delta0=1e-6 with B=10 preserves jackknife t_{df_t} calibration."""
+    mask = Mask((0, 1, 2))
+    fwer_bj = 0
+    fwer_gbj = 0
+    n_reps = 12
+    for seed in range(n_reps):
+        corpus = synth.generate_iid(10, 8_000, seed=1100 + seed, strand_mode="single")
+        cfg = ScanConfig(
+            max_span=3,
+            orders=(3,),
+            explainer="E2",
+            strand_mode="single",
+            block_size=8_000,
+            min_effect_delta0=1e-6,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res_bj = run_background_scan(corpus, cfg, masks=[mask], calibration_mode="block_jackknife")
+            res_gbj = run_background_scan(corpus, cfg, masks=[mask], calibration_mode="gc_block_jackknife")
+        fwer_bj += int(np.any(res_bj.rejected))
+        fwer_gbj += int(np.any(res_gbj.rejected))
+    assert fwer_bj <= 2, f"Expected BJ+min_effect FWER controlled at B=10, got {fwer_bj}/{n_reps}"
+    assert fwer_gbj <= 2, f"Expected GC-BJ+min_effect FWER controlled at B=10, got {fwer_gbj}/{n_reps}"
+
+
+def test_m3_p4_b3_imbalanced_tandem_repeats_contrast_max_t() -> None:
+    """P4-B3: 1:5 imbalanced tandem repeats null stays controlled under scan_contrast."""
+    from damask import io
+    mask = Mask((0, 1, 2))
+    n_reps = 12
+    fwer = 0
+    for seed in range(n_reps):
+        rng = np.random.default_rng(1200 + seed)
+        seqs = []
+        labels = []
+        # Small class (n=20): 4x tandem-duplicated sequences.
+        for _ in range(20):
+            s = rng.integers(0, 4, size=500, dtype=np.uint8)
+            seqs.append(np.tile(s, 4))
+            labels.append(1)
+        # Large class (n=100): i.i.d. sequences.
+        for _ in range(100):
+            seqs.append(rng.integers(0, 4, size=2000, dtype=np.uint8))
+            labels.append(0)
+        corpus = io.corpus_from_sequences(seqs, strand_mode="single", labels=np.array(labels, dtype=np.int32))
+        cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=1300 + seed)
+        res = pipeline.scan_contrast(corpus, cfg, masks=[mask], n_perm=99, stratified=False)
+        assert res.bh_q is not None and res.bh_q.shape == (len(res.contrasts),)
+        fwer += int(np.any(res.rejected))
+    assert fwer <= 3, f"Expected imbalanced tandem C1 max-T FWER controlled, got {fwer}/{n_reps}"
+
+
+def test_m3_p4_b11_k3_defaults_to_max_t_and_e4_contrast() -> None:
+    """P4-B11 & P4-W1: K=3 defaults to max_t; explainer='E4' wires E4 omnibus on binary C1."""
+    from damask import io
+    c0 = synth.generate_iid(15, 400, seed=1401, strand_mode="single")
+    c1 = synth.generate_iid(15, 400, seed=1402, strand_mode="single")
+    c2 = synth.generate_iid(15, 400, seed=1403, strand_mode="single")
+    corpus_k3 = io.corpus_from_sequences(
+        [c0.seq_view(i) for i in range(15)]
+        + [c1.seq_view(i) for i in range(15)]
+        + [c2.seq_view(i) for i in range(15)],
+        strand_mode="single",
+        labels=np.array([0] * 15 + [1] * 15 + [2] * 15, dtype=np.int32),
+    )
+    m = Mask((0, 1, 2))
+    cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=1404)
+    res_k3 = run_contrast_scan(corpus_k3, cfg, masks=[m], n_perm=49)
+    # P4-B11: default multiplicity_mode is max_t even for K=3 (order-statistics p_adj on grid k/50).
+    assert np.all(np.isclose((res_k3.p_adj[np.isfinite(res_k3.p_adj)] * 50.0) % 1.0, 0.0, atol=1e-9))
+
+    # P4-W1: min_effect_delta0 > 0 rejected in run_contrast_scan; explainer='E4' works on binary C1.
+    with pytest.raises(ValueError, match="min_effect_delta0"):
+        run_contrast_scan(
+            corpus_k3, ScanConfig(max_span=3, orders=(3,), min_effect_delta0=0.1), masks=[m]
+        )
+    c_bin = synth.generate_equal_freq_contrast(
+        20, 400, Mask((0, 2)), str_to_word_code("CG"), interaction_delta=0.0, seed=1405
+    )
+    res_e4_c1 = run_contrast_scan(
+        c_bin,
+        ScanConfig(max_span=3, orders=(2,), explainer="E4", strand_mode="single", e4_max_span=4),
+        masks=[Mask((0, 2))],
+        n_perm=49,
+    )
+    assert len(res_e4_c1.mask_results) == 1
+    assert res_e4_c1.mask_results[0].df >= 1
+
+
+def test_m3_p4_b12_direct_block_jackknife_sparse_guard() -> None:
+    """P4-B12: Direct block_jackknife_variance masks sparse tables when min_expected_cell=5.0."""
+    from damask import calibration, counting, ipf, stats
+    sparse_corpus = synth.generate_iid(4, 150, seed=1501, strand_mode="single")
+    m4 = Mask((0, 1, 2, 3))
+    tbl = counting.count_mask(sparse_corpus, m4)
+    blk = counting.count_mask_blocks(sparse_corpus, m4, block_unit="sequence", max_blocks=4)
+    m0 = ipf.ipf(tbl.counts)
+    fisher = stats.build_null_space_fisher(m0.expected, is_palindromic_both_strand=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        bv_guarded = calibration.block_jackknife_variance(tbl, blk, m0, fisher)
+        bv_open = calibration.block_jackknife_variance(tbl, blk, m0, fisher, min_expected_cell=0.0)
+    assert np.all(np.isnan(bv_guarded.p_calibrated))
+    assert np.any(np.isfinite(bv_open.p_calibrated))

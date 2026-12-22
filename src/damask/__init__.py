@@ -33,6 +33,7 @@ from damask.masks import (
     word_code_to_str,
     word_code_to_tuple,
 )
+from damask.pipeline import explore, scan_background, scan_contrast
 from damask.types import (
     ALPHABET_SIZE,
     BASE_A,
@@ -130,6 +131,7 @@ __all__ = [
     "counting",
     "decomposition",
     "enumerate_masks",
+    "explore",
     "family_size",
     "fibre",
     "format_sparse_word",
@@ -140,6 +142,8 @@ __all__ = [
     "palindromic_sym_df",
     "pipeline",
     "priors",
+    "scan_background",
+    "scan_contrast",
     "stats",
     "str_to_word_code",
     "surrogates",

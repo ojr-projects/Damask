@@ -288,6 +288,7 @@ def block_jackknife_variance(
     *,
     rc_word_perm: np.ndarray | None = None,
     min_blocks_warn: int = 20,
+    min_expected_cell: float = 5.0,
 ) -> BlockVarianceResult:
     """Compute linearised block-jackknife per-word variance in one BLAS ``dgemm``.
 
@@ -345,6 +346,14 @@ def block_jackknife_variance(
     z_cal = np.full(n_cells, np.nan, dtype=np.float64)
     p_cal = np.full(n_cells, np.nan, dtype=np.float64)
     identifiable = pos_nom & (var_emp > 0.0)
+    # P4-B12: guard sparse cells directly inside block_jackknife_variance so
+    # direct callers (not just pipeline.py) are protected from t-tail inflation.
+    if min_expected_cell > 0.0:
+        mean_cell = float(table.n_windows) / float(max(n_cells, 1))
+        if mean_cell < float(min_expected_cell):
+            identifiable[:] = False
+        else:
+            identifiable &= exp_flat >= float(min_expected_cell)
     if np.any(identifiable):
         z_cal[identifiable] = (obs_flat[identifiable] - exp_flat[identifiable]) / np.sqrt(
             var_emp[identifiable]
@@ -495,6 +504,7 @@ class StratifiedCMHResult:
     exp_sum: np.ndarray                  # total expected counts across kept strata (4**r,)
     u_cmh: np.ndarray                    # combined score on B0 (d0,)
     sigma_cmh: np.ndarray                # combined Fisher covariance on B0 (d0, d0)
+    word_se_jk: np.ndarray | None = None # block-jackknife SE(delta_hat) per row (if blocks used)
 
 
 def _sequence_gc_fractions(corpus: Corpus) -> np.ndarray:
@@ -958,6 +968,7 @@ def stratified_cmh_core(
     z_blocks_c_out: np.ndarray | None = None
     word_z_jk: np.ndarray | None = None
     word_p_jk: np.ndarray | None = None
+    word_se_jk: np.ndarray | None = None
 
     if use_blocks and u_blocks is not None:
         bw = np.bincount(blk_of_c, weights=chunk_w, minlength=n_blk).astype(np.float64)
@@ -1009,12 +1020,22 @@ def stratified_cmh_core(
                 v_emp_s = v_emp_all[sel]
                 v_mod_s = np.maximum(v_model[sel], 0.0)
                 exp_s = exp_sum[sel]
-                ok = (v_emp_s > 0.0) & (v_mod_s > 1e-10) & (exp_s >= float(min_expected_cell))
+                ok = (
+                    (v_emp_s > 0.0)
+                    & (v_mod_s > 1e-10)
+                    & (exp_s >= float(min_expected_cell))
+                )
                 word_z_jk = np.full(sel.size, np.nan, dtype=np.float64)
                 word_p_jk = np.full(sel.size, np.nan, dtype=np.float64)
+                word_se_jk = np.full(sel.size, np.nan, dtype=np.float64)
                 if np.any(ok):
                     word_z_jk[ok] = r_words[sel][ok] / np.sqrt(v_emp_s[ok])
                     word_p_jk[ok] = _t_two_sided_p(word_z_jk[ok], df=df_t_out)
+                    ok_se = ok & np.isfinite(w_tbl.se_delta)
+                    if np.any(ok_se):
+                        word_se_jk[ok_se] = w_tbl.se_delta[ok_se] * np.sqrt(
+                            v_emp_s[ok_se] / v_mod_s[ok_se]
+                        )
 
     return StratifiedCMHResult(
         word_table=w_tbl,
@@ -1038,6 +1059,7 @@ def stratified_cmh_core(
         exp_sum=exp_sum,
         u_cmh=u_cmh,
         sigma_cmh=sigma_cmh,
+        word_se_jk=word_se_jk,
     )
 
 
@@ -1150,11 +1172,14 @@ def minimum_effect_test(
     delta0: float,
     *,
     delta_is_boundary: np.ndarray | None = None,
+    df_t: float | np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Test minimum-effect null ``H_0: |delta| <= delta0`` safely across boundaries.
 
     Computes signed ``z_delta0 = sign(delta_hat) * max(0, |delta_hat| - delta0) / se_delta``
     and two-sided ``p = 2 * sf(|z_delta0|)`` (``1.0`` whenever ``|delta_hat| <= delta0``).
+    When ``df_t`` is provided (e.g. from block jackknife, ``P4-B5``), uses the
+    finite-sample Student-``t_{df_t}`` tail instead of ``N(0, 1)``.
     Guards ``se <= 0``, ``inf``, ``NaN``, and unregularised boundary cells so no
     ``NaN``s are ever produced.
     """
@@ -1171,13 +1196,17 @@ def minimum_effect_test(
     else:
         bdry = np.broadcast_to(np.asarray(delta_is_boundary, dtype=bool), d_arr.shape)
 
+    df_arr: np.ndarray | None = None
+    if df_t is not None:
+        df_arr = np.broadcast_to(np.asarray(df_t, dtype=np.float64), d_arr.shape)
+
     z_out = np.zeros(d_arr.shape, dtype=np.float64)
     p_out = np.ones(d_arr.shape, dtype=np.float64)
 
     finite_d = np.isfinite(d_arr)
     finite_pos_se = np.isfinite(se_arr) & (se_arr > 0.0)
 
-    # Normal finite path (including Haldane-Anscombe regularised boundary cells).
+    # Normal / Student-t finite path (including Haldane-Anscombe regularised boundary cells).
     valid = finite_d & finite_pos_se
     if np.any(valid):
         d_v = d_arr[valid]
@@ -1185,7 +1214,17 @@ def minimum_effect_test(
         excess = np.maximum(0.0, np.abs(d_v) - float(delta0))
         z_v = np.where(excess > 0.0, np.sign(d_v) * (excess / se_v), 0.0)
         z_out[valid] = z_v
-        p_out[valid] = _norm_two_sided_p(z_v)
+        if df_arr is not None:
+            df_v = df_arr[valid]
+            p_v = np.empty_like(z_v)
+            fin_df = np.isfinite(df_v) & (df_v > 0.0)
+            if np.any(fin_df):
+                p_v[fin_df] = _t_two_sided_p(z_v[fin_df], df=df_v[fin_df]) if np.ndim(df_v[fin_df]) == 0 else np.asarray(2.0 * sp_stats.t.sf(np.abs(z_v[fin_df]), df=np.maximum(df_v[fin_df], 1.0)), dtype=np.float64)
+            if np.any(~fin_df):
+                p_v[~fin_df] = _norm_two_sided_p(z_v[~fin_df])
+            p_out[valid] = p_v
+        else:
+            p_out[valid] = _norm_two_sided_p(z_v)
 
     # Non-boundary infinite effect with finite positive SE -> +/-inf, p = 0.0.
     inf_non_bdry = np.isinf(d_arr) & finite_pos_se & (~bdry)

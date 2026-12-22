@@ -60,7 +60,9 @@ def test_p3_c2_ecoli_ctag_caag_alias_class_no_false_enrichment() -> None:
     corpus = io.load_corpus(ecoli_path, strand_mode="both")
     m4 = Mask((0, 1, 2, 3))
     cfg = ScanConfig(max_span=4, orders=(4,), explainer="E3", strand_mode="both", peel_alpha=1e-3)
-    res = pipeline.run_background_scan(corpus, cfg, masks=[m4], max_peel=16)
+    res = pipeline.run_background_scan(
+        corpus, cfg, masks=[m4], calibration_mode="none", max_peel=16
+    )
     w = res.words
     caag = masks_mod.str_to_word_code("CAAG")
     ctag = masks_mod.str_to_word_code("CTAG")
