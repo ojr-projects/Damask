@@ -793,7 +793,7 @@ class ScanConfig:
 
 
 # ---------------------------------------------------------------------------
-# Phase 4A — Diffuse Higher-Order Outcome Contracts (Proposal v0.2 §3.5)
+# Phase 4A — Diffuse Higher-Order Outcome Contracts (Proposal v0.3 §3.5)
 # ---------------------------------------------------------------------------
 RegimeLabel = Literal[
     "null",
@@ -803,7 +803,7 @@ RegimeLabel = Literal[
     "multi_motif",
     "hybrid",
     "diffuse",
-    "unresolved",
+    "uncalibrated",
 ]
 
 DiffuseSubtype = Literal[
@@ -830,16 +830,17 @@ class PostPeelState:
 
 @dataclass(frozen=True)
 class DecompositionConfig:
-    """Configuration for mask-level diffuse/focal decomposition (Proposal v0.2)."""
+    """Configuration for mask-level diffuse/focal decomposition (Opus 5.6 P4-X1).
+
+    ``suppress_diffuse_words`` is **flag-only** (P4-B17): it annotates
+    ``suppressed_diffuse_mask`` without ever mutating ``rejected``.
+    """
 
     min_effect_mask_delta0: float = 0.0
     peel_alpha_decomp: float = 1e-4
     k_max_cap: int = 8
     joint_fwer_split: tuple[float, float] | None = None
     suppress_diffuse_words: bool = True
-    run_downsampling_check: bool = False
-    enable_wh_scan: bool = True
-    enable_relational_sector: bool = True
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.min_effect_mask_delta0) or self.min_effect_mask_delta0 < 0.0:
@@ -870,7 +871,7 @@ class DecompositionConfig:
 
 @dataclass(frozen=True)
 class MaskDecompositionCard:
-    """FWER-safe mask-level focal/hybrid/diffuse report card (Proposal v0.2 §3.5)."""
+    """FWER-safe mask-level four-label report card (Opus 5.6 P4-X1)."""
 
     mask: Mask
     order: int
@@ -883,11 +884,9 @@ class MaskDecompositionCard:
     p_mask_cal: float
     p_mask_adj: float
     epsilon_rms: float
-    epsilon_rms_ci: tuple[float, float]
     p_min_effect: float
-    downsampling_stable: bool | None
+    delta0_mask: float
     amari_order_kl: tuple[float, ...]
-    g2_rung3_over_rung2: float | None
     f_peel_star_1: float
     f_peel_star_kmax: float
     k_peeled: int
@@ -896,20 +895,12 @@ class MaskDecompositionCard:
     g2_res_kmax: float
     p_res_cal: float
     k_max_used: int
-    n_eff_wh: float
-    n_eff_wh_ci: tuple[float, float]
-    n_eff_cell: float
-    rank1_var_frac: float
-    pos_peakedness: tuple[float, ...]
-    pred_best_word_share: float
+    sw_all_share: float
+    sw_all_sign: float
     top_phys_axis: str | None
     top_phys_z: float
     top_phys_p_adj: float
-    top_phys_r2: float
-    wh_max_z: float
-    wh_max_p_adj: float
-    relational_sector_p: float
-    global_epistasis_r2: float
+    top_phys_share: float
     regime: RegimeLabel
     diffuse_subtype: DiffuseSubtype
     geometry_concentration: float
@@ -929,13 +920,9 @@ class MaskDecompositionCard:
             "p_mask_cal": float(self.p_mask_cal),
             "p_mask_adj": float(self.p_mask_adj),
             "epsilon_rms": float(self.epsilon_rms),
-            "epsilon_rms_ci": [float(self.epsilon_rms_ci[0]), float(self.epsilon_rms_ci[1])],
             "p_min_effect": float(self.p_min_effect),
-            "downsampling_stable": self.downsampling_stable,
+            "delta0_mask": float(self.delta0_mask),
             "amari_order_kl": [float(x) for x in self.amari_order_kl],
-            "g2_rung3_over_rung2": (
-                None if self.g2_rung3_over_rung2 is None else float(self.g2_rung3_over_rung2)
-            ),
             "f_peel_star_1": float(self.f_peel_star_1),
             "f_peel_star_kmax": float(self.f_peel_star_kmax),
             "k_peeled": int(self.k_peeled),
@@ -944,20 +931,12 @@ class MaskDecompositionCard:
             "g2_res_kmax": float(self.g2_res_kmax),
             "p_res_cal": float(self.p_res_cal),
             "k_max_used": int(self.k_max_used),
-            "n_eff_wh": float(self.n_eff_wh),
-            "n_eff_wh_ci": [float(self.n_eff_wh_ci[0]), float(self.n_eff_wh_ci[1])],
-            "n_eff_cell": float(self.n_eff_cell),
-            "rank1_var_frac": float(self.rank1_var_frac),
-            "pos_peakedness": [float(x) for x in self.pos_peakedness],
-            "pred_best_word_share": float(self.pred_best_word_share),
+            "sw_all_share": float(self.sw_all_share),
+            "sw_all_sign": float(self.sw_all_sign),
             "top_phys_axis": self.top_phys_axis,
             "top_phys_z": float(self.top_phys_z),
             "top_phys_p_adj": float(self.top_phys_p_adj),
-            "top_phys_r2": float(self.top_phys_r2),
-            "wh_max_z": float(self.wh_max_z),
-            "wh_max_p_adj": float(self.wh_max_p_adj),
-            "relational_sector_p": float(self.relational_sector_p),
-            "global_epistasis_r2": float(self.global_epistasis_r2),
+            "top_phys_share": float(self.top_phys_share),
             "regime": self.regime,
             "diffuse_subtype": self.diffuse_subtype,
             "geometry_concentration": float(self.geometry_concentration),

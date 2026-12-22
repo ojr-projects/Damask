@@ -953,29 +953,8 @@ def run_background_scan(
             )
             w_tbl.p_min_tarone[:] = p_min
 
-        # Phase 4A: optional mask-level diffuse/focal decomposition card.
+        # Phase 4A: optional mask-level diffuse/focal decomposition card (P4-B1, B16, X1).
         if decomposition is not None:
-            use_q_cmh = (calibration_mode == "gc_cmh") or (cfg.explainer == "E4")
-            if use_q_cmh:
-                q_mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = (
-                    "e4_gc_cmh"
-                    if (cfg.explainer == "E4" and calibration_mode == "gc_cmh")
-                    else ("e4" if cfg.explainer == "E4" else "gc_cmh")
-                )
-                m_res = calibration.stratified_q_cmh(
-                    work_corpus,
-                    m,
-                    mode=q_mode,
-                    n_strata=int(n_strata),
-                    gc_window_bp=gc_window_bp,
-                    explainer="E3" if cfg.explainer == "E3" else "E2",
-                    prior_pseudocount=cfg.prior_pseudocount,
-                    e4_max_span=cfg.e4_max_span,
-                    block_size=cfg.block_size if rao_scott else None,
-                    max_blocks=cfg.max_blocks,
-                    tol=cfg.ipf_tol,
-                    max_iter=cfg.ipf_max_iter,
-                )
             d_prior: np.ndarray | None = None
             if cfg.explainer == "E3":
                 m_ord_d = priors.markov_order_for_mask(m)
@@ -988,18 +967,48 @@ def run_background_scan(
                 d_blk = counting.count_mask_blocks(
                     work_corpus, m, block_size=cfg.block_size, max_blocks=cfg.max_blocks
                 )
+            post_omnibus_fn = None
+            if use_unified_cmh:
+                def _post_peel_cmh(
+                    blank_mask: np.ndarray,
+                    _m: Mask = m,
+                    _cmh_mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = cmh_mode,
+                    _use_gc: bool = use_gc,
+                    _want_blocks: bool = want_blocks,
+                ) -> MaskTestResult:
+                    return calibration.stratified_cmh_core(
+                        work_corpus,
+                        _m,
+                        mode=_cmh_mode,
+                        n_strata=int(n_strata) if _use_gc else 1,
+                        gc_window_bp=gc_window_bp if _use_gc else None,
+                        prior_mode="E3" if cfg.explainer == "E3" else "E2",
+                        pseudocount=cfg.prior_pseudocount,
+                        e4_max_span=cfg.e4_max_span,
+                        min_expected_cell=cfg.min_expected_cell,
+                        blank_mask=blank_mask,
+                        block_size=cfg.block_size if _want_blocks else None,
+                        max_blocks=cfg.max_blocks,
+                        tol=cfg.ipf_tol,
+                        max_iter=cfg.ipf_max_iter,
+                        compute_blocks=_want_blocks,
+                    ).mask_result
+                post_omnibus_fn = _post_peel_cmh
+
+            is_calibrated_bg = bool(
+                calibration_mode in ("block_jackknife", "gc_cmh", "gc_block_jackknife")
+                or rao_scott
+                or cfg.explainer == "E4"
+            )
             overrides_bg: dict[str, bool | None] = {
-                "g5_full_4r": cfg.explainer != "E1",
-                "g4_e4_or_c10": True if cfg.explainer == "E4" else None,
-                "g3_strat_jk": (
-                    True if (calibration_mode == "gc_cmh" or d_blk is not None) else None
-                ),
+                "calibrated": is_calibrated_bg,
             }
             card = decomp_mod.decompose_background_mask(
                 tbl,
                 prior=d_prior,
                 block_tables=d_blk,
-                omnibus_result=m_res if use_q_cmh else None,
+                omnibus_result=m_res if use_unified_cmh else None,
+                post_peel_omnibus_fn=post_omnibus_fn,
                 config=decomposition,
                 alpha=a,
                 admissibility_overrides=overrides_bg,
@@ -1066,9 +1075,8 @@ def run_background_scan(
     decomp_cards_out: tuple[MaskDecompositionCard, ...] | None = None
     geom_summaries_out: tuple[GeometryFamilySummary, ...] | None = None
     if decomposition is not None and raw_decomp_cards:
-        g8_cards = decomp_mod.apply_scan_g8_exchangeability(raw_decomp_cards)
         decomp_cards_out = decomp_mod.apply_decomposition_fwer(
-            g8_cards,
+            raw_decomp_cards,
             alpha=a,
             joint_fwer_split=decomposition.joint_fwer_split,
         )
@@ -1080,6 +1088,7 @@ def run_background_scan(
             supp = np.array(
                 [int(mi) in diffuse_idxs for mi in words.mask_idx.tolist()], dtype=bool
             )
+            # Flag-only (P4-B17): never mutate rejected.
             words.suppressed_diffuse_mask = supp
 
     lowest_order = annotate_lowest_irreducible_order(
@@ -1425,10 +1434,16 @@ def run_contrast_scan(
                 ctbl_i,
                 config=decomposition,
                 alpha=a,
+                admissibility_overrides={
+                    "calibrated": bool(perm_res is not None),
+                    "behrens_fisher_flag": (
+                        bool(perm_res.mask_bf_flag[i_c]) if perm_res is not None else None
+                    ),
+                },
                 tol=cfg.ipf_tol,
                 max_iter=cfg.ipf_max_iter,
             )
-            for ctbl_i in contrast_raw_tables
+            for i_c, ctbl_i in enumerate(contrast_raw_tables)
         ]
         # Use joint one-pass Westfall-Young max-T Level-1 p-values directly (P4-B2, P4-X3).
         p_overrides_c1: list[float] | None = None
@@ -1438,9 +1453,8 @@ def run_contrast_scan(
                 else float(perm_res.mask_p_adj[i_c])
                 for i_c in range(len(raw_c1_cards))
             ]
-        g8_c1_cards = decomp_mod.apply_scan_g8_exchangeability(raw_c1_cards)
         c1_decomp_cards = decomp_mod.apply_decomposition_fwer(
-            g8_c1_cards,
+            raw_c1_cards,
             alpha=a,
             joint_fwer_split=decomposition.joint_fwer_split,
             p_mask_adj_overrides=p_overrides_c1,
@@ -1454,9 +1468,8 @@ def run_contrast_scan(
                 [int(mi) in diff_idxs for mi in contrasts_table.mask_idx.tolist()],
                 dtype=bool,
             )
+            # Flag-only (P4-B17): never mutate rejected!
             contrasts_table.suppressed_diffuse_mask = c1_supp_mask
-            rejected = rejected.copy()
-            rejected[c1_supp_mask] = False
 
     bh_q_c1, _, _ = (
         multiplicity.bh_adjust(contrasts_table.rung3_p, alpha=a)
