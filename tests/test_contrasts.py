@@ -579,32 +579,23 @@ def test_permutation_max_t_c1_determinism_and_stats() -> None:
     )
     test_masks = [Mask((0, 1)), Mask((0, 1, 2)), Mask((0, 1, 3))]
 
-    for stat_kind in ("t2b", "g2_mask"):
-        acc1 = contrasts.permutation_max_t_c1(
-            corpus, test_masks, n_perm=16, seed=123, stratified=False, stat=stat_kind
-        )
-        acc2 = contrasts.permutation_max_t_c1(
-            corpus, test_masks, n_perm=16, seed=123, stratified=False, stat=stat_kind
-        )
-        acc3 = contrasts.permutation_max_t_c1(
-            corpus, test_masks, n_perm=16, seed=456, stratified=False, stat=stat_kind
-        )
-        assert acc1.n_perm == 16
-        assert acc1.n_updates == len(test_masks)
-        assert np.array_equal(acc1.max_stats, acc2.max_stats)
-        assert not np.array_equal(acc1.max_stats, acc3.max_stats)
-        assert np.all(np.isfinite(acc1.max_stats))
-        assert np.all(acc1.max_stats >= 0.0)
+    pr1 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False)
+    pr2 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False)
+    pr3 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=456, stratified=False)
+    assert pr1.n_perm == 16
+    assert pr1.n_levels == 2
+    assert len(pr1.word_obs_stat) == len(test_masks)
+    assert np.array_equal(pr1.word_max_null, pr2.word_max_null)
+    assert np.array_equal(pr1.mask_max_null, pr2.mask_max_null)
+    assert not np.array_equal(pr1.word_max_null, pr3.word_max_null)
+    assert np.all(np.isfinite(pr1.word_max_null))
+    assert np.all(np.isfinite(pr1.mask_max_null))
+    assert np.all((pr1.mask_p_adj >= 1.0 / 17.0) & (pr1.mask_p_adj <= 1.0))
 
-        # Verify empirical_p works cleanly
-        p_emp = acc1.empirical_p(np.array([0.0, 1e6]))
-        assert p_emp[0] == 1.0
-        assert math.isclose(p_emp[1], 1.0 / 17.0, rel_tol=1e-12)
-
-    # Empty mask sequence returns clean accumulator with 0 updates
-    acc_empty = contrasts.permutation_max_t_c1(corpus, [], n_perm=8, seed=0)
-    assert acc_empty.n_perm == 8
-    assert acc_empty.n_updates == 0
+    # Empty mask sequence returns clean empty PermutationContrastResult
+    pr_empty = contrasts.permutation_max_t_c1(corpus, [], n_perm=8, seed=0)
+    assert pr_empty.n_perm == 8
+    assert pr_empty.mask_g2_obs.size == 0
 
 
 def test_permutation_max_t_c1_sparse_zero_cells_and_exact_stat_parity() -> None:
@@ -620,16 +611,14 @@ def test_permutation_max_t_c1_sparse_zero_cells_and_exact_stat_parity() -> None:
         strand_mode="both",
     )
     masks_list = [Mask((0, 1, 2, 3)), Mask((0, 1, 2, 4))]
-    for stat_kind in ("t2b", "g2_mask"):
-        acc = contrasts.permutation_max_t_c1(
-            corpus, masks_list, n_perm=10, seed=5, stratified=False, stat=stat_kind
-        )
-        assert acc.n_updates == 2
-        assert np.all(np.isfinite(acc.max_stats))
-        assert np.all(acc.max_stats >= 0.0)
+    pr_sparse = contrasts.permutation_max_t_c1(
+        corpus, masks_list, n_perm=10, seed=5, stratified=False, min_expected_cell=0.0
+    )
+    assert pr_sparse.mask_g2_obs.size == 2
+    assert np.all(np.isfinite(pr_sparse.word_max_null))
+    assert np.all(pr_sparse.mask_g2_obs >= 0.0)
 
-    # Verify exact numerical parity between permutation_max_t_c1 and test_contrast_c1_mask
-    # by constructing a corpus with one fixed stratum per label (stratified perm == identity!).
+    # Verify exact numerical parity between one-pass permutation_max_t_c1 (col 0) and test_contrast_c1_mask
     c_par = synth.generate_equal_freq_contrast(
         n_seqs_per_group=30,
         seq_len=100,
@@ -645,22 +634,18 @@ def test_permutation_max_t_c1_sparse_zero_cells_and_exact_stat_parity() -> None:
         seq_ids=c_par.seq_ids,
         strand_mode=c_par.strand_mode,
         labels=c_par.labels,
-        strata=c_par.labels.copy(),  # each stratum is pure-0 or pure-1 => stratified perm is identity!
+        strata=c_par.labels.copy(),
     )
-    for m in (Mask((0, 1, 2)), Mask((0, 1, 3))):  # palindromic + asymmetric both-strand
+    for m in (Mask((0, 1, 2)), Mask((0, 1, 3))):
         tbl = contrasts.build_contrast_table(c_id, m)
-        # t2a_screen_z=1e9 forces pure T2b score in g2_contrast (== z_a^2)
         mres, scan_t2b = contrasts.test_contrast_c1_mask(
             tbl, t2a_screen_z=1e9, compute_rungs=False
         )
-        acc_g2 = contrasts.permutation_max_t_c1(
-            c_id, [m], n_perm=2, seed=0, stratified=True, stat="g2_mask"
+        pr_id = contrasts.permutation_max_t_c1(
+            c_id, [m], n_perm=2, seed=0, stratified=True, min_expected_cell=0.0
         )
-        acc_z = contrasts.permutation_max_t_c1(
-            c_id, [m], n_perm=2, seed=0, stratified=True, stat="t2b"
-        )
-        assert abs(acc_g2.max_stats[0] - mres.g2) < 1e-10
-        assert abs(acc_z.max_stats[0] - float(np.sqrt(np.max(scan_t2b.g2_contrast)))) < 1e-10
+        assert abs(float(pr_id.mask_g2_obs[0]) - mres.g2) < 1e-10
+        assert abs(float(np.nanmax(pr_id.word_obs_stat[0])) * math.sqrt(float(pr_id.mask_c_bf[0])) - float(np.sqrt(np.max(scan_t2b.g2_contrast)))) < 1e-10
 
 
 def test_permutation_max_t_c1_stratified_vs_unstratified_gc_mismatch() -> None:
@@ -705,40 +690,31 @@ def test_permutation_max_t_c1_stratified_vs_unstratified_gc_mismatch() -> None:
         strata=strata,
     )
 
-    # 1. Verify _draw_binary_permutations preserves exact per-stratum fg counts when stratified=True
-    perm_strat = contrasts._draw_binary_permutations(
+    # 1. Verify _draw_k_label_permutations preserves exact per-stratum fg counts (col 0 = obs)
+    perm_strat = contrasts._draw_k_label_permutations(
         labels, n_perm=64, seed=42, strata=strata, stratified=True
     )
-    perm_unstrat = contrasts._draw_binary_permutations(
+    perm_unstrat = contrasts._draw_k_label_permutations(
         labels, n_perm=64, seed=42, strata=strata, stratified=False
     )
-    assert np.all(perm_strat[strata == 0].sum(axis=0) == 5)
-    assert np.all(perm_strat[strata == 1].sum(axis=0) == 5)
-    assert np.all(perm_strat[strata == 2].sum(axis=0) == 90)
-    assert not np.all(perm_unstrat[strata == 0].sum(axis=0) == 5)
+    assert np.array_equal(perm_strat[:, 0], labels)
+    assert np.all(perm_strat[strata == 0, 1:].sum(axis=0) == 5)
+    assert np.all(perm_strat[strata == 1, 1:].sum(axis=0) == 5)
+    assert np.all(perm_strat[strata == 2, 1:].sum(axis=0) == 90)
+    assert not np.all(perm_unstrat[strata == 0, 1:].sum(axis=0) == 5)
 
-    # 2. Run permutation_max_t_c1 with both stratified=True and stratified=False
+    # 2. Run unified one-pass permutation_max_t_c1 with both stratified=True and False
     masks_list = [Mask((0, 1)), Mask((0, 2))]
-    obs_g2 = max(
-        contrasts.test_contrast_c1_mask(
-            contrasts.build_contrast_table(corpus, m), compute_rungs=False
-        )[0].g2
-        for m in masks_list
+    pr_strat = contrasts.permutation_max_t_c1(
+        corpus, masks_list, n_perm=40, seed=7, stratified=True
     )
-    acc_strat = contrasts.permutation_max_t_c1(
-        corpus, masks_list, n_perm=40, seed=7, stratified=True, stat="g2_mask"
+    pr_unstrat = contrasts.permutation_max_t_c1(
+        corpus, masks_list, n_perm=40, seed=7, stratified=False
     )
-    acc_unstrat = contrasts.permutation_max_t_c1(
-        corpus, masks_list, n_perm=40, seed=7, stratified=False, stat="g2_mask"
-    )
-    assert np.all(np.isfinite(acc_strat.max_stats))
-    assert np.all(np.isfinite(acc_unstrat.max_stats))
-    # Stratified permutation captures the huge GC-variance confound; unstratified misses it!
-    assert float(np.median(acc_strat.max_stats)) > 3.0 * float(np.median(acc_unstrat.max_stats))
-    p_strat = float(acc_strat.empirical_p(np.array([obs_g2]))[0])
-    p_unstrat = float(acc_unstrat.empirical_p(np.array([obs_g2]))[0])
-    assert p_strat > 0.1
-    assert p_unstrat < 0.05
+    assert np.all(np.isfinite(pr_strat.mask_max_null))
+    assert np.all(np.isfinite(pr_unstrat.mask_max_null))
+    assert float(np.min(pr_strat.mask_p_adj)) > 0.1
+    assert float(np.min(pr_unstrat.mask_p_adj)) < 0.05
 
 
 # ---------------------------------------------------------------------------

@@ -1146,11 +1146,6 @@ def run_contrast_scan(
     if multiplicity_mode == "max_t":
         if n_perm_i < 1:
             raise ValueError(f"multiplicity_mode='max_t' requires n_perm >= 1, got {n_perm_i}")
-        if not is_binary_01:
-            raise ValueError(
-                "multiplicity_mode='max_t' requires binary corpus.labels in {0, 1}, "
-                f"got unique labels {unique_labels.tolist()}"
-            )
 
     if not resolved_masks:
         empty_contrasts = _empty_contrast_scan_table()
@@ -1226,19 +1221,6 @@ def run_contrast_scan(
         mask_results_c1.append(m_res)
         contrast_tables_list.append(c_tbl)
 
-        if multiplicity_mode == "max_t":
-            # Use exact T2b statistic matching permutation_max_t_c1(..., stat="t2b")
-            # so observed and null max-T distributions share an identical scale (Pass 4 fix).
-            _, c_t2b = contrasts.test_contrast_c1_mask(
-                ctbl,
-                mask_idx=idx,
-                t2a_screen_z=1e9,
-                compute_rungs=False,
-                tol=cfg.ipf_tol,
-                max_iter=cfg.ipf_max_iter,
-            )
-            max_t_obs_parts.append(np.sqrt(np.maximum(0.0, c_t2b.g2_contrast)))
-
         if multiplicity_mode == "tarone":
             is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
             if is_pal_both or len(c_tbl) == 0:
@@ -1258,8 +1240,7 @@ def run_contrast_scan(
         if (decomposition is not None and decomposition.joint_fwer_split is not None)
         else a
     )
-    perm_matrix_g2: np.ndarray | None = None
-    acc_g2z = None
+    perm_res: contrasts.PermutationContrastResult | None = None
     if multiplicity_mode == "holm":
         p_adj, rejected, mult_summary = multiplicity.holm_adjust(
             contrasts_table.rung3_p, alpha=alpha_word_c1
@@ -1281,8 +1262,7 @@ def run_contrast_scan(
             mode="asymptotic",
         )
     else:
-        # multiplicity_mode == "max_t": auto-bin GC strata if stratified_perm=True
-        # and corpus.strata is None (DMK-S10-10).
+        # multiplicity_mode == "max_t": single-pass K>=2 permutation engine (P4-X3).
         perm_corpus = work_corpus
         if stratified_perm and perm_corpus.strata is None and perm_corpus.n_seqs > 0:
             eff_strata = min(int(n_strata), max(1, perm_corpus.n_seqs // 20))
@@ -1297,35 +1277,32 @@ def run_contrast_scan(
                 covariates=perm_corpus.covariates,
                 strata=auto_strata,
             )
-        acc = contrasts.permutation_max_t_c1(
+        perm_res = contrasts.permutation_max_t_c1(
             perm_corpus,
             resolved_masks,
             n_perm=n_perm_i,
             seed=cfg.seed,
             stratified=stratified_perm,
-            stat="t2b",
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
+            min_expected_cell=cfg.min_expected_cell,
         )
-        if decomposition is not None and is_binary_01:
-            acc_g2z, perm_matrix_g2 = contrasts.permutation_max_t_c1(
-                perm_corpus,
-                resolved_masks,
-                n_perm=n_perm_i,
-                seed=cfg.seed,
-                stratified=stratified_perm,
-                stat="g2_mask_z",
-                tol=cfg.ipf_tol,
-                max_iter=cfg.ipf_max_iter,
-                return_perm_matrix=True,
-            )
-        obs_stats = (
-            np.concatenate(max_t_obs_parts)
-            if max_t_obs_parts
+        p_adj = (
+            np.concatenate(perm_res.word_p_adj)
+            if perm_res.word_p_adj
             else np.empty(0, dtype=np.float64)
         )
-        p_adj, rejected, mult_summary = multiplicity.westfall_young_max_t(
-            obs_stats, acc, alpha=alpha_word_c1
+        valid_w = ~np.isnan(p_adj)
+        m_w = int(valid_w.sum())
+        rejected = np.zeros(p_adj.shape, dtype=bool)
+        rejected[valid_w] = p_adj[valid_w] <= alpha_word_c1
+        mult_summary = MultiplicitySummary(
+            family_size_raw=m_w,
+            family_size_tarone=None,
+            bonferroni_p=alpha_word_c1 / max(m_w, 1),
+            holm_cutoff_p=alpha_word_c1,
+            bh_cutoff_p=None,
+            order_budgets=None,
         )
 
     c1_decomp_cards: tuple[MaskDecompositionCard, ...] | None = None
@@ -1335,32 +1312,21 @@ def run_contrast_scan(
         raw_c1_cards = [
             decomp_mod.decompose_contrast_mask(
                 ctbl_i,
-                perm_g2_null=(
-                    perm_matrix_g2[i_c]
-                    if (perm_matrix_g2 is not None and i_c < perm_matrix_g2.shape[0])
-                    else None
-                ),
                 config=decomposition,
                 alpha=a,
                 tol=cfg.ipf_tol,
                 max_iter=cfg.ipf_max_iter,
             )
-            for i_c, ctbl_i in enumerate(contrast_raw_tables)
+            for ctbl_i in contrast_raw_tables
         ]
-        # Compute joint Westfall-Young max-T Level-1 p-values directly so discrete
-        # 1/(n_perm+1)-floored marginal p-values are never divided by w_m (Pass 6 [CRITICAL-4]).
+        # Use joint one-pass Westfall-Young max-T Level-1 p-values directly (P4-B2, P4-X3).
         p_overrides_c1: list[float] | None = None
-        if acc_g2z is not None and perm_matrix_g2 is not None:
-            p_overrides_c1 = []
-            for i_c, card_i in enumerate(raw_c1_cards):
-                df_i = max(float(card_i.df_eff), 1.0)
-                pm_row = perm_matrix_g2[i_c]
-                fin_pm = pm_row[np.isfinite(pm_row)]
-                c_hat_i = float(np.mean(fin_pm)) / df_i if fin_pm.size > 0 else 1.0
-                z_obs_i = contrasts.wilson_hilferty_g2_z(
-                    np.array([card_i.g2_init]), max(c_hat_i, 1e-12), df_i
-                )
-                p_overrides_c1.append(float(acc_g2z.empirical_p(z_obs_i)[0]))
+        if perm_res is not None:
+            p_overrides_c1 = [
+                1.0 if bool(perm_res.mask_excluded_sparse[i_c]) or not math.isfinite(float(perm_res.mask_p_adj[i_c]))
+                else float(perm_res.mask_p_adj[i_c])
+                for i_c in range(len(raw_c1_cards))
+            ]
         g8_c1_cards = decomp_mod.apply_scan_g8_exchangeability(raw_c1_cards)
         c1_decomp_cards = decomp_mod.apply_decomposition_fwer(
             g8_c1_cards,

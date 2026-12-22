@@ -29,6 +29,7 @@ import functools
 import math
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -1167,136 +1168,106 @@ def test_contrast_c1_exact_fibre(
 test_contrast_c1_exact_fibre.__test__ = False  # type: ignore[attr-defined]
 
 
-def wilson_hilferty_g2_z(
-    g2_vals: np.ndarray | float,
-    c_hat: np.ndarray | float,
-    df: float,
-) -> np.ndarray:
-    """Pivotalized Wilson-Hilferty normal score for scaled ``G^2 / c_hat ~ chi^2_df``."""
-    arr = np.asarray(g2_vals, dtype=np.float64)
-    c_arr = np.asarray(c_hat, dtype=np.float64)
-    df_f = float(df)
-    if df_f <= 0.0:
-        return np.zeros_like(arr, dtype=np.float64)
-    safe_c = np.where(np.isfinite(c_arr) & (c_arr > 0.0), c_arr, 1.0)
-    x = np.maximum(arr / safe_c, 0.0)
-    a = 2.0 / (9.0 * df_f)
-    z = ((x / df_f) ** (1.0 / 3.0) - (1.0 - a)) / math.sqrt(a)
-    bad = (~np.isfinite(c_arr)) | (c_arr <= 0.0)
-    return np.where(bad, 0.0, z)
+@dataclass(frozen=True)
+class PermutationContrastResult:
+    """Result of the unified one-pass ``K >= 2`` contrast permutation engine (P4-X3)."""
+
+    n_perm: int
+    n_levels: int
+    word_obs_stat: tuple[np.ndarray, ...]   # |T2b|/sqrt(c_BF) per mask (col 0)
+    word_p_adj: tuple[np.ndarray, ...]      # max-T Phipson-Smyth p_adj per mask
+    word_max_null: np.ndarray               # (n_perm,) max word stat across masks
+    mask_g2_obs: np.ndarray                 # (n_masks,) observed G^2 (halved if pal both)
+    mask_df: np.ndarray                     # (n_masks,) df
+    mask_c_bf: np.ndarray                   # (n_masks,) observed Behrens-Fisher c_BF
+    mask_bf_flag: np.ndarray                # (n_masks,) bool unequal class dispersion
+    mask_z_obs: np.ndarray                  # (n_masks,) (U - mean)/sd with U = G^2/c_BF
+    mask_p_marginal: np.ndarray             # (n_masks,) marginal perm p on U
+    mask_p_adj: np.ndarray                  # (n_masks,) max-T perm p_adj on mask_z
+    mask_max_null: np.ndarray               # (n_perm,) max mask_z across masks
+    mask_excluded_sparse: np.ndarray        # (n_masks,) bool excluded before max-T
 
 
-def compute_gc_and_var_strata(
-    corpus: Corpus,
-    *,
-    n_gc_bins: int = 8,
-    n_var_bins: int = 1,
-    window_bp: int = 50,
-) -> np.ndarray:
-    """Compute per-sequence GC-mean (and optionally within-seq GC-variance) strata IDs."""
+def _assign_gc_bins(corpus: Corpus, n_gc_bins: int = 8) -> np.ndarray:
+    """Assign per-sequence equal-width GC bins for stratified label permutation."""
     n_seqs = corpus.n_seqs
     if n_seqs == 0:
         return np.empty(0, dtype=np.int32)
     gc_means = np.empty(n_seqs, dtype=np.float64)
-    gc_vars = np.zeros(n_seqs, dtype=np.float64)
     bases = corpus.concat_bases
     offs = corpus.offsets
-    win = max(4, int(window_bp))
     for i in range(n_seqs):
-        seg = bases[int(offs[i]):int(offs[i + 1])]
+        seg = bases[int(offs[i]) : int(offs[i + 1])]
         valid = seg < 4
         n_val = int(np.count_nonzero(valid))
-        if n_val == 0:
-            gc_means[i] = 0.5
-            gc_vars[i] = 0.0
-            continue
-        is_gc = ((seg == 1) | (seg == 2)).astype(np.float64)
-        gc_means[i] = float(np.sum(is_gc[valid])) / float(n_val)
-        if int(n_var_bins) >= 2 and seg.size >= 2 * win:
-            n_w = seg.size // win
-            sub_vars: list[float] = []
-            for w in range(n_w):
-                sw = seg[w * win:(w + 1) * win]
-                wv = sw < 4
-                wc = int(np.count_nonzero(wv))
-                if wc >= max(2, win // 4):
-                    sub_vars.append(float(np.count_nonzero((sw == 1) | (sw == 2))) / float(wc))
-            gc_vars[i] = float(np.var(sub_vars)) if len(sub_vars) >= 2 else 0.0
-
-    # Equal-width mean-GC bins
+        gc_means[i] = (
+            float(np.count_nonzero((seg[valid] == 1) | (seg[valid] == 2))) / float(n_val)
+            if n_val > 0
+            else 0.5
+        )
     gc_min = float(np.min(gc_means))
     gc_max = float(np.max(gc_means))
     if gc_max - gc_min < 1e-12 or int(n_gc_bins) <= 1:
-        gc_bin = np.zeros(n_seqs, dtype=np.int32)
-    else:
-        edges = np.linspace(gc_min, gc_max, int(n_gc_bins) + 1)
-        gc_bin = np.clip(np.searchsorted(edges, gc_means, side="right") - 1, 0, int(n_gc_bins) - 1).astype(np.int32)
-
-    if int(n_var_bins) < 2:
-        return gc_bin
-
-    # Quantile bins on within-sequence GC variance (DC-F6)
-    v_qs = np.quantile(gc_vars, np.linspace(0.0, 1.0, int(n_var_bins) + 1))
-    v_edges = np.unique(v_qs[1:-1])
-    var_bin = np.searchsorted(v_edges, gc_vars, side="right").astype(np.int32) if v_edges.size > 0 else np.zeros(n_seqs, dtype=np.int32)
-    combined = gc_bin * int(n_var_bins) + var_bin
-    _, inv = np.unique(combined, return_inverse=True)
-    return inv.astype(np.int32)
+        return np.zeros(n_seqs, dtype=np.int32)
+    edges = np.linspace(gc_min, gc_max, int(n_gc_bins) + 1)
+    return np.clip(
+        np.searchsorted(edges, gc_means, side="right") - 1, 0, int(n_gc_bins) - 1
+    ).astype(np.int32)
 
 
-def _draw_binary_permutations(
-    labels: np.ndarray,
+def _draw_k_label_permutations(
+    labels_compact: np.ndarray,
     n_perm: int,
     seed: int,
     strata: np.ndarray | None,
     stratified: bool,
 ) -> np.ndarray:
-    """Pre-draw ``(n_seqs, n_perm)`` uint8 binary foreground indicator matrix."""
-    n_seqs = int(labels.size)
-    labels_u8 = labels.astype(np.uint8, copy=False)
+    """Pre-draw ``(n_seqs, 1 + n_perm)`` uint8 label matrix with observed labels in column 0."""
+    n_seqs = int(labels_compact.size)
+    labels_u8 = labels_compact.astype(np.uint8, copy=False)
+    out = np.empty((n_seqs, 1 + n_perm), dtype=np.uint8)
+    out[:, 0] = labels_u8
+    if n_perm == 0:
+        return out
     rng = np.random.default_rng(seed)
 
     if stratified and strata is None:
         raise ValueError(
             "stratified=True was requested in permutation_max_t_c1, but corpus.strata is None; "
-            "pass corpus.strata explicitly or set auto_gc_strata=True (Carbon [CRITICAL-3])."
+            "pass corpus.strata explicitly or set auto_gc_strata=True."
         )
 
     if stratified and strata is not None:
-        perm_fg = np.empty((n_seqs, n_perm), dtype=np.uint8)
         for s_val in np.unique(strata):
             s_idx = np.flatnonzero(strata == s_val)
             s_lbl = labels_u8[s_idx]
-            s_sum = int(s_lbl.sum())
-            if 0 < s_sum < int(s_idx.size):
-                perm_fg[s_idx, :] = rng.permuted(
+            if np.unique(s_lbl).size >= 2:
+                out[s_idx, 1:] = rng.permuted(
                     np.broadcast_to(s_lbl[:, None], (int(s_idx.size), n_perm)),
                     axis=0,
                 )
             else:
-                perm_fg[s_idx, :] = s_lbl[:, None]
-        return perm_fg
+                out[s_idx, 1:] = s_lbl[:, None]
+        return out
 
-    return rng.permuted(np.broadcast_to(labels_u8[:, None], (n_seqs, n_perm)), axis=0)
+    out[:, 1:] = rng.permuted(
+        np.broadcast_to(labels_u8[:, None], (n_seqs, n_perm)), axis=0
+    )
+    return out
 
 
-def _aggregate_perm_counts_for_mask(
+def _aggregate_perm_counts_k(
     seq_offsets: np.ndarray,
     word_codes: np.ndarray,
-    perm_fg_u8: np.ndarray,
+    perm_labels_u8: np.ndarray,
     n_words: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute ``(n_total (n_words,), n_fg (n_words, n_perm))`` with bounded RAM.
-
-    Streams sequences in chunks so dense histogram blocks never exceed ~8 MB,
-    falling back to CSR sparse matmul for very high orders (``n_words > 2048``).
-    """
-    n_seqs, n_perm = perm_fg_u8.shape
-    n_total = np.zeros(n_words, dtype=np.float64)
-    n_fg = np.zeros((n_words, n_perm), dtype=np.float64)
-
+    k_levels: int,
+) -> np.ndarray:
+    """Aggregate per-label counts ``(k_levels, n_words, n_cols)`` with bounded RAM."""
+    n_seqs, n_cols = perm_labels_u8.shape
+    out = np.zeros((k_levels, n_words, n_cols), dtype=np.float64)
     if word_codes.size == 0 or n_seqs == 0:
-        return n_total, n_fg
+        return out
 
     if n_words <= 2048:
         seq_chunk = max(1, min(n_seqs, _DENSE_BLOCK_MAX_ELEMS // max(n_words, 1)))
@@ -1310,15 +1281,18 @@ def _aggregate_perm_counts_for_mask(
             sub_lens = np.diff(seq_offsets[s0 : s1 + 1])
             sub_seq = np.repeat(np.arange(m, dtype=np.int64), sub_lens)
             sub_w = word_codes[o0:o1].astype(np.int64, copy=False)
-            flat_idx = sub_seq * n_words + sub_w
-            h_blk = np.bincount(flat_idx, minlength=m * n_words).reshape(m, n_words).astype(np.float64)
-            n_total += h_blk.sum(axis=0)
-            for p0 in range(0, n_perm, _PERM_CHUNK_SIZE):
-                p1 = min(n_perm, p0 + _PERM_CHUNK_SIZE)
-                n_fg[:, p0:p1] += h_blk.T @ perm_fg_u8[s0:s1, p0:p1].astype(np.float64)
-        return n_total, n_fg
+            h_blk = np.bincount(sub_seq * n_words + sub_w, minlength=m * n_words).reshape(
+                m, n_words
+            ).astype(np.float64)
+            lbl_blk = perm_labels_u8[s0:s1, :]
+            for p0 in range(0, n_cols, _PERM_CHUNK_SIZE):
+                p1 = min(n_cols, p0 + _PERM_CHUNK_SIZE)
+                l_sub = lbl_blk[:, p0:p1]
+                for lv in range(k_levels):
+                    ind = (l_sub == lv).astype(np.float64)
+                    out[lv, :, p0:p1] += h_blk.T @ ind
+        return out
 
-    # Sparse CSR fallback for large word spaces (r >= 6).
     seq_lens = np.diff(seq_offsets)
     col_idx = np.repeat(np.arange(n_seqs, dtype=np.int32), seq_lens)
     row_idx = word_codes.astype(np.int32, copy=False)
@@ -1327,11 +1301,48 @@ def _aggregate_perm_counts_for_mask(
         shape=(n_words, n_seqs),
     )
     h_csr.sum_duplicates()
-    n_total = np.asarray(h_csr.sum(axis=1), dtype=np.float64).ravel()
-    for p0 in range(0, n_perm, _PERM_CHUNK_SIZE):
-        p1 = min(n_perm, p0 + _PERM_CHUNK_SIZE)
-        n_fg[:, p0:p1] = h_csr @ perm_fg_u8[:, p0:p1].astype(np.float64)
-    return n_total, n_fg
+    for p0 in range(0, n_cols, _PERM_CHUNK_SIZE):
+        p1 = min(n_cols, p0 + _PERM_CHUNK_SIZE)
+        l_sub = perm_labels_u8[:, p0:p1]
+        for lv in range(k_levels):
+            out[lv, :, p0:p1] = h_csr @ (l_sub == lv).astype(np.float64)
+    return out
+
+
+def _compute_cbf_k_all(
+    z_seq: np.ndarray,
+    q_scaled: np.ndarray,
+    seq_lens_f: np.ndarray,
+    total_windows: float,
+    d_eff_bf: float,
+    perm_labels_u8: np.ndarray,
+    k_levels: int,
+) -> tuple[np.ndarray, bool]:
+    """Compute generalised ``K >= 2`` Behrens-Fisher dispersion factor across all columns.
+
+    Reduces identically to ``f_0 * d_1 + f_1 * d_0`` for ``K = 2`` and uses
+    ``sum_l (1 - f_l) * d_l / (K - 1)`` for general ``K >= 2``. Returns
+    ``(c_bf_all, obs_bf_flag)``.
+    """
+    n_cols = perm_labels_u8.shape[1]
+    c_bf = np.zeros(n_cols, dtype=np.float64)
+    d_obs_list: list[float] = []
+    for lv in range(k_levels):
+        y = (perm_labels_u8 == lv).astype(np.float64)
+        k_l = y.sum(axis=0)
+        n_l = seq_lens_f @ y
+        f_l = n_l / max(total_windows, 1e-12)
+        s_l = z_seq @ y
+        safe_n = np.maximum(n_l, 1e-12)
+        ss_l = (q_scaled @ y) - (total_windows / safe_n) * np.einsum("ij,ij->j", s_l, s_l)
+        d_l = np.where(k_l >= 2.0, np.maximum(ss_l / (d_eff_bf * np.maximum(k_l - 1.0, 1.0)), 0.1), 1.0)
+        c_bf += (1.0 - f_l) * d_l
+        d_obs_list.append(float(d_l[0]))
+    c_bf = np.maximum(c_bf / float(max(k_levels - 1, 1)), 1e-6)
+    min_d = max(min(d_obs_list), 1e-12)
+    max_d = max(d_obs_list)
+    obs_flag = bool((max_d / min_d) > 2.0)
+    return c_bf, obs_flag
 
 
 def permutation_max_t_c1(
@@ -1341,117 +1352,175 @@ def permutation_max_t_c1(
     n_perm: int = 200,
     seed: int = 0,
     stratified: bool = True,
-    stat: Literal["t2b", "g2_mask", "g2_mask_z"] = "t2b",
     tol: float = 1e-10,
     max_iter: int = 2000,
     use_cpp: bool = True,
-    return_perm_matrix: bool = False,
     auto_gc_strata: bool = False,
-    stratify_gc_var: bool = False,
     n_gc_strata: int = 8,
-) -> MaxTAccumulator | tuple[MaxTAccumulator, np.ndarray]:
-    """Streaming Westfall–Young max-T label-permutation null for binary ``C1`` contrasts.
+    min_expected_cell: float = 5.0,
+) -> PermutationContrastResult:
+    """Unified one-pass Westfall-Young max-T permutation engine for ``K >= 2`` ``C1`` (P4-X3).
 
-    Pre-draws a deterministic ``(n_seqs, n_perm)`` matrix of permuted binary
-    foreground indicators once from ``seed`` (permuting strictly within
-    ``corpus.strata`` whenever ``stratified=True and corpus.strata is not None``),
-    then streams **one mask at a time** via
-    :func:`damask.counting.extract_sparse_seq_windows`, aggregates all
-    permuted ``(4,)*r + (2,)`` tables via chunked matrix multiplication, solves
-    all permutations with ``ipf_batch``, and updates a bounded-RAM
-    :class:`MaxTAccumulator`.
+    Observed labels occupy **column 0** so observed and permuted statistics share
+    the exact same IPF fit, ``zero_tol``, sparse-cell guard, and Behrens-Fisher
+    studentisation (clears ``P4-B2``, ``P4-B3``, ``P4-B11`` by construction):
 
-    Parameters
-    ----------
-    corpus:
-        Binary-labelled CSR :class:`Corpus` (``corpus.labels`` in ``{0, 1}``
-        with both classes represented).
-    masks:
-        Sequence of sparse masks to stream.
-    n_perm:
-        Number of label permutations (``>= 1``).
-    seed:
-        Deterministic RNG seed.
-    stratified:
-        If ``True`` and ``corpus.strata is not None``, permute binary labels
-        independently within each stratum (preserving exact per-stratum
-        foreground/background counts).
-    stat:
-        ``"t2b"`` records ``max_a |z_a|`` per permutation (exact Haberman
-        score, accounting for palindromic double-strand covariance when
-        applicable); ``"g2_mask"`` records the mask-level ``T1`` ``G^2``
-        statistic (halved on palindromic double-strand tables).
-    tol, max_iter:
-        IPF convergence parameters passed to :func:`damask.ipf.ipf_batch`.
-    use_cpp:
-        Dispatch window extraction and batched IPF to C++20/OpenMP kernels.
-
-    Returns
-    -------
-    MaxTAccumulator
-        Accumulator populated with one ``update()`` per mask in ``masks``.
+    - Word max-T statistic: ``|T2b| / sqrt(c_BF)`` (``(K-1)``-df Wald ``sqrt(Q_a)`` for ``K>=3``).
+    - Mask max-T statistic: ``U = G^2 / c_BF``, standardised across all ``1 + n_perm``
+      columns as ``(U - mean(U)) / sd(U)``.
+    - Sparse masks (mean expected cell ``< min_expected_cell`` or ``df == 0``) are
+      excluded from the max-T family up front.
     """
     if isinstance(n_perm, bool) or not isinstance(n_perm, (int, np.integer)) or n_perm < 1:
         raise ValueError(f"n_perm must be an integer >= 1, got {n_perm!r}")
-    if stat not in ("t2b", "g2_mask", "g2_mask_z"):
-        raise ValueError(f"stat must be 't2b', 'g2_mask', or 'g2_mask_z', got {stat!r}")
     if not math.isfinite(tol) or tol <= 0.0:
         raise ValueError(f"tol must be finite and > 0, got {tol}")
     if max_iter < 1:
         raise ValueError(f"max_iter must be >= 1, got {max_iter}")
+    if not math.isfinite(min_expected_cell) or min_expected_cell < 0.0:
+        raise ValueError(f"min_expected_cell must be finite and >= 0, got {min_expected_cell}")
 
     labels = _validate_nonneg_int_labels(corpus.labels)
-    uniq = np.unique(labels)
-    if not np.array_equal(uniq, np.array([0, 1], dtype=uniq.dtype)):
+    uniq, labels_compact = np.unique(labels, return_inverse=True)
+    k_levels = int(uniq.size)
+    if k_levels < 2:
         raise ValueError(
-            "permutation_max_t_c1 requires binary corpus.labels containing both 0 and 1, "
-            f"got unique labels {uniq.tolist()}"
+            f"permutation_max_t_c1 requires >= 2 distinct labels, got {uniq.tolist()}"
         )
+    if k_levels > 255:
+        raise ValueError(f"permutation_max_t_c1 supports up to 255 label levels, got {k_levels}")
 
     n_perm_i = int(n_perm)
-    acc = MaxTAccumulator(n_perm_i)
+    n_cols = 1 + n_perm_i
     mask_list = list(masks)
-    if not mask_list:
-        if return_perm_matrix:
-            return acc, np.empty((0, n_perm_i), dtype=np.float64)
-        return acc
+    n_masks = len(mask_list)
+    if n_masks == 0:
+        return PermutationContrastResult(
+            n_perm=n_perm_i,
+            n_levels=k_levels,
+            word_obs_stat=(),
+            word_p_adj=(),
+            word_max_null=np.zeros(n_perm_i, dtype=np.float64),
+            mask_g2_obs=np.empty(0, dtype=np.float64),
+            mask_df=np.empty(0, dtype=np.int32),
+            mask_c_bf=np.empty(0, dtype=np.float64),
+            mask_bf_flag=np.empty(0, dtype=bool),
+            mask_z_obs=np.empty(0, dtype=np.float64),
+            mask_p_marginal=np.empty(0, dtype=np.float64),
+            mask_p_adj=np.empty(0, dtype=np.float64),
+            mask_max_null=np.zeros(n_perm_i, dtype=np.float64),
+            mask_excluded_sparse=np.empty(0, dtype=bool),
+        )
 
     eff_strata = corpus.strata
     if stratified and eff_strata is None and auto_gc_strata:
-        eff_strata = compute_gc_and_var_strata(
-            corpus,
-            n_gc_bins=max(1, min(int(n_gc_strata), max(1, corpus.n_seqs // 20))),
-            n_var_bins=2 if stratify_gc_var else 1,
+        eff_strata = _assign_gc_bins(
+            corpus, n_gc_bins=max(1, min(int(n_gc_strata), max(1, corpus.n_seqs // 20)))
         )
 
-    perm_fg_u8 = _draw_binary_permutations(
-        labels, n_perm_i, seed=seed, strata=eff_strata, stratified=stratified
+    perm_labels_u8 = _draw_k_label_permutations(
+        labels_compact, n_perm_i, seed=seed, strata=eff_strata, stratified=stratified
     )
-    perm_matrix = (
-        np.zeros((len(mask_list), n_perm_i), dtype=np.float64)
-        if return_perm_matrix
-        else None
-    )
+
+    word_obs_list: list[np.ndarray] = []
+    word_max_null = np.zeros(n_perm_i, dtype=np.float64)
+    mask_g2_obs = np.zeros(n_masks, dtype=np.float64)
+    mask_df = np.zeros(n_masks, dtype=np.int32)
+    mask_c_bf = np.ones(n_masks, dtype=np.float64)
+    mask_bf_flag = np.zeros(n_masks, dtype=bool)
+    mask_z_obs = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_p_marg = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_max_null = np.full(n_perm_i, -np.inf, dtype=np.float64)
+    mask_excluded_sparse = np.zeros(n_masks, dtype=bool)
+    n_seqs_c = perm_labels_u8.shape[0]
+    min_exp = float(min_expected_cell)
 
     for m_i, mask in enumerate(mask_list):
         r = mask.order
         n_words = ALPHABET_SIZE ** r
-        table_shape = (ALPHABET_SIZE,) * r + (2,)
+        table_shape = (ALPHABET_SIZE,) * r + (k_levels,)
         is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
-        rc_w = build_rc_word_perm(r).astype(np.intp) if is_pal_both else None
+        rc_w = build_rc_word_perm(r).astype(np.intp)
+        codes_all = np.arange(n_words, dtype=np.intp)
+        sel = np.flatnonzero(codes_all <= rc_w) if is_pal_both else codes_all
+        n_rows = int(sel.size)
+        df_s = (
+            int(palindromic_sym_df(r)) * (k_levels - 1)
+            if is_pal_both
+            else (3 ** r) * (k_levels - 1)
+        )
+        mask_df[m_i] = df_s
 
         seq_offsets, word_codes = counting.extract_sparse_seq_windows(
             corpus, mask, use_cpp=use_cpp
         )
-        n_total, n_fg = _aggregate_perm_counts_for_mask(
-            seq_offsets, word_codes, perm_fg_u8, n_words
-        )
+        counts_all_k = _aggregate_perm_counts_k(
+            seq_offsets, word_codes, perm_labels_u8, n_words, k_levels
+        )  # (K, n_words, n_cols)
+        n_total = counts_all_k[:, :, 0].sum(axis=0)  # identical across all columns
         total_windows = float(n_total.sum())
-        if total_windows <= 0.0:
-            acc.update(np.zeros(n_perm_i, dtype=np.float64))
+
+        mean_cell = total_windows / float(max(n_words * k_levels, 1))
+        if total_windows <= 0.0 or df_s <= 0 or (min_exp > 0.0 and mean_cell < min_exp):
+            mask_excluded_sparse[m_i] = True
+            word_obs_list.append(np.full(n_rows, np.nan, dtype=np.float64))
             continue
 
-        if stat == "t2b":
+        # Behrens-Fisher dispersion factor c_BF across all 1 + n_perm columns.
+        c_bf_all = np.ones(n_cols, dtype=np.float64)
+        seq_lens_f = np.diff(seq_offsets).astype(np.float64)
+        pos_seqs = seq_lens_f > 0.0
+        min_cls_cnt = int(min(np.count_nonzero(labels_compact == lv) for lv in range(k_levels)))
+        if int(np.count_nonzero(pos_seqs)) >= 2 * k_levels and min_cls_cnt >= 2:
+            m_pool_res = ipf_mod.ipf(
+                n_total.reshape((ALPHABET_SIZE,) * r),
+                tol=tol,
+                max_iter=max_iter,
+                use_cpp=use_cpp,
+                compute_diagnostics=True,
+            )
+            zero_tol_bf = 1e-11 * total_windows / n_words
+            f_pool = stats_mod.build_null_space_fisher(
+                m_pool_res.expected,
+                active_mask=None,
+                is_palindromic_both_strand=is_pal_both,
+                rc_word_perm=rc_w if is_pal_both else None,
+                zero_tol=zero_tol_bf,
+            )
+            if f_pool.effective_df > 0 and np.any(f_pool.active_mask):
+                act_p = f_pool.active_mask
+                exp_p = np.asarray(m_pool_res.expected, dtype=np.float64).ravel()[act_p]
+                inv_exp_p = 1.0 / np.maximum(exp_p, 1e-300)
+                kappa_bf = 2.0 if is_pal_both else 1.0
+                op_w = la.solve_triangular(
+                    f_pool.chol_inv_fisher,
+                    (f_pool.eff_basis * inv_exp_p[:, None]).T,
+                    lower=True,
+                    check_finite=False,
+                ) / math.sqrt(kappa_bf)
+                mu_unit = op_w @ (exp_p / total_windows)
+                z_seq = np.zeros((f_pool.effective_df, n_seqs_c), dtype=np.float64)
+                chunk_s = max(1, min(n_seqs_c, 256))
+                for s0 in range(0, n_seqs_c, chunk_s):
+                    s1 = min(n_seqs_c, s0 + chunk_s)
+                    c_blk = np.zeros((n_words, s1 - s0), dtype=np.float64)
+                    for jj, si in enumerate(range(s0, s1)):
+                        o0 = int(seq_offsets[si])
+                        o1 = int(seq_offsets[si + 1])
+                        if o1 > o0:
+                            c_blk[:, jj] = np.bincount(word_codes[o0:o1], minlength=n_words)
+                    z_seq[:, s0:s1] = op_w @ c_blk[act_p, :] - np.outer(mu_unit, seq_lens_f[s0:s1])
+                q_seq = np.einsum("ij,ij->j", z_seq, z_seq)
+                q_scaled = np.where(pos_seqs, q_seq * (total_windows / np.maximum(seq_lens_f, 1.0)), 0.0)
+                c_bf_all, bf_flag = _compute_cbf_k_all(
+                    z_seq, q_scaled, seq_lens_f, total_windows, float(f_pool.effective_df),
+                    perm_labels_u8, k_levels,
+                )
+                mask_bf_flag[m_i] = bf_flag
+
+        mask_c_bf[m_i] = float(c_bf_all[0])
+
+        if k_levels == 2:
             if is_pal_both:
                 b_mat = stats_mod._cached_default_symmetric_basis((ALPHABET_SIZE,) * r)
                 pal_factor = 2.0
@@ -1460,27 +1529,24 @@ def permutation_max_t_c1(
                 pal_factor = 1.0
             b_mat_t = np.ascontiguousarray(b_mat.T, dtype=np.float64)
 
-        perm_stats = np.zeros(n_perm_i, dtype=np.float64)
-        for p0 in range(0, n_perm_i, _PERM_CHUNK_SIZE):
-            p1 = min(n_perm_i, p0 + _PERM_CHUNK_SIZE)
+        g2_all = np.zeros(n_cols, dtype=np.float64)
+        word_max_all = np.zeros(n_cols, dtype=np.float64)
+        word_obs_m = np.full(n_rows, np.nan, dtype=np.float64)
+        zero_tol = 1e-11 * total_windows / (k_levels * n_words)
+        n_pos = np.where(n_total > 0.0, n_total, 1.0)
+
+        for p0 in range(0, n_cols, _PERM_CHUNK_SIZE):
+            p1 = min(n_cols, p0 + _PERM_CHUNK_SIZE)
             m_chunk = p1 - p0
-
-            fg_blk = n_fg[:, p0:p1]  # (n_words, m_chunk)
-            bg_blk = np.maximum(n_total[:, None] - fg_blk, 0.0)
-            counts_2d = np.empty((m_chunk, n_words, 2), dtype=np.float64)
-            counts_2d[:, :, 0] = bg_blk.T
-            counts_2d[:, :, 1] = fg_blk.T
-            counts_batch = counts_2d.reshape((m_chunk,) + table_shape)
-
-            # Independence-table warm start lies in the exact same prior=1 fibre
-            # (log(init[x, l]) = log(n_pos[x]) + log(f_l) => u_S(log init) == 0 identically),
-            # halving IPF iterations while preserving exact I-projection convergence.
-            fg_frac = np.clip(fg_blk.sum(axis=0) / total_windows, 1e-6, 1.0 - 1e-6)
-            n_pos = np.where(n_total > 0.0, n_total, 1.0)
-            init_2d = np.empty((m_chunk, n_words, 2), dtype=np.float64)
-            init_2d[:, :, 1] = np.outer(fg_frac, n_pos)
-            init_2d[:, :, 0] = np.outer(1.0 - fg_frac, n_pos)
-            inits_batch = init_2d.reshape((m_chunk,) + table_shape)
+            # (m_chunk, n_words, K)
+            counts_3d = np.transpose(counts_all_k[:, :, p0:p1], (2, 1, 0))
+            counts_batch = np.ascontiguousarray(counts_3d.reshape((m_chunk,) + table_shape))
+            lbl_fracs = np.clip(
+                counts_3d.sum(axis=1) / total_windows, 1e-6, 1.0
+            )
+            lbl_fracs /= lbl_fracs.sum(axis=1, keepdims=True)
+            init_3d = n_pos[None, :, None] * lbl_fracs[:, None, :]
+            inits_batch = np.ascontiguousarray(init_3d.reshape((m_chunk,) + table_shape))
 
             exp_b, _, _, _ = ipf_mod.ipf_batch(
                 counts_batch,
@@ -1490,37 +1556,34 @@ def permutation_max_t_c1(
                 use_cpp=use_cpp,
             )
 
-            if stat in ("g2_mask", "g2_mask_z"):
-                pos = counts_batch > 0.0
-                bad = np.any((pos & (exp_b <= 0.0)).reshape(m_chunk, -1), axis=1)
-                safe_c = np.where(pos, counts_batch, 1.0)
-                safe_e = np.where(pos & (exp_b > 0.0), exp_b, 1.0)
-                terms = np.where(pos, safe_c * np.log(safe_c / safe_e), 0.0) - (
-                    counts_batch - exp_b
-                )
-                g2_vals = np.maximum(0.0, 2.0 * terms.reshape(m_chunk, -1).sum(axis=1))
-                g2_vals = np.where(bad, np.inf, g2_vals)
-                if is_pal_both:
-                    g2_vals = 0.5 * g2_vals
-                perm_stats[p0:p1] = g2_vals
-            else:
-                zero_tol = 1e-11 * total_windows / (2 * n_words)
-                for j in range(m_chunk):
-                    mp = exp_b[j].reshape(n_words, 2)
-                    obs_1 = counts_2d[j, :, 1]
-                    m_0 = mp[:, 0]
-                    m_1 = mp[:, 1]
+            # Mask-level G^2 for all columns in chunk
+            pos = counts_batch > 0.0
+            bad = np.any((pos & (exp_b <= 0.0)).reshape(m_chunk, -1), axis=1)
+            safe_c = np.where(pos, counts_batch, 1.0)
+            safe_e = np.where(pos & (exp_b > 0.0), exp_b, 1.0)
+            terms = np.where(pos, safe_c * np.log(safe_c / safe_e), 0.0) - (counts_batch - exp_b)
+            g2_chunk = np.maximum(0.0, 2.0 * terms.reshape(m_chunk, -1).sum(axis=1))
+            g2_chunk = np.where(bad, np.inf, g2_chunk)
+            if is_pal_both:
+                g2_chunk = 0.5 * g2_chunk
+            g2_all[p0:p1] = g2_chunk
+
+            # Word-level |T2b| / sqrt(c_BF) for all columns in chunk
+            for j in range(m_chunk):
+                col = p0 + j
+                sqrt_cbf = math.sqrt(float(c_bf_all[col]))
+                mp = exp_b[j].reshape(n_words, k_levels)
+                obs_2d = counts_3d[j]
+                if k_levels == 2:
+                    obs_1 = obs_2d[:, 1]
+                    m_0, m_1 = mp[:, 0], mp[:, 1]
                     if np.all(mp > zero_tol):
-                        # Exact collapsed harmonic-weight Fisher for 4^r x 2 full-support tables:
-                        # (Sigma)_{(a,1),(a,1)} == pal_factor * [B (B^T diag(v^{-1}) B)^{-1} B^T]_{a,a}
                         v_harm = (m_0 * m_1) / (m_0 + m_1)
                         inv_sqrt_v = 1.0 / np.sqrt(v_harm)
                         wb = np.ascontiguousarray(b_mat * inv_sqrt_v[:, None], dtype=np.float64)
                         f_mat = la.blas.dsyrk(1.0, wb.T, trans=0, lower=1)
                         chol_l = stats_mod._chol_lower_psd_safe(f_mat)
-                        z_sol = la.solve_triangular(
-                            chol_l, b_mat_t, lower=True, check_finite=False
-                        )
+                        z_sol = la.solve_triangular(chol_l, b_mat_t, lower=True, check_finite=False)
                         dv = pal_factor * np.einsum("ij,ij->j", z_sol, z_sol)
                         ident = (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
                     else:
@@ -1528,11 +1591,10 @@ def permutation_max_t_c1(
                             exp_b[j],
                             active_mask=None,
                             is_palindromic_both_strand=is_pal_both,
-                            rc_word_perm=rc_w,
+                            rc_word_perm=rc_w if is_pal_both else None,
                             zero_tol=zero_tol,
                         )
                         if f_p.effective_df == 0:
-                            perm_stats[p0 + j] = 0.0
                             continue
                         dv = f_p.diag_var.reshape(n_words, 2)[:, 1]
                         act_2d = f_p.active_mask.reshape(n_words, 2)
@@ -1543,104 +1605,110 @@ def permutation_max_t_c1(
                         )
                         ident = act_2d[:, 0] & act_2d[:, 1] & (v_harm > 0.0) & (dv > _LEVERAGE_GUARD * v_harm)
 
+                    if min_exp > 0.0:
+                        ident &= (m_0 >= min_exp) & (m_1 >= min_exp)
                     if np.any(ident):
-                        z_abs = np.abs(obs_1[ident] - m_1[ident]) / np.sqrt(dv[ident])
-                        perm_stats[p0 + j] = float(np.max(z_abs))
-                    else:
-                        perm_stats[p0 + j] = 0.0
-
-        if stat == "g2_mask_z":
-            df_s = float(palindromic_sym_df(r)) if is_pal_both else float(3 ** r)
-            # Behrens-Fisher per-class dispersion studentisation (DC-F7):
-            # precompute per-sequence whitened pooled null-space score vectors z_i
-            # so unequal dispersion across imbalanced classes stays pivotal.
-            c_bf_obs = 1.0
-            c_bf_perm = np.ones(n_perm_i, dtype=np.float64)
-            n_seqs_c = perm_fg_u8.shape[0]
-            seq_lens_f = np.diff(seq_offsets).astype(np.float64)
-            pos_seqs = seq_lens_f > 0.0
-            if int(np.count_nonzero(pos_seqs)) >= 4 and int(labels.sum()) >= 2 and int((1 - labels).sum()) >= 2:
-                m_pool_res = ipf_mod.ipf(
-                    n_total.reshape((ALPHABET_SIZE,) * r),
-                    tol=tol,
-                    max_iter=max_iter,
-                    use_cpp=use_cpp,
-                    compute_diagnostics=True,
-                )
-                zero_tol_bf = 1e-11 * total_windows / n_words
-                f_pool = stats_mod.build_null_space_fisher(
-                    m_pool_res.expected,
-                    active_mask=None,
-                    is_palindromic_both_strand=is_pal_both,
-                    rc_word_perm=rc_w,
-                    zero_tol=zero_tol_bf,
-                )
-                if f_pool.effective_df > 0 and np.any(f_pool.active_mask):
-                    act_p = f_pool.active_mask
-                    exp_p = np.asarray(m_pool_res.expected, dtype=np.float64).ravel()[act_p]
-                    inv_exp_p = 1.0 / np.maximum(exp_p, 1e-300)
-                    kappa_bf = 2.0 if is_pal_both else 1.0
-                    # (d_eff, n_active) operator mapping c_i[act_p] -> z_i
-                    op_w = la.solve_triangular(
-                        f_pool.chol_inv_fisher,
-                        (f_pool.eff_basis * inv_exp_p[:, None]).T,
+                        z_full = np.full(n_words, np.nan, dtype=np.float64)
+                        z_full[ident] = (np.abs(obs_1[ident] - m_1[ident]) / np.sqrt(dv[ident])) / sqrt_cbf
+                        if col == 0:
+                            word_obs_m = z_full[sel].copy()
+                        word_max_all[col] = float(np.nanmax(z_full[sel])) if np.any(np.isfinite(z_full[sel])) else 0.0
+                else:
+                    f_p = stats_mod.build_null_space_fisher(
+                        exp_b[j],
+                        active_mask=None,
+                        is_palindromic_both_strand=is_pal_both,
+                        rc_word_perm=rc_w if is_pal_both else None,
+                        zero_tol=zero_tol,
+                    )
+                    if f_p.effective_df == 0:
+                        continue
+                    act_2d = f_p.active_mask.reshape(n_words, k_levels)
+                    # Exact fibre-level contrast Wald score per word on K-1 df.
+                    z_full = np.full(n_words, np.nan, dtype=np.float64)
+                    # Fast vectorised computation of Pearson/deviance upper-bound-free score via Sigma_a^+
+                    r_2d = obs_2d - mp
+                    b_full = np.zeros((f_p.effective_df, n_words, k_levels), dtype=np.float64)
+                    b_full.reshape(f_p.effective_df, -1)[:, f_p.active_mask] = f_p.eff_basis.T
+                    # Solve L^{-1} B_full^T once across all words
+                    cov_fac = la.solve_triangular(
+                        f_p.chol_inv_fisher,
+                        b_full.reshape(f_p.effective_df, -1),
                         lower=True,
                         check_finite=False,
-                    ) / math.sqrt(kappa_bf)
-                    mu_unit = op_w @ (exp_p / total_windows)  # (d_eff,)
-                    z_seq = np.zeros((f_pool.effective_df, n_seqs_c), dtype=np.float64)
-                    # Build per-sequence score vectors in chunks to stay memory bounded.
-                    chunk_s = max(1, min(n_seqs_c, 256))
-                    for s0 in range(0, n_seqs_c, chunk_s):
-                        s1 = min(n_seqs_c, s0 + chunk_s)
-                        c_blk = np.zeros((n_words, s1 - s0), dtype=np.float64)
-                        for jj, si in enumerate(range(s0, s1)):
-                            o0 = int(seq_offsets[si])
-                            o1 = int(seq_offsets[si + 1])
-                            if o1 > o0:
-                                wc_si = word_codes[o0:o1]
-                                c_blk[:, jj] = np.bincount(wc_si, minlength=n_words)
-                        z_blk = op_w @ c_blk[act_p, :] - np.outer(mu_unit, seq_lens_f[s0:s1])
-                        z_seq[:, s0:s1] = z_blk
-                    q_seq = np.einsum("ij,ij->j", z_seq, z_seq)
-                    q_scaled = np.where(pos_seqs, q_seq * (total_windows / np.maximum(seq_lens_f, 1.0)), 0.0)
-                    d_eff_bf = float(f_pool.effective_df)
+                    ).reshape(f_p.effective_df, n_words, k_levels)
+                    k_pal = 2.0 if is_pal_both else 1.0
+                    for code_i in sel.tolist():
+                        if not np.all(act_2d[code_i]):
+                            continue
+                        if min_exp > 0.0 and float(mp[code_i].min()) < min_exp:
+                            continue
+                        sig_a = k_pal * (cov_fac[:, code_i, :].T @ cov_fac[:, code_i, :])
+                        ev_a, ec_a = la.eigh(0.5 * (sig_a + sig_a.T))
+                        m_ev = float(np.max(ev_a)) if ev_a.size > 0 else 0.0
+                        if m_ev <= _LEVERAGE_GUARD * max(float(mp[code_i].min()), 1e-30):
+                            continue
+                        kp = ev_a > 1e-10 * max(1.0, m_ev)
+                        if not np.any(kp):
+                            continue
+                        proj_a = ec_a[:, kp].T @ r_2d[code_i]
+                        q_a = float(np.sum((proj_a * proj_a) / ev_a[kp]))
+                        z_full[code_i] = math.sqrt(max(0.0, q_a)) / sqrt_cbf
+                    if col == 0:
+                        word_obs_m = z_full[sel].copy()
+                    word_max_all[col] = float(np.nanmax(z_full[sel])) if np.any(np.isfinite(z_full[sel])) else 0.0
 
-                    def _compute_cbf(y_mat: np.ndarray) -> np.ndarray:
-                        # y_mat: float64 (n_seqs_c, m_cols) in {0, 1}
-                        y0 = 1.0 - y_mat
-                        k1 = np.maximum(y_mat.sum(axis=0), 2.0)
-                        k0 = np.maximum(y0.sum(axis=0), 2.0)
-                        n1 = np.maximum(seq_lens_f @ y_mat, 1e-12)
-                        n0 = np.maximum(seq_lens_f @ y0, 1e-12)
-                        f1 = n1 / total_windows
-                        f0 = 1.0 - f1
-                        s1_vec = z_seq @ y_mat
-                        s0_vec = z_seq @ y0
-                        ss1 = (q_scaled @ y_mat) - (total_windows / n1) * np.einsum("ij,ij->j", s1_vec, s1_vec)
-                        ss0 = (q_scaled @ y0) - (total_windows / n0) * np.einsum("ij,ij->j", s0_vec, s0_vec)
-                        d1 = np.maximum(ss1 / (d_eff_bf * (k1 - 1.0)), 0.1)
-                        d0 = np.maximum(ss0 / (d_eff_bf * (k0 - 1.0)), 0.1)
-                        return np.maximum(f0 * d1 + f1 * d0, 1e-6)
+        word_obs_list.append(word_obs_m)
+        word_max_null = np.maximum(word_max_null, word_max_all[1:])
 
-                    c_bf_obs = float(_compute_cbf(labels.astype(np.float64)[:, None])[0])
-                    c_bf_perm = _compute_cbf(perm_fg_u8.astype(np.float64))
-
-            # Rescale perm_matrix so external callers computing mean(perm_matrix)/df_s
-            # obtain c_bf_obs directly and compare observed G^2 / c_bf_obs on the exact
-            # same studentised Behrens-Fisher scale as acc!
-            perm_rescaled = perm_stats * (c_bf_obs / c_bf_perm)
-            if perm_matrix is not None:
-                perm_matrix[m_i, :] = perm_rescaled
-            acc.update(wilson_hilferty_g2_z(perm_stats, c_bf_perm, df_s))
+        mask_g2_obs[m_i] = float(g2_all[0])
+        u_all = g2_all / c_bf_all
+        # Phipson-Smyth marginal permutation p on U = G^2 / c_BF
+        mask_p_marg[m_i] = (1.0 + float(np.count_nonzero(u_all[1:] >= u_all[0]))) / float(n_cols)
+        # Standardise U across ALL columns (incl. col 0) -> P4-X3!
+        finite_u = np.isfinite(u_all)
+        if int(np.count_nonzero(finite_u)) >= 2:
+            mu_u = float(np.mean(u_all[finite_u]))
+            sd_u = max(float(np.std(u_all[finite_u])), 1e-12)
+            z_all_m = np.where(finite_u, (u_all - mu_u) / sd_u, np.inf)
         else:
-            if perm_matrix is not None:
-                perm_matrix[m_i, :] = perm_stats
-            acc.update(perm_stats)
+            z_all_m = np.zeros(n_cols, dtype=np.float64)
+        mask_z_obs[m_i] = float(z_all_m[0])
+        mask_max_null = np.maximum(mask_max_null, z_all_m[1:])
 
-    if perm_matrix is not None:
-        return acc, perm_matrix
-    return acc
+    # Phipson-Smyth max-T adjusted p-values for words and masks
+    sorted_w = np.sort(word_max_null)
+    word_p_adj_list: list[np.ndarray] = []
+    for w_obs in word_obs_list:
+        is_nan = np.isnan(w_obs)
+        safe_o = np.where(is_nan, 0.0, w_obs)
+        ge = n_perm_i - np.searchsorted(sorted_w, safe_o, side="left")
+        p_w = (ge + 1.0) / float(n_perm_i + 1)
+        word_p_adj_list.append(np.where(is_nan, np.nan, p_w))
+
+    mask_p_adj = np.full(n_masks, np.nan, dtype=np.float64)
+    valid_m = ~mask_excluded_sparse & np.isfinite(mask_z_obs)
+    if np.any(valid_m):
+        sorted_m = np.sort(mask_max_null)
+        ge_m = n_perm_i - np.searchsorted(sorted_m, mask_z_obs[valid_m], side="left")
+        mask_p_adj[valid_m] = (ge_m + 1.0) / float(n_perm_i + 1)
+
+    return PermutationContrastResult(
+        n_perm=n_perm_i,
+        n_levels=k_levels,
+        word_obs_stat=tuple(word_obs_list),
+        word_p_adj=tuple(word_p_adj_list),
+        word_max_null=word_max_null,
+        mask_g2_obs=mask_g2_obs,
+        mask_df=mask_df,
+        mask_c_bf=mask_c_bf,
+        mask_bf_flag=mask_bf_flag,
+        mask_z_obs=mask_z_obs,
+        mask_p_marginal=mask_p_marg,
+        mask_p_adj=mask_p_adj,
+        mask_max_null=mask_max_null,
+        mask_excluded_sparse=mask_excluded_sparse,
+    )
 
 
 def peel_contrast_mask_curve(
@@ -1652,13 +1720,13 @@ def peel_contrast_mask_curve(
     tol: float = 1e-10,
     max_iter: int = 2000,
     use_cpp: bool = True,
+    top_k: int = 3,
 ) -> PostPeelState:
-    """Bounded full-fibre orbit peeling curve for ``C1``/``C3`` (``K >= 2``, Proposal v0.2 [Q3]).
+    """Fast bounded full-fibre orbit peeling curve for ``C1``/``C3`` (``K >= 2``, P4-X7).
 
-    Uses order-adaptive ``K_max(S) = min(8, max(2, d_base // 3))``, calibrated
-    peel gate ``min(peel_alpha, 0.05 / n_orbits)``, exact LR p-value ranking
-    ``chi2.sf(g2_c / cal_scale, d_a)``, 1-df Fisher-collinear alias-class
-    peeling, and early stopping at ``cur_fisher.effective_df <= df_init // 2``.
+    Ranks active orbits by current score ``z^2``, refits only ``top_k`` (default 3)
+    candidates, accepts the best ``dG^2`` if ``chi2.sf(dG^2 / cal_scale, df_step) < gate``,
+    and rebuilds Fisher once per accepted step.
     """
     if table.label_levels is None:
         raise ValueError("peel_contrast_mask_curve requires a contrast table (label_levels != None)")
@@ -1672,23 +1740,19 @@ def peel_contrast_mask_curve(
     rc_w = build_rc_word_perm(r).astype(np.intp)
     codes_all = np.arange(n_words, dtype=np.intp)
     sel = np.flatnonzero(codes_all <= rc_w) if is_pal_both else codes_all
-    n_orbits = int(sel.size)
     pal_scale = 0.5 if is_pal_both else 1.0
     cal_f = max(float(cal_scale), 1e-12)
 
     m0_cur = ipf_mod.ipf(obs, tol=tol, max_iter=max_iter, use_cpp=use_cpp, compute_diagnostics=True)
     zero_tol_0 = 1e-11 * total_count / n_cells if (m0_cur.has_boundary_zeros and total_count > 0.0) else 0.0
     fisher_cur = stats_mod.build_null_space_fisher(
-        m0_cur.expected,
-        active_mask=None,
-        is_palindromic_both_strand=is_pal_both,
-        rc_word_perm=rc_w,
-        zero_tol=zero_tol_0,
+        m0_cur.expected, active_mask=None, is_palindromic_both_strand=is_pal_both,
+        rc_word_perm=rc_w, zero_tol=zero_tol_0,
     )
     df_init = int(fisher_cur.effective_df)
     d_base = max(1, df_init // max(1, k_levels - 1))
     k_max = min(8, max(2, d_base // 3)) if max_peel is None else max(0, int(max_peel))
-    gate_alpha = min(float(peel_alpha), 0.05 / max(1, n_orbits))
+    gate_alpha = min(float(peel_alpha), 0.05 / max(1, int(sel.size)))
 
     g2_init = max(0.0, pal_scale * _g2_masked(obs, m0_cur.expected, None))
     g2_prev = g2_init
@@ -1696,102 +1760,61 @@ def peel_contrast_mask_curve(
     g2_res_trace: list[float] = []
     peel_g2_trace: list[float] = []
     n_aliased_peels = 0
+    obs_2d = obs.reshape(n_words, k_levels)
+    rc_cell_perm = (
+        (rc_w[:, None] * k_levels + np.arange(k_levels, dtype=np.intp)[None, :]).ravel()
+        if is_pal_both else None
+    )
 
     for _ in range(k_max):
         if fisher_cur.effective_df <= df_init // 2 or fisher_cur.effective_df <= 0:
             break
-        m0_2d = np.asarray(m0_cur.expected, dtype=np.float64).reshape(n_words, k_levels)
-        obs_2d = obs.reshape(n_words, k_levels)
-        act_2d = fisher_cur.active_mask.reshape(n_words, k_levels)
-        # Screen active orbits by per-cell deviance bound before exact fibre blanking.
-        cand_rows: list[int] = []
-        dev_scores: list[float] = []
-        for row_i, code in enumerate(sel.tolist()):
-            if not np.all(act_2d[code]):
-                continue
-            orb = (code,) if (not is_pal_both or rc_w[code] == code) else (code, int(rc_w[code]))
-            dev = 0.0
-            for x in orb:
-                for lv in range(k_levels):
-                    o_v = float(obs_2d[x, lv])
-                    e_v = float(m0_2d[x, lv])
-                    if o_v > 0.0 and e_v > 0.0:
-                        dev += 2.0 * (o_v * math.log(o_v / e_v) - (o_v - e_v))
-                    elif e_v > 0.0:
-                        dev += 2.0 * e_v
-            dev *= pal_scale
-            cand_rows.append(row_i)
-            dev_scores.append(dev)
-        if not cand_rows:
+        diff_flat = (obs - m0_cur.expected).ravel()
+        z2_cells = np.where(fisher_cur.diag_var > _LEVERAGE_GUARD, (diff_flat ** 2) / np.maximum(fisher_cur.diag_var, 1e-30), 0.0)
+        z2_orb = z2_cells.reshape(n_words, k_levels).max(axis=1)[sel]
+        act_orb = fisher_cur.active_mask.reshape(n_words, k_levels).all(axis=1)[sel]
+        z2_orb = np.where(act_orb, z2_orb, 0.0)
+        cands = np.flatnonzero(z2_orb > 0.0)
+        if cands.size == 0:
             break
-        top_idx = np.argsort(dev_scores)[::-1][: min(len(cand_rows), 24)]
-        best_p = 1.0
+        top_rows = cands[np.argsort(z2_orb[cands])[::-1][: max(1, int(top_k))]]
+
+        best_g2_after = np.inf
         best_row = -1
-        best_g2 = 0.0
         best_m1: IPFResult | None = None
         best_mask: np.ndarray | None = None
-        for idx_pos in top_idx:
-            row_i = cand_rows[int(idx_pos)]
+        for row_i in top_rows.tolist():
             code = int(sel[row_i])
             orb = (code,) if (not is_pal_both or rc_w[code] == code) else (code, int(rc_w[code]))
             m_try = blank_mask.copy()
-            m_try_2d = m_try.reshape(n_words, k_levels)
-            for x in orb:
-                m_try_2d[x, :] = False
-            m1_res = ipf_mod.ipf(
-                obs, mask=m_try, init=m0_cur.expected, tol=tol, max_iter=max_iter, use_cpp=use_cpp, compute_diagnostics=True
-            )
-            g2_after = max(0.0, pal_scale * _g2_masked(obs, m1_res.expected, m_try))
-            dg2 = max(0.0, g2_prev - g2_after)
-            # Compute df drop for this orbit
-            f_try = stats_mod.build_null_space_fisher(
-                m1_res.expected,
-                active_mask=m_try,
-                is_palindromic_both_strand=is_pal_both,
-                rc_word_perm=rc_w,
-                zero_tol=zero_tol_0,
-            )
-            df_step = max(1, fisher_cur.effective_df - f_try.effective_df)
-            p_val = float(sp_stats.chi2.sf(dg2 / cal_f, df=df_step))
-            if p_val < best_p or (p_val == best_p and dg2 > best_g2):
-                best_p = p_val
-                best_row = row_i
-                best_g2 = dg2
-                best_m1 = m1_res
-                best_mask = m_try
-        if best_row < 0 or best_p >= gate_alpha or best_m1 is None or best_mask is None:
+            m_try.reshape(n_words, k_levels)[list(orb), :] = False
+            m1_res = ipf_mod.ipf(obs, mask=m_try, init=m0_cur.expected, tol=tol, max_iter=max_iter, use_cpp=use_cpp, compute_diagnostics=True)
+            ga = max(0.0, pal_scale * _g2_masked(obs, m1_res.expected, m_try))
+            if ga < best_g2_after:
+                best_g2_after, best_row, best_m1, best_mask = ga, row_i, m1_res, m_try
+
+        if best_row < 0 or best_m1 is None or best_mask is None:
+            break
+        dg2 = max(0.0, g2_prev - best_g2_after)
+        f_next = stats_mod.build_null_space_fisher(
+            best_m1.expected, active_mask=best_mask, is_palindromic_both_strand=is_pal_both,
+            rc_word_perm=rc_w, zero_tol=zero_tol_0,
+        )
+        df_step = max(1, fisher_cur.effective_df - f_next.effective_df)
+        if float(sp_stats.chi2.sf(dg2 / cal_f, df=df_step)) >= gate_alpha:
             break
 
-        # Detect Fisher-collinear 1-df alias equivalence class on binary contrast.
         if k_levels == 2 and fisher_cur.effective_df > 0:
-            sel_cell_1 = sel * 2 + 1
-            rc_cell_perm = (
-                (rc_w[:, None] * k_levels + np.arange(k_levels, dtype=np.intp)[None, :]).ravel()
-                if is_pal_both
-                else None
-            )
             alias_map = stats_mod._find_collinear_alias_groups(
-                fisher_cur,
-                sel_cell_1,
-                cos_tol=1e-6,
-                rc_cell_perm=rc_cell_perm,
+                fisher_cur, sel * 2 + 1, cos_tol=1e-6, rc_cell_perm=rc_cell_perm,
             )
             if best_row in alias_map and len(alias_map[best_row]) >= 2:
                 n_aliased_peels += 1
 
-        blank_mask = best_mask
-        m0_cur = best_m1
-        fisher_cur = stats_mod.build_null_space_fisher(
-            m0_cur.expected,
-            active_mask=blank_mask,
-            is_palindromic_both_strand=is_pal_both,
-            rc_word_perm=rc_w,
-            zero_tol=zero_tol_0,
-        )
-        g2_after_f = max(0.0, pal_scale * _g2_masked(obs, m0_cur.expected, blank_mask))
-        peel_g2_trace.append(max(0.0, g2_prev - g2_after_f))
-        g2_res_trace.append(g2_after_f)
-        g2_prev = g2_after_f
+        blank_mask, m0_cur, fisher_cur = best_mask, best_m1, f_next
+        peel_g2_trace.append(dg2)
+        g2_res_trace.append(best_g2_after)
+        g2_prev = best_g2_after
 
     return PostPeelState(
         cur_m0=m0_cur,
@@ -1861,9 +1884,9 @@ def e4_gap_stratified_contrast_c1(
         strata_ids = (
             corpus.strata
             if corpus.strata is not None
-            else compute_gc_and_var_strata(corpus, n_gc_bins=int(gc_strata_n), n_var_bins=1, window_bp=min(50, max(4, gc_window_bp)))
+            else _assign_gc_bins(corpus, n_gc_bins=int(gc_strata_n))
         )
-        gc_subs = [_subset_by_idx(corpus, np.flatnonzero(strata_ids == sv)) for sv in np.unique(strata_ids)]
+        gc_subs = [corpus.take(np.flatnonzero(strata_ids == sv)) for sv in np.unique(strata_ids)]
     else:
         gc_subs = [corpus]
 
@@ -1941,6 +1964,7 @@ def e4_gap_stratified_contrast_c1(
 
 
 __all__ = [
+    "PermutationContrastResult",
     "build_contrast_table",
     "count_seq_presence_by_label",
     "e4_gap_stratified_contrast_c1",
@@ -1948,5 +1972,4 @@ __all__ = [
     "permutation_max_t_c1",
     "test_contrast_c1_exact_fibre",
     "test_contrast_c1_mask",
-    "wilson_hilferty_g2_z",
 ]

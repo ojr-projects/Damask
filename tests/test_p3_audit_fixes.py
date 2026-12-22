@@ -181,7 +181,7 @@ def test_p3_c3_sparse_e2_guard_and_default_c1_max_t() -> None:
         30, 300, Mask((0, 1, 2)), masks_mod.str_to_word_code("ACG"), interaction_delta=0.8, seed=7402
     )
     res_c1 = pipeline.run_contrast_scan(
-        c_s9, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=7403), mode="C1", n_perm=49
+        c_s9, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=7403, min_expected_cell=0.0), mode="C1", n_perm=49
     )
     assert isinstance(res_c1, pipeline.ContrastScanResult)
     assert res_c1.multiplicity.family_size_raw == 64

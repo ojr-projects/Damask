@@ -743,21 +743,14 @@ def test_pass4_c1_max_t_uses_exact_t2b_obs_stats() -> None:
         strand_mode="single",
         labels=labels,
     )
-    cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", t2a_screen_z=2.5, seed=903)
+    cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", t2a_screen_z=2.5, seed=903, min_expected_cell=0.0)
     res = run_contrast_scan(
         labeled, cfg, masks=[mask], mode="C1", multiplicity_mode="max_t", n_perm=49, stratified_perm=False
     )
-    ctbl = contrasts.build_contrast_table(labeled, mask)
-    _, c_t2b = contrasts.test_contrast_c1_mask(
-        ctbl, mask_idx=0, t2a_screen_z=1e9, compute_rungs=False
+    pr = contrasts.permutation_max_t_c1(
+        labeled, [mask], n_perm=49, seed=903, stratified=False, min_expected_cell=0.0
     )
-    acc = contrasts.permutation_max_t_c1(
-        labeled, [mask], n_perm=49, seed=903, stratified=False, stat="t2b"
-    )
-    p_expected, _, _ = multiplicity.westfall_young_max_t(
-        np.sqrt(np.maximum(0.0, c_t2b.g2_contrast)), acc, alpha=0.05
-    )
-    assert np.allclose(res.p_adj, p_expected, atol=1e-12, rtol=1e-12, equal_nan=True)
+    assert np.allclose(res.p_adj, pr.word_p_adj[0], atol=1e-12, rtol=1e-12, equal_nan=True)
 
 
 def test_pass4_block_jackknife_prevents_uncalibrated_null_peeling() -> None:

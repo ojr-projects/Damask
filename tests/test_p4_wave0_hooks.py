@@ -129,28 +129,25 @@ def test_permutation_max_t_c1_g2_mask_z_matrix_and_strict_strata_guard() -> None
     c_s9 = synth.generate_equal_freq_contrast(
         30, 200, Mask((0, 1)), masks_mod.str_to_word_code("CG"), interaction_delta=0.6, seed=4103
     )
-    # Missing strata with stratified=True MUST raise ValueError (Carbon [CRITICAL-3]).
+    # Missing strata with stratified=True MUST raise ValueError.
     with pytest.raises(ValueError, match="corpus.strata is None"):
         contrasts.permutation_max_t_c1(
-            c_s9, [Mask((0, 1))], n_perm=19, seed=0, stratified=True, stat="g2_mask_z"
+            c_s9, [Mask((0, 1))], n_perm=19, seed=0, stratified=True
         )
-    # auto_gc_strata + stratify_gc_var + return_perm_matrix work cleanly across orders.
-    acc, pmat = contrasts.permutation_max_t_c1(
+    # auto_gc_strata works cleanly across orders in a single pass.
+    pr = contrasts.permutation_max_t_c1(
         c_s9,
         [Mask((0, 1)), Mask((0, 1, 2, 3))],
         n_perm=29,
         seed=4104,
         stratified=True,
         auto_gc_strata=True,
-        stratify_gc_var=True,
-        stat="g2_mask_z",
-        return_perm_matrix=True,
+        min_expected_cell=0.0,
     )
-    assert pmat.shape == (2, 29)
-    assert acc.max_stats.shape == (29,)
-    assert np.all(np.isfinite(acc.max_stats))
-    # Pivotalized max_stats should lie on a ~standard normal extreme scale, not ~81..120!
-    assert float(np.median(acc.max_stats)) < 5.0
+    assert pr.mask_g2_obs.shape == (2,)
+    assert pr.mask_max_null.shape == (29,)
+    assert np.all(np.isfinite(pr.mask_max_null))
+    assert float(np.median(pr.mask_max_null)) < 5.0
 
 
 def test_peel_contrast_mask_curve_k2_and_k3_and_behrens_fisher() -> None:

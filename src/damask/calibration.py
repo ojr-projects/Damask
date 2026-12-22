@@ -437,15 +437,12 @@ def rao_scott_scale_t1(
         )
 
     nu = eff_blocks - 1.0
-    use_first_order = (
-        (order == 1)
-        or (order == "auto" and nu < float(min_nu_second_order))
-        or (nu <= 1.0)
-    )
+    use_first_order = (order == 1) or (nu <= 1.0)
 
     if use_first_order:
         c = tr_m / float(d)
         df_eff = float(d)
+        p_val = float(sp_stats.chi2.sf(max(0.0, t1_res.g2 / c), df_eff))
     else:
         tr_m2 = float(np.sum(m_mat * m_mat))
         u_factor = (nu * nu) / ((nu - 1.0) * (nu + 2.0))
@@ -454,6 +451,7 @@ def rao_scott_scale_t1(
         tr_l2 = max(tr_l2_raw, tr_l2_floor)
         c = tr_l2 / tr_m
         df_eff = (tr_m * tr_m) / tr_l2
+        p_val = float(sp_stats.f.sf(max(0.0, t1_res.g2 / c) / df_eff, df_eff, df_eff * nu))
 
     if not math.isfinite(c) or c <= 0.0 or not math.isfinite(df_eff) or df_eff <= 0.0:
         return MaskTestResult(
@@ -466,7 +464,6 @@ def rao_scott_scale_t1(
             ipf=t1_res.ipf,
         )
 
-    p_val = float(sp_stats.chi2.sf(max(0.0, t1_res.g2 / c), df_eff))
     return MaskTestResult(
         mask=t1_res.mask,
         g2=t1_res.g2,
@@ -479,80 +476,25 @@ def rao_scott_scale_t1(
 
 
 # ---------------------------------------------------------------------------
-# 4. Compositional (GC) Stratified CMH Scan
+# 4. Unified Stratified CMH Core (GC, E4 Gap, GC x Gap) + Block RS/JK (P4-X2)
 # ---------------------------------------------------------------------------
-def _subset_corpus_by_seq_indices(corpus: Corpus, seq_indices: np.ndarray) -> Corpus:
-    """Build a contiguous CSR sub-``Corpus`` containing the selected sequences."""
-    idx_list = [int(i) for i in seq_indices]
-    if not idx_list:
-        return Corpus(
-            concat_bases=np.empty(0, dtype=np.uint8),
-            offsets=np.zeros(1, dtype=np.int64),
-            seq_ids=(),
-            strand_mode=corpus.strand_mode,
-        )
-    parts = [corpus.seq_view(i) for i in idx_list]
-    lengths = np.array([len(p) for p in parts], dtype=np.int64)
-    offsets = np.empty(len(parts) + 1, dtype=np.int64)
-    offsets[0] = 0
-    np.cumsum(lengths, out=offsets[1:])
-    concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
-    seq_ids = tuple(corpus.seq_ids[i] for i in idx_list)
-    return Corpus(
-        concat_bases=concat,
-        offsets=offsets,
-        seq_ids=seq_ids,
-        strand_mode=corpus.strand_mode,
-    )
+@dataclass(frozen=True)
+class StratifiedCMHResult:
+    """Unified output of :func:`stratified_cmh_core`."""
 
-
-def _chunk_corpus_for_gc(corpus: Corpus, n_strata: int, min_span: int) -> Corpus:
-    """Split a corpus with few long contigs into fixed-size chunks for GC binning."""
-    total_valid_len = int(corpus.total_bases)
-    target_chunks = max(8 * n_strata, 32)
-    chunk_len = max(min_span * 4, min(10_000, max(100, total_valid_len // target_chunks)))
-
-    parts: list[np.ndarray] = []
-    ids: list[str] = []
-    for i in range(corpus.n_seqs):
-        seq = corpus.seq_view(i)
-        seq_len = len(seq)
-        if seq_len < min_span:
-            continue
-        if seq_len <= chunk_len:
-            parts.append(seq)
-            ids.append(f"{corpus.seq_ids[i]}_c0")
-            continue
-        start = 0
-        c_idx = 0
-        while start < seq_len:
-            end = start + chunk_len
-            if seq_len - end < min_span:
-                end = seq_len
-            parts.append(seq[start:end])
-            ids.append(f"{corpus.seq_ids[i]}_c{c_idx}")
-            c_idx += 1
-            start = end
-
-    if not parts:
-        return Corpus(
-            concat_bases=np.empty(0, dtype=np.uint8),
-            offsets=np.zeros(1, dtype=np.int64),
-            seq_ids=(),
-            strand_mode=corpus.strand_mode,
-        )
-
-    lengths = np.array([len(p) for p in parts], dtype=np.int64)
-    offsets = np.empty(len(parts) + 1, dtype=np.int64)
-    offsets[0] = 0
-    np.cumsum(lengths, out=offsets[1:])
-    concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
-    return Corpus(
-        concat_bases=concat,
-        offsets=offsets,
-        seq_ids=tuple(ids),
-        strand_mode=corpus.strand_mode,
-    )
+    word_table: WordScanTable            # model-based CMH word stats
+    mask_result: MaskTestResult          # omnibus Q_CMH (with block RS if requested)
+    word_z_jk: np.ndarray | None         # block-jackknife t-stat per row (if blocks used)
+    word_p_jk: np.ndarray | None         # block-jackknife t_nu p-value per row
+    df_t: float | None                   # effective jackknife degrees of freedom nu
+    nu_rs: float | None                  # effective block df for Rao-Scott / wild bootstrap
+    z_blocks_centered: np.ndarray | None # whitened centred block scores (d_eff, B)
+    n_strata_used: int
+    n_strata_dropped_sparse: int
+    obs_sum: np.ndarray                  # total observed counts across kept strata (4**r,)
+    exp_sum: np.ndarray                  # total expected counts across kept strata (4**r,)
+    u_cmh: np.ndarray                    # combined score on B0 (d0,)
+    sigma_cmh: np.ndarray                # combined Fisher covariance on B0 (d0, d0)
 
 
 def _sequence_gc_fractions(corpus: Corpus) -> np.ndarray:
@@ -569,60 +511,8 @@ def _sequence_gc_fractions(corpus: Corpus) -> np.ndarray:
     return gc
 
 
-def _chunk_corpus_to_window(corpus: Corpus, window_bp: int, min_span: int) -> Corpus:
-    """Split any sequence longer than ``window_bp`` into non-overlapping GC windows."""
-    chunk_len = max(int(min_span) * 4, int(window_bp))
-    parts: list[np.ndarray] = []
-    ids: list[str] = []
-    for i in range(corpus.n_seqs):
-        seq = corpus.seq_view(i)
-        seq_len = len(seq)
-        if seq_len < min_span:
-            continue
-        if seq_len <= chunk_len:
-            parts.append(seq)
-            ids.append(corpus.seq_ids[i])
-            continue
-        start = 0
-        c_idx = 0
-        while start < seq_len:
-            end = start + chunk_len
-            if seq_len - end < min_span:
-                end = seq_len
-            parts.append(seq[start:end])
-            ids.append(f"{corpus.seq_ids[i]}_c{c_idx}")
-            c_idx += 1
-            start = end
-
-    if not parts:
-        return Corpus(
-            concat_bases=np.empty(0, dtype=np.uint8),
-            offsets=np.zeros(1, dtype=np.int64),
-            seq_ids=(),
-            strand_mode=corpus.strand_mode,
-        )
-
-    lengths = np.array([len(p) for p in parts], dtype=np.int64)
-    offsets = np.empty(len(parts) + 1, dtype=np.int64)
-    offsets[0] = 0
-    np.cumsum(lengths, out=offsets[1:])
-    concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
-    return Corpus(
-        concat_bases=concat,
-        offsets=offsets,
-        seq_ids=tuple(ids),
-        strand_mode=corpus.strand_mode,
-    )
-
-
 def _equal_width_gc_bins(values: np.ndarray, n_strata: int) -> np.ndarray:
-    """Assign each entry in ``values`` to a bounded-width GC stratum ``0 .. K-1``.
-
-    Uses outlier-resistant ``[q_01, q_99]`` range bounds (or ``[min, max]`` for
-    small corpora) partitioned into ``n_strata`` equal-width intervals. Bounding
-    within-stratum GC width limits ``Var(GC | stratum)`` and cleanly separates
-    bimodal GC mixtures even under imbalanced mixture weights.
-    """
+    """Assign each entry in ``values`` to a bounded-width GC stratum ``0 .. K-1``."""
     if n_strata <= 1 or values.size == 0:
         return np.zeros(values.size, dtype=np.int32)
     v_min = float(np.min(values))
@@ -646,8 +536,509 @@ def _equal_width_gc_bins(values: np.ndarray, n_strata: int) -> np.ndarray:
     return np.searchsorted(inner_edges, values, side="right").astype(np.int32)
 
 
-# Backwards-compatible alias for earlier callers/tests.
 _quantile_bin_indices = _equal_width_gc_bins
+
+
+def _assign_chunk_strata_and_blocks(
+    corpus: Corpus,
+    mask: Mask,
+    *,
+    use_gc: bool,
+    n_strata: int,
+    gc_window_bp: int | None,
+    use_existing_strata: bool,
+    block_size: int | None,
+    max_blocks: int,
+) -> tuple[Corpus, np.ndarray, np.ndarray, int]:
+    """Partition ``corpus`` into GC/window chunks with separate jackknife block IDs.
+
+    Returns ``(work_corpus, gc_bin_of_chunk, blk_of_chunk, n_blocks)``.
+    Within-block repeats stay grouped inside the same jackknife block even when
+    GC stratification uses finer ``gc_window_bp`` chunks (P4-B6).
+    """
+    if corpus.n_seqs == 0:
+        return (
+            corpus,
+            np.empty(0, dtype=np.int32),
+            np.empty(0, dtype=np.int64),
+            0,
+        )
+
+    use_pre_strata = use_gc and use_existing_strata and (corpus.strata is not None)
+    if use_gc and not use_pre_strata and n_strata > 1:
+        win_bp = (
+            max(mask.span * 4, int(gc_window_bp))
+            if (gc_window_bp is not None and int(gc_window_bp) >= 1)
+            else None
+        )
+        if win_bp is None and corpus.n_seqs < n_strata:
+            target_chunks = max(8 * n_strata, 32)
+            win_bp = max(mask.span * 4, min(10_000, max(100, int(corpus.total_bases) // target_chunks)))
+        if win_bp is not None:
+            work_corpus, parent_idx = corpus.chunk(win_bp)
+        else:
+            work_corpus = corpus
+            parent_idx = np.arange(corpus.n_seqs, dtype=np.int64)
+        gc_vals = _sequence_gc_fractions(work_corpus)
+        gc_bin = _equal_width_gc_bins(gc_vals, n_strata)
+    elif use_pre_strata and corpus.strata is not None:
+        # If sequences are long and block_size is set, still allow splitting long
+        # contigs into jackknife blocks while preserving their exact stratum label.
+        if block_size is not None and int(block_size) >= 1 and int(np.max(corpus.lengths)) > int(block_size):
+            work_corpus, parent_idx = corpus.chunk(max(mask.span * 4, int(block_size)))
+        else:
+            work_corpus = corpus
+            parent_idx = np.arange(corpus.n_seqs, dtype=np.int64)
+        _, gc_bin = np.unique(work_corpus.strata, return_inverse=True)
+        gc_bin = gc_bin.astype(np.int32)
+    else:
+        if block_size is not None and int(block_size) >= 1 and int(np.max(corpus.lengths)) > int(block_size):
+            work_corpus, parent_idx = corpus.chunk(max(mask.span * 4, int(block_size)))
+        else:
+            work_corpus = corpus
+            parent_idx = np.arange(corpus.n_seqs, dtype=np.int64)
+        gc_bin = np.zeros(work_corpus.n_seqs, dtype=np.int32)
+
+    # Filter out chunks shorter than mask.span (they contribute zero windows).
+    valid_c = work_corpus.lengths >= mask.span
+    if not np.all(valid_c):
+        keep_idx = np.flatnonzero(valid_c)
+        work_corpus = work_corpus.take(keep_idx)
+        parent_idx = parent_idx[keep_idx]
+        gc_bin = gc_bin[keep_idx]
+
+    n_chunks = work_corpus.n_seqs
+    if n_chunks == 0:
+        return work_corpus, np.empty(0, dtype=np.int32), np.empty(0, dtype=np.int64), 0
+
+    if block_size is None:
+        return work_corpus, gc_bin, np.zeros(n_chunks, dtype=np.int64), 1
+
+    # Assign jackknife block IDs from parent sequence positions so fine GC windows
+    # inside the same block_size macro-block stay together.
+    eff_bs = max(mask.span * 4, int(block_size))
+    raw_blk_ids = np.empty(n_chunks, dtype=np.int64)
+    if use_gc and not use_pre_strata and n_strata > 1:
+        # Compute cumulative base offset within each parent sequence.
+        pos_in_parent = np.zeros(n_chunks, dtype=np.int64)
+        prev_p = -1
+        acc = 0
+        lens = work_corpus.lengths
+        for ci in range(n_chunks):
+            pi = int(parent_idx[ci])
+            if pi != prev_p:
+                acc = 0
+                prev_p = pi
+            pos_in_parent[ci] = acc
+            acc += int(lens[ci])
+        parent_lens = corpus.lengths
+        parent_has_multi = parent_lens > eff_bs
+        if np.any(parent_has_multi):
+            # Each parent starts a fresh block group; long parents split by eff_bs.
+            n_sub = np.maximum(1, (parent_lens + eff_bs - 1) // eff_bs)
+            p_base = np.zeros(corpus.n_seqs + 1, dtype=np.int64)
+            p_base[1:] = np.cumsum(n_sub)
+            raw_blk_ids = p_base[parent_idx] + np.minimum(
+                pos_in_parent // eff_bs, n_sub[parent_idx] - 1
+            )
+        else:
+            raw_blk_ids = parent_idx.copy()
+    else:
+        raw_blk_ids = np.arange(n_chunks, dtype=np.int64)
+
+    _, blk_compact = np.unique(raw_blk_ids, return_inverse=True)
+    n_blk = int(blk_compact.max()) + 1
+    cap = max(2, int(max_blocks))
+    if n_blk > cap:
+        blk_compact = (blk_compact * cap) // n_blk
+        _, blk_compact = np.unique(blk_compact, return_inverse=True)
+        n_blk = int(blk_compact.max()) + 1
+    return work_corpus, gc_bin, blk_compact.astype(np.int64), n_blk
+
+
+def _count_chunk_tables(
+    work_corpus: Corpus,
+    mask: Mask,
+    *,
+    use_e4: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Count per-chunk mask or span-wide gap-stratified tables.
+
+    Returns ``(chunk_counts, chunk_weights)`` where ``chunk_counts`` has shape
+    ``(n_chunks, n_gap_strata, 4**r)`` float64 and ``chunk_weights`` has shape
+    ``(n_chunks,)``.
+    """
+    n_chunks = work_corpus.n_seqs
+    r = mask.order
+    g = mask.gaps
+    n_cells = ALPHABET_SIZE ** r
+    n_gap = (ALPHABET_SIZE ** g) if (use_e4 and g > 0) else 1
+    out = np.zeros((n_chunks, n_gap, n_cells), dtype=np.float64)
+    if n_chunks == 0:
+        return out, np.empty(0, dtype=np.float64)
+
+    pos_set = set(mask.positions)
+    gap_axes = tuple(ax for ax in range(mask.span) if ax not in pos_set)
+    perm_axes = gap_axes + mask.positions
+    for ci in range(n_chunks):
+        sub = work_corpus.take([ci], keep_strata=False)
+        if use_e4:
+            sp_c = counting.count_contiguous_kmers(sub, mask.span)
+            if g == 0:
+                out[ci, 0, :] = sp_c.ravel()
+            else:
+                out[ci] = np.transpose(sp_c, perm_axes).reshape(n_gap, n_cells)
+        else:
+            out[ci, 0, :] = counting.count_mask(sub, mask).counts.ravel()
+    weights = out.sum(axis=(1, 2))
+    return out, weights
+
+
+def stratified_cmh_core(
+    corpus: Corpus,
+    mask: Mask,
+    *,
+    mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = "gc_cmh",
+    n_strata: int = 8,
+    gc_window_bp: int | None = 5_000,
+    use_existing_strata: bool = True,
+    prior_mode: Literal["E2", "E3"] = "E2",
+    pseudocount: float = 0.5,
+    e4_max_span: int = 8,
+    min_stratum_count: int = 16,
+    min_expected_cell: float = 0.0,
+    blank_mask: np.ndarray | None = None,
+    block_size: int | None = None,
+    max_blocks: int = 256,
+    mask_idx: int = 0,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+    compute_blocks: bool = True,
+) -> StratifiedCMHResult:
+    """Unified Mantel-Haenszel core for ``gc_cmh``, ``e4``, and ``e4_gc_cmh`` (P4-X2).
+
+    - Accumulates projected stratum residuals ``G_s @ n_{s,b}`` across **ALL**
+      kept strata (including 1-block strata) into parent jackknife block scores
+      ``U[:, b]`` and centres **once** globally (clears ``P4-B7``, ``P4-B8``).
+    - Supports an optional ``blank_mask`` (shape ``(4,)*r``) for exact post-peel
+      residual testing under the same strata and blocks (clears ``P4-B1``).
+    - Guards sparse strata via mean count per cell ``min_expected_cell`` (clears
+      ``P4-B9``).
+    - Returns model-based CMH word table, omnibus ``Q_CMH`` (with unified
+      2nd-order Wishart + ``F`` block RS when ``block_size`` is set), and
+      GC-stratified block-jackknife word ``t_nu`` stats (clears ``P4-B6``).
+    """
+    if mode not in ("gc_cmh", "e4", "e4_gc_cmh"):
+        raise ValueError(f"mode must be 'gc_cmh', 'e4', or 'e4_gc_cmh'; got {mode!r}")
+    if prior_mode not in ("E2", "E3"):
+        raise ValueError(f"prior_mode must be 'E2' or 'E3', got {prior_mode!r}")
+    if isinstance(n_strata, bool) or not isinstance(n_strata, (int, np.integer)) or int(n_strata) < 1:
+        raise ValueError(f"n_strata must be an integer >= 1, got {n_strata!r}")
+    if not math.isfinite(pseudocount) or pseudocount < 0.0:
+        raise ValueError(f"pseudocount must be finite and >= 0, got {pseudocount}")
+    if not math.isfinite(min_expected_cell) or min_expected_cell < 0.0:
+        raise ValueError(f"min_expected_cell must be finite and >= 0, got {min_expected_cell}")
+    if mode in ("e4", "e4_gc_cmh") and mask.span > int(e4_max_span):
+        raise ValueError(
+            f"mask.span={mask.span} exceeds e4_max_span={int(e4_max_span)}; "
+            "use E3 Markov prior for larger spans to avoid 4^span memory blowup"
+        )
+
+    use_gc = mode in ("gc_cmh", "e4_gc_cmh")
+    use_e4 = mode in ("e4", "e4_gc_cmh")
+    r = mask.order
+    g = mask.gaps
+    n_cells = ALPHABET_SIZE ** r
+    is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
+    rc_perm = build_rc_word_perm(r).astype(np.intp)
+    rc_gap_perm = build_rc_word_perm(g).astype(np.intp) if (is_pal_both and use_e4 and g > 0) else None
+    blank_arr = (
+        None
+        if blank_mask is None
+        else np.ascontiguousarray(blank_mask, dtype=bool).reshape((ALPHABET_SIZE,) * r)
+    )
+    n_active_design = int(np.count_nonzero(blank_arr)) if blank_arr is not None else n_cells
+
+    b0 = np.asarray(
+        stats._cached_default_symmetric_basis((ALPHABET_SIZE,) * r)
+        if is_pal_both
+        else stats.contrast_basis(r),
+        dtype=np.float64,
+    )
+    d0 = int(b0.shape[1])
+
+    eff_block_size = block_size if compute_blocks else None
+    work_c, gc_bin, blk_of_c, n_blk = _assign_chunk_strata_and_blocks(
+        corpus,
+        mask,
+        use_gc=use_gc,
+        n_strata=int(n_strata),
+        gc_window_bp=gc_window_bp,
+        use_existing_strata=use_existing_strata,
+        block_size=eff_block_size,
+        max_blocks=max_blocks,
+    )
+    chunk_counts, chunk_w = _count_chunk_tables(work_c, mask, use_e4=use_e4)
+    use_blocks = (eff_block_size is not None) and (n_blk >= 2)
+
+    obs_sum = np.zeros(n_cells, dtype=np.float64)
+    exp_sum = np.zeros(n_cells, dtype=np.float64)
+    resid_sum = np.zeros(n_cells, dtype=np.float64)
+    u_cmh = np.zeros(d0, dtype=np.float64)
+    sigma_cmh = np.zeros((d0, d0), dtype=np.float64)
+    u_blocks = np.zeros((d0, n_blk), dtype=np.float64) if use_blocks else None
+
+    min_tot_floor = max(
+        float(min_stratum_count),
+        float(min_expected_cell) * max(1, n_active_design) if min_expected_cell > 0.0 else 0.0,
+    )
+    m_ord = priors.markov_order_for_mask(mask) if (prior_mode == "E3" and not use_e4) else 0
+    n_used = 0
+    n_dropped = 0
+    kappa_pal = 2.0 if is_pal_both else 1.0
+
+    for gc_val in np.unique(gc_bin).tolist() if work_c.n_seqs > 0 else []:
+        c_idx = np.flatnonzero(gc_bin == gc_val)
+        gc_tot_counts = chunk_counts[c_idx].sum(axis=0)  # (n_gap, n_cells)
+        n_gap = gc_tot_counts.shape[0]
+
+        # Optional per-GC-stratum E3 prior (only when mode == "gc_cmh").
+        q_gc: np.ndarray | None = None
+        if prior_mode == "E3" and (not use_e4) and m_ord >= 1:
+            sub_gc = work_c.take(c_idx, keep_strata=False)
+            if sub_gc.strand_mode == "both":
+                sub_single = Corpus(
+                    concat_bases=sub_gc.concat_bases,
+                    offsets=sub_gc.offsets,
+                    seq_ids=sub_gc.seq_ids,
+                    strand_mode="single",
+                )
+                kc = counting.count_contiguous_kmers(sub_single, m_ord + 1)
+                q_gc = priors.markov_mixture_prior_for_mask(
+                    mask, kc, pseudocount=pseudocount, strand_mode="both"
+                )
+            else:
+                kc = counting.count_contiguous_kmers(sub_gc, m_ord + 1)
+                q_gc = priors.markov_prior_for_mask(
+                    mask, kc, pseudocount=pseudocount, strand_mode=sub_gc.strand_mode
+                )
+
+        # Collect block-level counts for this GC bin only when blocks are active.
+        if use_blocks and u_blocks is not None:
+            local_blks = blk_of_c[c_idx]
+            uniq_blks = np.unique(local_blks)
+        else:
+            local_blks = np.empty(0, dtype=np.int64)
+            uniq_blks = np.empty(0, dtype=np.int64)
+
+        for gamma in range(n_gap):
+            if rc_gap_perm is not None and gamma > int(rc_gap_perm[gamma]):
+                continue
+            n_s = gc_tot_counts[gamma]
+            tot_s = float(n_s.sum())
+            if tot_s < min_tot_floor:
+                n_dropped += 1
+                continue
+
+            is_pair = bool(rc_gap_perm is not None and int(rc_gap_perm[gamma]) != gamma)
+            m_s = ipf.ipf(
+                n_s.reshape((ALPHABET_SIZE,) * r),
+                prior=q_gc,
+                mask=blank_arr,
+                tol=tol,
+                max_iter=max_iter,
+                compute_diagnostics=False,
+                return_log_potentials=False,
+            )
+            zero_tol_s = (
+                1e-11 * tot_s / max(1, n_active_design)
+                if (m_s.has_boundary_zeros and tot_s > 0.0)
+                else 0.0
+            )
+            f_s = stats.build_null_space_fisher(
+                m_s.expected,
+                active_mask=blank_arr,
+                is_palindromic_both_strand=is_pal_both and (not is_pair),
+                rc_word_perm=rc_perm if (is_pal_both and not is_pair) else None,
+                zero_tol=zero_tol_s,
+            )
+            if f_s.effective_df <= 0 or not np.any(f_s.active_mask):
+                continue
+
+            exp_f = np.asarray(m_s.expected, dtype=np.float64).ravel()
+            act = f_s.active_mask
+            r_s = n_s[act] - exp_f[act]
+            b_s = (2.0 * b0[act]) if is_pair else b0[act]
+            kappa_s = 1.0 if is_pair else kappa_pal
+
+            u_cmh += b_s.T @ r_s
+            p_s = la.solve_triangular(
+                f_s.chol_inv_fisher,
+                f_s.eff_basis.T @ b_s,
+                lower=True,
+                check_finite=False,
+            )
+            sigma_cmh += kappa_s * (p_s.T @ p_s)
+
+            if is_pair:
+                obs_sum += n_s + n_s[rc_perm]
+                exp_sum += exp_f + exp_f[rc_perm]
+                r_full = np.where(act, n_s - exp_f, 0.0)
+                resid_sum += r_full + r_full[rc_perm]
+            else:
+                obs_sum += n_s
+                exp_sum += exp_f
+                resid_sum += np.where(act, n_s - exp_f, 0.0)
+
+            if use_blocks and u_blocks is not None and uniq_blks.size > 0:
+                # Project each block's counts in this stratum through G_s = b_s^T B_+ F_s^{-1} B_+^T W_+^{-1}.
+                h_s = la.cho_solve((f_s.chol_inv_fisher, True), f_s.eff_basis.T @ b_s, check_finite=False)
+                inv_exp_act = 1.0 / np.maximum(exp_f[act], 1e-300)
+                g_act = h_s.T @ (f_s.eff_basis.T * inv_exp_act[None, :])  # (d0, n_act)
+                n_s_sub = chunk_counts[c_idx, gamma, :][:, act]  # (n_c, n_act)
+                u_chunk = g_act @ n_s_sub.T  # (d0, n_c)
+                for b_id in uniq_blks.tolist():
+                    mask_b = local_blks == b_id
+                    u_blocks[:, b_id] += u_chunk[:, mask_b].sum(axis=1)
+
+            n_used += 1
+
+    # Model-based word scan table directly from (u_cmh, sigma_cmh) on basis B0.
+    r_words = b0 @ u_cmh
+    v_model = np.einsum("ij,jk,ik->i", b0, sigma_cmh, b0)
+    # Match legacy variance mask on cells with near-zero variance.
+    w_tbl = _build_word_scan_table_from_cmh(
+        mask,
+        corpus.strand_mode,
+        obs_sum,
+        exp_sum,
+        resid_sum,
+        np.maximum(v_model, 0.0),
+        mask_idx=mask_idx,
+        test_kind=(
+            "E4_GC_CMH"
+            if mode == "e4_gc_cmh"
+            else ("E4_CMH" if mode == "e4" else f"CMH_{prior_mode}")
+        ),
+    )
+
+    # Omnibus Q_CMH = u^T Sigma^+ u (spectral pseudoinverse on retained rank).
+    evals, evecs = la.eigh(0.5 * (sigma_cmh + sigma_cmh.T))
+    max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
+    if max_ev <= 0.0:
+        return StratifiedCMHResult(
+            word_table=w_tbl,
+            mask_result=MaskTestResult(
+                mask=mask, g2=0.0, df=0, p_value=1.0, rs_scale=1.0, df_eff=0.0, ipf=None
+            ),
+            word_z_jk=None,
+            word_p_jk=None,
+            df_t=None,
+            nu_rs=None,
+            z_blocks_centered=None,
+            n_strata_used=n_used,
+            n_strata_dropped_sparse=n_dropped,
+            obs_sum=obs_sum,
+            exp_sum=exp_sum,
+            u_cmh=u_cmh,
+            sigma_cmh=sigma_cmh,
+        )
+
+    keep = evals > 1e-10 * max(1.0, max_ev)
+    evals_k = evals[keep]
+    evecs_k = evecs[:, keep]
+    df_cmh = int(evals_k.size)
+    proj = evecs_k.T @ u_cmh
+    q_cmh = float(np.sum((proj * proj) / evals_k))
+    rs_scale = 1.0
+    df_eff = float(df_cmh)
+    p_mask = float(sp_stats.chi2.sf(max(0.0, q_cmh), df_cmh))
+    nu_out: float | None = None
+    df_t_out: float | None = None
+    z_blocks_c_out: np.ndarray | None = None
+    word_z_jk: np.ndarray | None = None
+    word_p_jk: np.ndarray | None = None
+
+    if use_blocks and u_blocks is not None:
+        bw = np.bincount(blk_of_c, weights=chunk_w, minlength=n_blk).astype(np.float64)
+        bw_sum = float(bw.sum())
+        if bw_sum > 0.0:
+            w_b = bw / bw_sum
+            denom = 1.0 - float(np.sum(w_b * w_b))
+            if denom > 0.0:
+                c_w = 1.0 / denom
+                nu = (1.0 / float(np.sum(w_b * w_b))) - 1.0
+                nu_out = float(nu)
+                df_t_out = max(float(nu), 1.0)
+                # Centre once globally across ALL strata (fixes P4-B8).
+                u_tot_b = u_blocks.sum(axis=1)
+                u_c = u_blocks - np.outer(u_tot_b, w_b)
+
+                # Unified block Rao-Scott (2nd-order unbiased Wishart + F always, Audit B S6).
+                inv_sqrt_ev = 1.0 / np.sqrt(evals_k)
+                z_c = (evecs_k.T @ u_c) * inv_sqrt_ev[:, None]  # (df_cmh, n_blk)
+                z_blocks_c_out = z_c
+                k_mat = c_w * (z_c @ z_c.T)
+                tr_k = float(np.trace(k_mat))
+                if math.isfinite(tr_k) and tr_k > 0.0:
+                    if nu <= 1.0:
+                        rs_scale = tr_k / float(df_cmh)
+                        df_eff = float(df_cmh)
+                        p_mask = float(sp_stats.chi2.sf(max(0.0, q_cmh / rs_scale), df_eff))
+                    else:
+                        tr_k2 = float(np.sum(k_mat * k_mat))
+                        u_fac = (nu * nu) / ((nu - 1.0) * (nu + 2.0))
+                        tr_l2 = max(
+                            u_fac * (tr_k2 - (tr_k * tr_k) / nu),
+                            (tr_k * tr_k) / float(df_cmh),
+                        )
+                        rs_scale = tr_l2 / tr_k
+                        df_eff = (tr_k * tr_k) / tr_l2
+                        p_mask = float(
+                            sp_stats.f.sf(
+                                max(0.0, q_cmh / rs_scale) / df_eff,
+                                df_eff,
+                                df_eff * nu,
+                            )
+                        )
+
+                # Unified GC-stratified block jackknife word t-stats (fixes P4-B6).
+                r_blk_c = b0 @ u_c  # (n_cells, n_blk)
+                v_emp_all = c_w * np.einsum("ij,ij->i", r_blk_c, r_blk_c)
+                sel = w_tbl.word_code.astype(np.intp)
+                v_emp_s = v_emp_all[sel]
+                v_mod_s = np.maximum(v_model[sel], 0.0)
+                exp_s = exp_sum[sel]
+                ok = (v_emp_s > 0.0) & (v_mod_s > 1e-10) & (exp_s >= float(min_expected_cell))
+                word_z_jk = np.full(sel.size, np.nan, dtype=np.float64)
+                word_p_jk = np.full(sel.size, np.nan, dtype=np.float64)
+                if np.any(ok):
+                    word_z_jk[ok] = r_words[sel][ok] / np.sqrt(v_emp_s[ok])
+                    word_p_jk[ok] = _t_two_sided_p(word_z_jk[ok], df=df_t_out)
+
+    return StratifiedCMHResult(
+        word_table=w_tbl,
+        mask_result=MaskTestResult(
+            mask=mask,
+            g2=q_cmh,
+            df=df_cmh,
+            p_value=p_mask,
+            rs_scale=float(rs_scale),
+            df_eff=float(df_eff),
+            ipf=None,
+        ),
+        word_z_jk=word_z_jk,
+        word_p_jk=word_p_jk,
+        df_t=df_t_out,
+        nu_rs=nu_out,
+        z_blocks_centered=z_blocks_c_out,
+        n_strata_used=n_used,
+        n_strata_dropped_sparse=n_dropped,
+        obs_sum=obs_sum,
+        exp_sum=exp_sum,
+        u_cmh=u_cmh,
+        sigma_cmh=sigma_cmh,
+    )
 
 
 def stratified_cmh_scan(
@@ -660,299 +1051,56 @@ def stratified_cmh_scan(
     prior_mode: Literal["E2", "E3"] = "E2",
     pseudocount: float = 0.5,
     min_stratum_windows: int = 32,
+    min_expected_cell: float = 0.0,
     mask_idx: int = 0,
 ) -> WordScanTable:
-    """Run a composition-stratified Cochran–Mantel–Haenszel (CMH) score scan.
-
-    Uses ``corpus.strata`` when present and ``use_existing_strata=True``;
-    otherwise automatically chunks sequences longer than ``gc_window_bp``
-    (default ``5_000`` bp, ``P3-M1``) before assigning equal-width GC bins on
-    ``[q_01, q_99]``. For ``prior_mode="E3"`` under ``strand_mode="both"``,
-    uses the strand-mixture-aware prior (``P3-M2``).
-    """
-    if isinstance(n_strata, bool) or not isinstance(n_strata, (int, np.integer)) or n_strata < 1:
-        raise ValueError(f"n_strata must be an integer >= 1, got {n_strata!r}")
-    if prior_mode not in ("E2", "E3"):
-        raise ValueError(f"prior_mode must be 'E2' or 'E3', got {prior_mode!r}")
-    if pseudocount < 0.0 or not math.isfinite(pseudocount):
-        raise ValueError(f"pseudocount must be finite and >= 0, got {pseudocount}")
-    if (
-        isinstance(min_stratum_windows, bool)
-        or not isinstance(min_stratum_windows, (int, np.integer))
-        or min_stratum_windows < 1
-    ):
-        raise ValueError(
-            f"min_stratum_windows must be an integer >= 1, got {min_stratum_windows!r}"
-        )
-
-    n_strata_i = int(n_strata)
-    r = mask.order
-    n_cells = ALPHABET_SIZE ** r
-    is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
-    rc_perm = build_rc_word_perm(r).astype(np.intp)
-
-    # Partition corpus into sub-corpora by stratum.
-    strata_corpora: list[Corpus] = []
-    if use_existing_strata and corpus.strata is not None:
-        unique_strata = np.unique(corpus.strata)
-        for s_val in unique_strata:
-            idx = np.flatnonzero(corpus.strata == s_val)
-            strata_corpora.append(_subset_corpus_by_seq_indices(corpus, idx))
-    elif n_strata_i == 1:
-        strata_corpora.append(corpus)
-    else:
-        if gc_window_bp is not None and int(gc_window_bp) >= 1:
-            work_corpus = _chunk_corpus_to_window(corpus, int(gc_window_bp), mask.span)
-        elif corpus.n_seqs < n_strata_i:
-            work_corpus = _chunk_corpus_for_gc(corpus, n_strata_i, mask.span)
-        else:
-            work_corpus = corpus
-        if work_corpus.n_seqs > 0:
-            gc_vals = _sequence_gc_fractions(work_corpus)
-            bin_ids = _equal_width_gc_bins(gc_vals, n_strata_i)
-            for b_id in np.unique(bin_ids):
-                idx = np.flatnonzero(bin_ids == b_id)
-                strata_corpora.append(_subset_corpus_by_seq_indices(work_corpus, idx))
-
-    obs_sum = np.zeros(n_cells, dtype=np.float64)
-    exp_sum = np.zeros(n_cells, dtype=np.float64)
-    resid_sum = np.zeros(n_cells, dtype=np.float64)
-    var_sum = np.zeros(n_cells, dtype=np.float64)
-
-    m_ord = priors.markov_order_for_mask(mask) if prior_mode == "E3" else 0
-
-    for sub_corpus in strata_corpora:
-        tbl_g = counting.count_mask(sub_corpus, mask)
-        if tbl_g.n_windows < int(min_stratum_windows):
-            continue
-
-        if prior_mode == "E3" and m_ord >= 1:
-            sub_single = (
-                sub_corpus
-                if sub_corpus.strand_mode == "single"
-                else Corpus(
-                    concat_bases=sub_corpus.concat_bases,
-                    offsets=sub_corpus.offsets,
-                    seq_ids=sub_corpus.seq_ids,
-                    strand_mode="single",
-                )
-            )
-            kmer_g_single = counting.count_contiguous_kmers(sub_single, m_ord + 1)
-            q_g: np.ndarray | None = priors.markov_mixture_prior_for_mask(
-                mask,
-                kmer_g_single,
-                pseudocount=pseudocount,
-                strand_mode=corpus.strand_mode,
-            )
-        else:
-            q_g = None
-
-        ipf_g = ipf.ipf(
-            tbl_g.counts,
-            prior=q_g,
-            compute_diagnostics=False,
-            return_log_potentials=False,
-        )
-        total_g = float(tbl_g.n_windows)
-        zero_tol_g = (
-            1e-11 * total_g / n_cells if (ipf_g.has_boundary_zeros and total_g > 0.0) else 0.0
-        )
-        fisher_g = stats.build_null_space_fisher(
-            ipf_g.expected,
-            is_palindromic_both_strand=is_pal_both,
-            rc_word_perm=rc_perm,
-            zero_tol=zero_tol_g,
-        )
-
-        obs_g = np.asarray(tbl_g.counts, dtype=np.float64).ravel()
-        exp_g = np.asarray(ipf_g.expected, dtype=np.float64).ravel()
-        obs_sum += obs_g
-        exp_sum += exp_g
-        resid_sum += np.where(fisher_g.active_mask, obs_g - exp_g, 0.0)
-        var_sum += fisher_g.diag_var
-
-    return _build_word_scan_table_from_cmh(
+    """Thin wrapper around :func:`stratified_cmh_core` for GC-stratified word CMH."""
+    res = stratified_cmh_core(
+        corpus,
         mask,
-        corpus.strand_mode,
-        obs_sum,
-        exp_sum,
-        resid_sum,
-        var_sum,
+        mode="gc_cmh",
+        n_strata=n_strata,
+        gc_window_bp=gc_window_bp,
+        use_existing_strata=use_existing_strata,
+        prior_mode=prior_mode,
+        pseudocount=pseudocount,
+        min_stratum_count=min_stratum_windows,
+        min_expected_cell=min_expected_cell,
         mask_idx=mask_idx,
-        test_kind=f"CMH_{prior_mode}",
+        compute_blocks=False,
     )
+    return res.word_table
 
 
-# ---------------------------------------------------------------------------
-# 5. E4 Gap-Stratified CMH Scan
-# ---------------------------------------------------------------------------
 def e4_gap_stratified_scan(
     corpus: Corpus,
     mask: Mask,
     *,
     e4_max_span: int = 8,
     min_stratum_count: int = 16,
+    min_expected_cell: float = 0.0,
     gc_strata_n: int | None = None,
     gc_window_bp: int | None = 5_000,
     mask_idx: int = 0,
 ) -> WordScanTable:
-    """Run an ``E4`` gap-stratified CMH scan from one contiguous ``span``-mer table.
-
-    Raises ``ValueError`` if ``mask.span > e4_max_span`` (preventing ``4**span``
-    OOM). Counts one span-wide ``N``-free contiguous ``mask.span``-mer tensor via
-    ``counting.count_contiguous_kmers``, reshapes to ``(4**gaps, 4, ..., 4)``,
-    fits all strata with total count ``>= min_stratum_count`` via ``ipf.ipf_batch``,
-    and combines scores via CMH (including exact conjugate gap-pair covariance
-    under palindromic double-strand counting).
-
-    When ``gc_strata_n`` is an integer ``>= 2`` (or ``corpus.strata`` is set),
-    performs **GC × gap** stratified CMH combining across both GC strata and
-    gap contexts (``P3-M6``).
-    """
-    if (
-        isinstance(e4_max_span, bool)
-        or not isinstance(e4_max_span, (int, np.integer))
-        or e4_max_span < 2
-    ):
-        raise ValueError(f"e4_max_span must be an integer >= 2, got {e4_max_span!r}")
-    if (
-        isinstance(min_stratum_count, bool)
-        or not isinstance(min_stratum_count, (int, np.integer))
-        or min_stratum_count < 1
-    ):
-        raise ValueError(
-            f"min_stratum_count must be an integer >= 1, got {min_stratum_count!r}"
-        )
-    if mask.span > int(e4_max_span):
-        raise ValueError(
-            f"mask.span={mask.span} exceeds e4_max_span={int(e4_max_span)}; "
-            "use E3 Markov prior for larger spans to avoid 4^span memory blowup"
-        )
-
-    r = mask.order
-    g = mask.gaps
-    n_cells = ALPHABET_SIZE ** r
-    is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
-    rc_perm = build_rc_word_perm(r).astype(np.intp)
-
-    # Build GC sub-corpora when gc_strata_n is requested (P3-M6 composability).
-    if gc_strata_n is not None and int(gc_strata_n) >= 2:
-        if corpus.strata is not None:
-            gc_subs = [
-                _subset_corpus_by_seq_indices(corpus, np.flatnonzero(corpus.strata == s_val))
-                for s_val in np.unique(corpus.strata)
-            ]
-        else:
-            w_corp = (
-                _chunk_corpus_to_window(corpus, int(gc_window_bp), mask.span)
-                if (gc_window_bp is not None and int(gc_window_bp) >= 1)
-                else corpus
-            )
-            if w_corp.n_seqs > 0:
-                gc_vals = _sequence_gc_fractions(w_corp)
-                bin_ids = _equal_width_gc_bins(gc_vals, int(gc_strata_n))
-                gc_subs = [
-                    _subset_corpus_by_seq_indices(w_corp, np.flatnonzero(bin_ids == b_id))
-                    for b_id in np.unique(bin_ids)
-                ]
-            else:
-                gc_subs = []
-    else:
-        gc_subs = [corpus]
-
-    obs_sum = np.zeros(n_cells, dtype=np.float64)
-    exp_sum = np.zeros(n_cells, dtype=np.float64)
-    resid_sum = np.zeros(n_cells, dtype=np.float64)
-    var_sum = np.zeros(n_cells, dtype=np.float64)
-
-    for sub_c in gc_subs:
-        span_counts = counting.count_contiguous_kmers(sub_c, mask.span)
-        if g == 0:
-            strat_counts = span_counts.reshape((1,) + (ALPHABET_SIZE,) * r)
-        else:
-            mask_axes = mask.positions
-            pos_set = set(mask_axes)
-            gap_axes = tuple(ax for ax in range(mask.span) if ax not in pos_set)
-            strat_counts = np.ascontiguousarray(
-                np.transpose(span_counts, gap_axes + mask_axes).reshape(
-                    (ALPHABET_SIZE ** g,) + (ALPHABET_SIZE,) * r
-                )
-            )
-
-        n_strata_total = strat_counts.shape[0]
-        totals = strat_counts.reshape(n_strata_total, n_cells).sum(axis=1)
-
-        if is_pal_both and g > 0:
-            rc_gap_perm = build_rc_word_perm(g).astype(np.intp)
-            keep_mask = (totals >= int(min_stratum_count)) & (
-                np.arange(n_strata_total, dtype=np.intp) <= rc_gap_perm
-            )
-        else:
-            rc_gap_perm = np.arange(n_strata_total, dtype=np.intp)
-            keep_mask = totals >= int(min_stratum_count)
-
-        kept_idx = np.flatnonzero(keep_mask)
-        if kept_idx.size == 0:
-            continue
-
-        batch_counts = strat_counts[kept_idx].astype(np.float64, copy=False)
-        exp_batch, _, _, _ = ipf.ipf_batch(batch_counts)
-
-        for local_i, gamma in enumerate(kept_idx.tolist()):
-            obs_i = batch_counts[local_i].ravel()
-            exp_i = exp_batch[local_i].ravel()
-            tot_i = float(obs_i.sum())
-            zero_tol_i = 1e-11 * tot_i / n_cells if tot_i > 0.0 else 0.0
-
-            if is_pal_both and g > 0 and int(rc_gap_perm[gamma]) != gamma:
-                fisher_i = stats.build_null_space_fisher(
-                    exp_batch[local_i],
-                    is_palindromic_both_strand=False,
-                    zero_tol=zero_tol_i,
-                )
-                r_i = np.where(fisher_i.active_mask, obs_i - exp_i, 0.0)
-                obs_sum += obs_i + obs_i[rc_perm]
-                exp_sum += exp_i + exp_i[rc_perm]
-                resid_sum += r_i + r_i[rc_perm]
-
-                if fisher_i.effective_df > 0 and np.any(fisher_i.active_mask):
-                    z_pos = la.solve_triangular(
-                        fisher_i.chol_inv_fisher,
-                        fisher_i.eff_basis.T,
-                        lower=True,
-                        check_finite=False,
-                    )
-                    z_full = np.zeros((fisher_i.effective_df, n_cells), dtype=np.float64)
-                    z_full[:, fisher_i.active_mask] = z_pos
-                    z_pair = z_full + z_full[:, rc_perm]
-                    var_sum += np.einsum("ij,ij->j", z_pair, z_pair)
-            else:
-                fisher_i = stats.build_null_space_fisher(
-                    exp_batch[local_i],
-                    is_palindromic_both_strand=is_pal_both,
-                    rc_word_perm=rc_perm if is_pal_both else None,
-                    zero_tol=zero_tol_i,
-                )
-                obs_sum += obs_i
-                exp_sum += exp_i
-                resid_sum += np.where(fisher_i.active_mask, obs_i - exp_i, 0.0)
-                var_sum += fisher_i.diag_var
-
-    return _build_word_scan_table_from_cmh(
+    """Thin wrapper around :func:`stratified_cmh_core` for E4 / GC x gap word CMH."""
+    use_gc = gc_strata_n is not None and int(gc_strata_n) >= 2
+    res = stratified_cmh_core(
+        corpus,
         mask,
-        corpus.strand_mode,
-        obs_sum,
-        exp_sum,
-        resid_sum,
-        var_sum,
+        mode="e4_gc_cmh" if use_gc else "e4",
+        n_strata=int(gc_strata_n) if use_gc else 1,
+        gc_window_bp=gc_window_bp,
+        use_existing_strata=True,
+        e4_max_span=e4_max_span,
+        min_stratum_count=min_stratum_count,
+        min_expected_cell=min_expected_cell,
         mask_idx=mask_idx,
-        test_kind="E4_GC_CMH" if (gc_strata_n is not None and int(gc_strata_n) >= 2) else "E4_CMH",
+        compute_blocks=False,
     )
+    return res.word_table
 
 
-# ---------------------------------------------------------------------------
-# 5b. Stratified Omnibus Mantel-Haenszel Null-Space Quadratic Form (Q_CMH)
-# ---------------------------------------------------------------------------
 def stratified_q_cmh(
     corpus: Corpus,
     mask: Mask,
@@ -964,274 +1112,33 @@ def stratified_q_cmh(
     prior_pseudocount: float = 0.5,
     e4_max_span: int = 8,
     min_stratum_count: int = 16,
+    min_expected_cell: float = 0.0,
+    blank_mask: np.ndarray | None = None,
     block_size: int | None = None,
     max_blocks: int = 256,
-    min_nu_second_order: float = 10.0,
     tol: float = 1e-10,
     max_iter: int = 2000,
 ) -> MaskTestResult:
-    """Compute stratified omnibus ``Q_CMH = u_CMH^T Sigma_CMH^+ u_CMH`` (Proposal v0.2 [Q2]).
-
-    Combines mean-zero stratum score vectors ``u_g = B_0^T (n^(g) - m^(g))`` on the
-    fixed global canonical basis ``B_0`` (``V_+`` of dimension ``d_+(r)`` on
-    palindromic double-strand masks, ``C^{otimes r}`` otherwise) BEFORE squaring,
-    avoiding the ``G * d`` df inflation of summing stratum-level ``G^2_g`` tests.
-
-    Optionally applies 2nd-order Wishart-safe Rao-Scott scaling across genomic
-    macro-blocks when ``block_size`` is provided (solving ``P3-M6`` composability).
-    """
-    if mode not in ("gc_cmh", "e4", "e4_gc_cmh"):
-        raise ValueError(f"mode must be 'gc_cmh', 'e4', or 'e4_gc_cmh'; got {mode!r}")
-    if explainer not in ("E2", "E3"):
-        raise ValueError(f"explainer must be 'E2' or 'E3'; got {explainer!r}")
-    if mode in ("e4", "e4_gc_cmh") and mask.span > int(e4_max_span):
-        raise ValueError(
-            f"mask.span={mask.span} exceeds e4_max_span={int(e4_max_span)} in stratified_q_cmh"
-        )
-
-    r = mask.order
-    g = mask.gaps
-    n_cells = ALPHABET_SIZE ** r
-    is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
-    rc_perm = build_rc_word_perm(r).astype(np.intp)
-
-    if is_pal_both:
-        b0 = np.asarray(
-            stats._cached_default_symmetric_basis((ALPHABET_SIZE,) * r), dtype=np.float64
-        )
-    else:
-        b0 = np.asarray(stats.contrast_basis(r), dtype=np.float64)
-    d0 = int(b0.shape[1])
-
-    def _build_gc_subcorpora(src_corpus: Corpus) -> list[Corpus]:
-        if mode == "e4":
-            return [src_corpus]
-        if src_corpus.strata is not None:
-            return [
-                _subset_corpus_by_seq_indices(src_corpus, np.flatnonzero(src_corpus.strata == sv))
-                for sv in np.unique(src_corpus.strata)
-            ]
-        w_corp = (
-            _chunk_corpus_to_window(src_corpus, int(gc_window_bp), mask.span)
-            if (gc_window_bp is not None and int(gc_window_bp) >= 1)
-            else src_corpus
-        )
-        if w_corp.n_seqs == 0:
-            return []
-        gc_vals = _sequence_gc_fractions(w_corp)
-        bin_ids = _equal_width_gc_bins(gc_vals, int(n_strata))
-        return [
-            _subset_corpus_by_seq_indices(w_corp, np.flatnonzero(bin_ids == bid))
-            for bid in np.unique(bin_ids)
-        ]
-
-    # Pre-fit strata once; optionally keep (stratum_key, exp, active_mask) for block RS.
-    u_cmh = np.zeros(d0, dtype=np.float64)
-    sigma_cmh = np.zeros((d0, d0), dtype=np.float64)
-    gc_subs = _build_gc_subcorpora(corpus)
-
-    # Track per-GC-stratum expecteds/masks/fisher if block-level RS is requested.
-    saved_gc_fits: list[tuple[int, np.ndarray, np.ndarray, NullSpaceFisher]] = []
-    kappa_pal = 2.0 if is_pal_both else 1.0
-
-    if mode == "gc_cmh":
-        k_markov = min(r - 1, mask.span - 2)
-        for s_idx, sub_c in enumerate(gc_subs):
-            tbl_s = counting.count_mask(sub_c, mask)
-            tot_s = float(np.sum(tbl_s.counts))
-            if tot_s < float(min_stratum_count):
-                continue
-            prior_s: np.ndarray | None = None
-            if explainer == "E3" and k_markov >= 1:
-                if sub_c.strand_mode == "both":
-                    sub_single = Corpus(
-                        concat_bases=sub_c.concat_bases,
-                        offsets=sub_c.offsets,
-                        seq_ids=sub_c.seq_ids,
-                        strand_mode="single",
-                    )
-                    kc = counting.count_contiguous_kmers(sub_single, k_markov + 1)
-                    prior_s = priors.markov_mixture_prior_for_mask(
-                        mask, kc, pseudocount=prior_pseudocount
-                    )
-                else:
-                    kc = counting.count_contiguous_kmers(sub_c, k_markov + 1)
-                    prior_s = priors.markov_prior_for_mask(
-                        mask, kc, pseudocount=prior_pseudocount, strand_mode=sub_c.strand_mode
-                    )
-            ipf_s = ipf.ipf(tbl_s.counts, prior=prior_s, tol=tol, max_iter=max_iter)
-            zero_tol_s = (
-                1e-11 * tot_s / n_cells if (ipf_s.has_boundary_zeros and tot_s > 0.0) else 0.0
-            )
-            fisher_s = stats.build_null_space_fisher(
-                ipf_s.expected,
-                is_palindromic_both_strand=is_pal_both,
-                rc_word_perm=rc_perm if is_pal_both else None,
-                zero_tol=zero_tol_s,
-            )
-            if fisher_s.effective_df <= 0 or not np.any(fisher_s.active_mask):
-                continue
-            obs_f = np.asarray(tbl_s.counts, dtype=np.float64).ravel()
-            exp_f = np.asarray(ipf_s.expected, dtype=np.float64).ravel()
-            act = fisher_s.active_mask
-            r_s = obs_f[act] - exp_f[act]
-            u_cmh += b0[act].T @ r_s
-            p_s = la.solve_triangular(
-                fisher_s.chol_inv_fisher,
-                fisher_s.eff_basis.T @ b0[act],
-                lower=True,
-                check_finite=False,
-            )
-            sigma_cmh += kappa_pal * (p_s.T @ p_s)
-            if block_size is not None:
-                saved_gc_fits.append((s_idx, exp_f, act, fisher_s))
-    else:
-        rc_gap_perm = build_rc_word_perm(g).astype(np.intp) if (is_pal_both and g > 0) else None
-        for sub_c in gc_subs:
-            span_counts = counting.count_contiguous_kmers(sub_c, mask.span)
-            if g == 0:
-                strat_counts = span_counts.reshape((1,) + (ALPHABET_SIZE,) * r)
-            else:
-                mask_axes = mask.positions
-                pos_set = set(mask_axes)
-                gap_axes = tuple(ax for ax in range(mask.span) if ax not in pos_set)
-                strat_counts = np.ascontiguousarray(
-                    np.transpose(span_counts, gap_axes + mask_axes).reshape(
-                        (ALPHABET_SIZE ** g,) + (ALPHABET_SIZE,) * r
-                    )
-                )
-            n_st = strat_counts.shape[0]
-            totals = strat_counts.reshape(n_st, n_cells).sum(axis=1)
-            if is_pal_both and g > 0 and rc_gap_perm is not None:
-                keep_mask = (totals >= int(min_stratum_count)) & (
-                    np.arange(n_st, dtype=np.intp) <= rc_gap_perm
-                )
-            else:
-                keep_mask = totals >= int(min_stratum_count)
-            kept_idx = np.flatnonzero(keep_mask)
-            if kept_idx.size == 0:
-                continue
-            batch_counts = strat_counts[kept_idx].astype(np.float64, copy=False)
-            exp_batch, _, _, _ = ipf.ipf_batch(batch_counts, tol=tol, max_iter=max_iter)
-            for local_i, gamma in enumerate(kept_idx.tolist()):
-                obs_i = batch_counts[local_i].ravel()
-                exp_i = exp_batch[local_i].ravel()
-                tot_i = float(obs_i.sum())
-                zero_tol_i = 1e-11 * tot_i / n_cells if tot_i > 0.0 else 0.0
-                is_pair = bool(
-                    is_pal_both and g > 0 and rc_gap_perm is not None and int(rc_gap_perm[gamma]) != gamma
-                )
-                fisher_i = stats.build_null_space_fisher(
-                    exp_batch[local_i],
-                    is_palindromic_both_strand=False if is_pair else is_pal_both,
-                    rc_word_perm=None if is_pair else (rc_perm if is_pal_both else None),
-                    zero_tol=zero_tol_i,
-                )
-                if fisher_i.effective_df <= 0 or not np.any(fisher_i.active_mask):
-                    continue
-                act = fisher_i.active_mask
-                r_i = obs_i[act] - exp_i[act]
-                if is_pair:
-                    # B_0 is in V_+, so B_0[rc(x)] == B_0[x] => factor 2 on paired residuals.
-                    b_sym_act = b0[act] + b0[rc_perm[act]]
-                    u_cmh += b_sym_act.T @ r_i
-                    p_i = la.solve_triangular(
-                        fisher_i.chol_inv_fisher,
-                        fisher_i.eff_basis.T @ b_sym_act,
-                        lower=True,
-                        check_finite=False,
-                    )
-                    sigma_cmh += p_i.T @ p_i
-                else:
-                    u_cmh += b0[act].T @ r_i
-                    p_i = la.solve_triangular(
-                        fisher_i.chol_inv_fisher,
-                        fisher_i.eff_basis.T @ b0[act],
-                        lower=True,
-                        check_finite=False,
-                    )
-                    sigma_cmh += kappa_pal * (p_i.T @ p_i)
-
-    evals, evecs = la.eigh(0.5 * (sigma_cmh + sigma_cmh.T))
-    max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
-    if max_ev <= 0.0:
-        return MaskTestResult(
-            mask=mask, g2=0.0, df=0, p_value=1.0, rs_scale=1.0, df_eff=0.0, ipf=None
-        )
-    keep = evals > 1e-10 * max(1.0, max_ev)
-    evals_k = evals[keep]
-    evecs_k = evecs[:, keep]
-    df_cmh = int(evals_k.size)
-    proj = evecs_k.T @ u_cmh
-    q_cmh = float(np.sum((proj * proj) / evals_k))
-    rs_scale = 1.0
-    df_eff = float(df_cmh)
-
-    # Optional macro-block Wishart-safe Rao-Scott scaling for gc_cmh mode.
-    if block_size is not None and mode == "gc_cmh" and saved_gc_fits:
-        # Build per-stratum margin-projected centered block scores, then combine
-        # covariance matrices with per-stratum B_s / (B_s - 1) scaling.
-        inv_sqrt_ev = 1.0 / np.sqrt(evals_k)
-        m_mat = np.zeros((df_cmh, df_cmh), dtype=np.float64)
-        eff_nu_terms: list[float] = []
-        used_any = False
-        for s_idx, exp_f, act, fisher_s in saved_gc_fits:
-            sub_c = gc_subs[s_idx]
-            blk_s = counting.count_mask_blocks(
-                sub_c, mask, block_size=int(block_size), max_blocks=int(max_blocks)
-            )
-            if blk_s.n_blocks < 2:
-                continue
-            bc_2d = blk_s.block_counts.reshape(blk_s.n_blocks, n_cells).astype(np.float64)
-            bw = np.asarray(blk_s.block_windows, dtype=np.float64)
-            bw_sum = float(bw.sum())
-            if bw_sum <= 0.0:
-                continue
-            w_b = bw / bw_sum
-            denom_s = 1.0 - float(np.sum(w_b * w_b))
-            if denom_s <= 0.0:
-                continue
-            c_ws = 1.0 / denom_s
-            # Centered stratum residual projected through within-stratum IPF operator
-            # Sigma_+^(s) W_{+,s}^{-1} = B_+ F_s^{-1} B_+^T W_{+,s}^{-1}.
-            res_b = bc_2d[:, act] - np.outer(w_b, exp_f[act])
-            inv_exp_act = 1.0 / np.maximum(exp_f[act], 1e-300)
-            v_b = fisher_s.eff_basis.T @ (res_b.T * inv_exp_act[:, None])
-            r_proj_b = fisher_s.eff_basis @ la.cho_solve(
-                (fisher_s.chol_inv_fisher, True), v_b, check_finite=False
-            )
-            u_b = b0[act].T @ r_proj_b  # (d0, B_s)
-            z_b = (evecs_k.T @ u_b) * inv_sqrt_ev[:, None]  # (df_cmh, B_s)
-            m_mat += c_ws * (z_b @ z_b.T)
-            eff_nu_terms.append((1.0 / float(np.sum(w_b * w_b))) - 1.0)
-            used_any = True
-        if used_any:
-            nu = float(sum(eff_nu_terms))
-            tr_m = float(np.trace(m_mat))
-            if math.isfinite(tr_m) and tr_m > 0.0:
-                if nu < float(min_nu_second_order) or nu <= 1.0:
-                    rs_scale = tr_m / float(df_cmh)
-                    df_eff = float(df_cmh)
-                else:
-                    tr_m2 = float(np.sum(m_mat * m_mat))
-                    u_fac = (nu * nu) / ((nu - 1.0) * (nu + 2.0))
-                    tr_l2 = max(
-                        u_fac * (tr_m2 - (tr_m * tr_m) / nu),
-                        (tr_m * tr_m) / float(df_cmh),
-                    )
-                    rs_scale = tr_l2 / tr_m
-                    df_eff = (tr_m * tr_m) / tr_l2
-
-    p_val = float(sp_stats.chi2.sf(max(0.0, q_cmh / max(rs_scale, 1e-30)), max(df_eff, 1e-9)))
-    return MaskTestResult(
-        mask=mask,
-        g2=q_cmh,
-        df=df_cmh,
-        p_value=p_val,
-        rs_scale=float(rs_scale),
-        df_eff=float(df_eff),
-        ipf=None,
+    """Thin wrapper around :func:`stratified_cmh_core` returning omnibus ``Q_CMH``."""
+    res = stratified_cmh_core(
+        corpus,
+        mask,
+        mode=mode,
+        n_strata=n_strata,
+        gc_window_bp=gc_window_bp,
+        prior_mode=explainer,
+        pseudocount=prior_pseudocount,
+        e4_max_span=e4_max_span,
+        min_stratum_count=min_stratum_count,
+        min_expected_cell=min_expected_cell,
+        blank_mask=blank_mask,
+        block_size=block_size,
+        max_blocks=max_blocks,
+        tol=tol,
+        max_iter=max_iter,
+        compute_blocks=block_size is not None,
     )
+    return res.mask_result
 
 
 # ---------------------------------------------------------------------------
@@ -1293,10 +1200,12 @@ def minimum_effect_test(
 
 __all__ = [
     "BlockVarianceResult",
+    "StratifiedCMHResult",
     "block_jackknife_variance",
     "e4_gap_stratified_scan",
     "minimum_effect_test",
     "rao_scott_scale_t1",
+    "stratified_cmh_core",
     "stratified_cmh_scan",
     "stratified_q_cmh",
 ]

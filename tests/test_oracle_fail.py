@@ -763,23 +763,15 @@ def test_oracle_fail_s10_gc_mismatch_contrast() -> None:
             labels=labels,
             strata=strata,
         )
-        obs_g2 = max(
-            contrasts.test_contrast_c1_mask(
-                contrasts.build_contrast_table(corpus, m), compute_rungs=False
-            )[0].g2
-            for m in masks_list
+        pr_unstrat = contrasts.permutation_max_t_c1(
+            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=False
         )
-        acc_unstrat = contrasts.permutation_max_t_c1(
-            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=False, stat="g2_mask"
+        pr_strat = contrasts.permutation_max_t_c1(
+            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=True
         )
-        acc_strat = contrasts.permutation_max_t_c1(
-            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=True, stat="g2_mask"
-        )
-        p_unstrat = float(acc_unstrat.empirical_p(np.array([obs_g2]))[0])
-        p_strat = float(acc_strat.empirical_p(np.array([obs_g2]))[0])
-        if p_unstrat < 0.05:
+        if float(np.min(pr_unstrat.mask_p_adj)) < 0.05:
             unstrat_fp += 1
-        if p_strat < 0.05:
+        if float(np.min(pr_strat.mask_p_adj)) < 0.05:
             strat_fp += 1
 
     # ORACLE-FAIL: unstratified permutation rejects the GC-mismatched null almost every time!
@@ -919,10 +911,9 @@ def test_audit_contrasts_k3_full_fibre_and_c2_and_perm_parity() -> None:
     for m_test in (Mask((0, 1, 2)), Mask((0, 1, 3))):
         ct = contrasts.build_contrast_table(c_id, m_test)
         mres_ref, sc_ref = contrasts.test_contrast_c1_mask(ct, t2a_screen_z=1e9, compute_rungs=False)
-        acc_t2b = contrasts.permutation_max_t_c1(c_id, [m_test], n_perm=2, seed=0, stratified=True, stat="t2b")
-        acc_g2 = contrasts.permutation_max_t_c1(c_id, [m_test], n_perm=2, seed=0, stratified=True, stat="g2_mask")
-        assert abs(acc_t2b.max_stats[0] - float(np.sqrt(np.max(sc_ref.g2_contrast)))) < 1e-10
-        assert abs(acc_g2.max_stats[0] - mres_ref.g2) < 1e-10
+        pr_id = contrasts.permutation_max_t_c1(c_id, [m_test], n_perm=2, seed=0, stratified=True, min_expected_cell=0.0)
+        assert abs(float(np.nanmax(pr_id.word_obs_stat[0])) * math.sqrt(float(pr_id.mask_c_bf[0])) - float(np.sqrt(np.max(sc_ref.g2_contrast)))) < 1e-10
+        assert abs(float(pr_id.mask_g2_obs[0]) - mres_ref.g2) < 1e-10
 
 
 def test_audit_calibration_guards_and_pierce_deflation() -> None:

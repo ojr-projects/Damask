@@ -341,28 +341,27 @@ def run_benchmarks(
 
     perm_slice = _stratified_mask_slice(masks_by_order, perm_caps)
     perm_projections: dict[str, dict[str, float]] = {}
+    p_elapsed = 0.0
+    p_proj_561 = 0.0
+    p_per_r: dict[int, float] = {}
+    for r in orders:
+        sel_m = perm_slice[r]
+        t0 = time.perf_counter()
+        _ = contrasts.permutation_max_t_c1(
+            chip,
+            sel_m,
+            n_perm=n_perm,
+            seed=seed,
+            stratified=True,
+            use_cpp=True,
+        )
+        dt_r = time.perf_counter() - t0
+        p_per_r[r] = dt_r / max(len(sel_m), 1)
+        p_elapsed += dt_r
+        p_proj_561 += p_per_r[r] * len(masks_by_order[r])
+    scale_1000 = 1000.0 / float(n_perm)
+    proj_1000 = p_proj_561 * scale_1000
     for stat_kind in ("g2_mask", "t2b"):
-        p_elapsed = 0.0
-        p_proj_561 = 0.0
-        p_per_r: dict[int, float] = {}
-        for r in orders:
-            sel_m = perm_slice[r]
-            t0 = time.perf_counter()
-            _ = contrasts.permutation_max_t_c1(
-                chip,
-                sel_m,
-                n_perm=n_perm,
-                seed=seed,
-                stratified=True,
-                stat=stat_kind,
-                use_cpp=True,
-            )
-            dt_r = time.perf_counter() - t0
-            p_per_r[r] = dt_r / max(len(sel_m), 1)
-            p_elapsed += dt_r
-            p_proj_561 += p_per_r[r] * len(masks_by_order[r])
-        scale_1000 = 1000.0 / float(n_perm)
-        proj_1000 = p_proj_561 * scale_1000
         perm_projections[stat_kind] = {
             "elapsed_slice_s": p_elapsed,
             "proj_561_nperm_s": p_proj_561,
@@ -436,11 +435,8 @@ def _run_parity_probe(quick: bool = False) -> dict[str, Any]:
     dt_c1 = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    acc_g2 = contrasts.permutation_max_t_c1(
-        chip, test_masks[:4], n_perm=n_perm, seed=99, stat="g2_mask", use_cpp=True
-    )
-    acc_t2b = contrasts.permutation_max_t_c1(
-        chip, test_masks[:4], n_perm=n_perm, seed=99, stat="t2b", use_cpp=True
+    perm_res = contrasts.permutation_max_t_c1(
+        chip, test_masks[:4], n_perm=n_perm, seed=99, use_cpp=True
     )
     dt_perm = time.perf_counter() - t0
 
@@ -466,8 +462,8 @@ def _run_parity_probe(quick: bool = False) -> dict[str, Any]:
             "c1_g2_contrast": cscan.g2_contrast.tolist(),
             "c1_rung3_p": cscan.rung3_p.tolist(),
             "c1_joint_delta": cscan.joint_delta_diff.tolist(),
-            "perm_g2": acc_g2.max_stats.tolist(),
-            "perm_t2b": acc_t2b.max_stats.tolist(),
+            "perm_g2": perm_res.mask_max_null.tolist(),
+            "perm_t2b": perm_res.word_max_null.tolist(),
         },
     }
 

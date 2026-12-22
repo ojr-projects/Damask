@@ -568,39 +568,12 @@ def test_07_multi_order_g2_mask_z_pivotality_vs_raw_g2_mask() -> None:
     )
     assert 32.0 <= obs_g2[0] <= 110.0  # Moderate r=2 signal, well below r=5 null mean 243!
 
-    # Oracle-fail: raw unstandardized stat='g2_mask' is swamped by r=5 df=243 null draws!
-    acc_raw = contrasts.permutation_max_t_c1(
-        corpus, joint_masks, n_perm=120, seed=7, stratified=False, stat="g2_mask"
+    # Damask: standardised one-pass U = G^2 / c_BF detects Mask((0, 4)) cleanly!
+    pr = contrasts.permutation_max_t_c1(
+        corpus, joint_masks, n_perm=120, seed=7, stratified=False, min_expected_cell=0.0
     )
-    p_raw = acc_raw.empirical_p(obs_g2)
-    assert float(p_raw[0]) > 0.50
-
-    # Damask: pivotalized stat='g2_mask_z' detects Mask((0, 4)) cleanly!
-    acc_z, perm_mat = contrasts.permutation_max_t_c1(
-        corpus,
-        joint_masks,
-        n_perm=120,
-        seed=7,
-        stratified=False,
-        stat="g2_mask_z",
-        return_perm_matrix=True,
-    )
-    assert perm_mat.shape == (len(joint_masks), 120)
-    dfs = np.array([float(3 ** m.order) for m in joint_masks], dtype=np.float64)
-    obs_z = np.array(
-        [
-            float(
-                contrasts.wilson_hilferty_g2_z(
-                    obs_g2[i], float(np.mean(perm_mat[i])) / dfs[i], dfs[i]
-                )
-            )
-            for i in range(len(joint_masks))
-        ],
-        dtype=np.float64,
-    )
-    p_z = acc_z.empirical_p(obs_z)
-    assert float(p_z[0]) < 0.05
-    assert np.all(p_z[1:] > 0.15)
+    assert float(pr.mask_p_adj[0]) < 0.05
+    assert np.all(pr.mask_p_adj[1:] > 0.15)
 
 
 # ===========================================================================
@@ -1133,20 +1106,10 @@ def test_16_unequal_dispersion_behrens_fisher_flag_and_perm_level() -> None:
         fg_r = [np.tile(rng.integers(0, 4, size=100, dtype=np.uint8), 4) for _ in range(n_fg)]
         bg_r = [rng.integers(0, 4, size=400, dtype=np.uint8) for _ in range(n_bg)]
         c_r = io.corpus_from_sequences(fg_r + bg_r, labels=lbl, strand_mode="single")
-        ctbl_r = contrasts.build_contrast_table(c_r, mask4)
-        t1_r, _ = contrasts.test_contrast_c1_mask(ctbl_r, compute_rungs=False)
-        acc_r, pmat_r = contrasts.permutation_max_t_c1(
-            c_r,
-            [mask4],
-            n_perm=99,
-            seed=1000 + rep,
-            stratified=False,
-            stat="g2_mask_z",
-            return_perm_matrix=True,
+        pr_r = contrasts.permutation_max_t_c1(
+            c_r, [mask4], n_perm=99, seed=1000 + rep, stratified=False
         )
-        c_hat_r = float(np.mean(pmat_r[0])) / 81.0
-        z_obs_r = contrasts.wilson_hilferty_g2_z(np.array([t1_r.g2]), c_hat_r, 81.0)
-        if float(acc_r.empirical_p(z_obs_r)[0]) <= 0.05:
+        if float(pr_r.mask_p_adj[0]) <= 0.05:
             false_pos += 1
 
     # Upper 99% binomial bound for true alpha=0.05 at n=20 is 4/20 = 0.20
