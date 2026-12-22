@@ -1893,12 +1893,631 @@ def e4_gap_stratified_contrast_c1(
     return MaskTestResult(mask=mask, g2=q_cmh, df=df_cmh, p_value=p_val, rs_scale=1.0, df_eff=float(df_cmh), ipf=None)
 
 
+# ---------------------------------------------------------------------------
+# C5 / C9: 1-df Studentized Trend Contrast (Covariates & Ordered Rounds)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class TrendContrastResult:
+    """Output of :func:`permutation_trend_c5` (``C5`` covariate / ``C9`` rounds)."""
+
+    n_perm: int
+    masks: tuple[Mask, ...]
+    word_codes: tuple[np.ndarray, ...]
+    word_obs_t: tuple[np.ndarray, ...]
+    word_p_adj: tuple[np.ndarray, ...]
+    mask_obs_stat: np.ndarray
+    mask_p_marginal: np.ndarray
+    mask_p_adj: np.ndarray
+    mask_excluded_sparse: np.ndarray
+    word_max_null: np.ndarray
+    mask_max_null: np.ndarray
+
+
+def permutation_trend_c5(
+    corpus: Corpus,
+    masks: Sequence[Mask],
+    *,
+    covariates: np.ndarray | Sequence[float] | None = None,
+    n_perm: int = 500,
+    seed: int = 0,
+    stratified: bool = True,
+    auto_gc_strata: bool = False,
+    n_gc_strata: int = 8,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+    use_cpp: bool = True,
+    min_expected_cell: float = 5.0,
+) -> TrendContrastResult:
+    """1-df HC0-studentized trend score permuting ``y`` within strata (``C5`` / ``C9``).
+
+    - Handles continuous per-sequence covariates (``C5``) and ordered rounds
+      (``C9``, pass round numbers as ``y``).
+    - Projects each sequence's counts through each stratum's exact null-space
+      Fisher operator ``G_s = h_s^T B_+^T W_+^{-1}`` onto canonical basis ``B_0``
+      and centres once per stratum.
+    - Word max-T uses HC0 sandwich studentisation
+      ``|r_seq @ y| / sqrt((r_seq**2) @ (y**2))``; mask max-T uses studentised
+      ``Q / tr(V) = ||z_seq @ y||^2 / (||z_seq||^2 @ y**2)``.
+    """
+    if isinstance(n_perm, bool) or not isinstance(n_perm, (int, np.integer)) or int(n_perm) < 1:
+        raise ValueError(f"n_perm must be an integer >= 1, got {n_perm!r}")
+    y_raw = corpus.covariates if covariates is None else covariates
+    if y_raw is None:
+        raise ValueError("permutation_trend_c5 requires covariates or corpus.covariates")
+    y_arr = np.asarray(y_raw, dtype=np.float64).ravel()
+    if y_arr.size != corpus.n_seqs:
+        raise ValueError(f"covariates length {y_arr.size} != corpus.n_seqs {corpus.n_seqs}")
+    if y_arr.size < 2 or not np.all(np.isfinite(y_arr)):
+        raise ValueError("covariates must contain >= 2 finite values")
+    min_exp = float(min_expected_cell)
+    if not math.isfinite(min_exp) or min_exp < 0.0:
+        raise ValueError(f"min_expected_cell must be finite and >= 0, got {min_expected_cell}")
+
+    n_perm_i = int(n_perm)
+    n_seqs = corpus.n_seqs
+    mask_list = list(masks)
+    n_masks = len(mask_list)
+    if n_masks == 0:
+        return TrendContrastResult(
+            n_perm=n_perm_i,
+            masks=(),
+            word_codes=(),
+            word_obs_t=(),
+            word_p_adj=(),
+            mask_obs_stat=np.empty(0, dtype=np.float64),
+            mask_p_marginal=np.empty(0, dtype=np.float64),
+            mask_p_adj=np.empty(0, dtype=np.float64),
+            mask_excluded_sparse=np.empty(0, dtype=bool),
+            word_max_null=np.zeros(n_perm_i, dtype=np.float64),
+            mask_max_null=np.zeros(n_perm_i, dtype=np.float64),
+        )
+
+    eff_strata = corpus.strata
+    if stratified and eff_strata is None and auto_gc_strata:
+        eff_strata = _assign_gc_bins(
+            corpus, n_gc_bins=max(1, min(int(n_gc_strata), max(1, n_seqs // 20)))
+        )
+    if stratified and eff_strata is not None:
+        _, st_arr = np.unique(np.asarray(eff_strata), return_inverse=True)
+    else:
+        st_arr = np.zeros(n_seqs, dtype=np.int32)
+
+    # Pre-draw within-stratum permutations of y once so all masks share exact joint dependence.
+    rng = np.random.default_rng(seed)
+    y_mat = np.zeros((n_seqs, 1 + n_perm_i), dtype=np.float64)
+    stratum_indices: list[np.ndarray] = []
+    any_nonconst = False
+    for sv in np.unique(st_arr).tolist():
+        idx = np.flatnonzero(st_arr == sv)
+        if idx.size < 2:
+            continue
+        ys = y_arr[idx]
+        if float(np.max(ys) - np.min(ys)) <= 0.0:
+            continue
+        any_nonconst = True
+        stratum_indices.append(idx)
+        ym_s = np.empty((idx.size, 1 + n_perm_i), dtype=np.float64)
+        ym_s[:, 0] = ys
+        for p in range(1, 1 + n_perm_i):
+            ym_s[:, p] = rng.permutation(ys)
+        ym_s -= ym_s.mean(axis=0, keepdims=True)
+        y_mat[idx, :] = ym_s
+    if not any_nonconst:
+        raise ValueError("covariates are constant within every stratum")
+
+    y2_mat = y_mat * y_mat
+    word_codes_l: list[np.ndarray] = []
+    word_obs_l: list[np.ndarray] = []
+    word_max_null = np.zeros(n_perm_i, dtype=np.float64)
+    mask_obs_stat = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_z_obs = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_p_marg = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_excl = np.zeros(n_masks, dtype=bool)
+    mask_max_null = np.full(n_perm_i, -np.inf, dtype=np.float64)
+
+    for m_i, mask in enumerate(mask_list):
+        r = mask.order
+        n_words = ALPHABET_SIZE ** r
+        is_pal_both = bool(mask.is_palindromic and corpus.strand_mode == "both")
+        rc_w = build_rc_word_perm(r).astype(np.intp)
+        codes_all = np.arange(n_words, dtype=np.intp)
+        sel = np.flatnonzero(codes_all <= rc_w) if is_pal_both else codes_all
+        word_codes_l.append(sel.astype(np.int32))
+        b0 = np.asarray(
+            stats_mod._cached_default_symmetric_basis((ALPHABET_SIZE,) * r)
+            if is_pal_both
+            else stats_mod.contrast_basis(r),
+            dtype=np.float64,
+        )
+        d0 = int(b0.shape[1])
+
+        so, wc = counting.extract_sparse_seq_windows(corpus, mask, use_cpp=use_cpp)
+        sl = np.diff(so).astype(np.float64)
+        total_win = float(sl.sum())
+        if total_win <= 0.0 or (min_exp > 0.0 and (total_win / float(n_words)) < min_exp):
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+
+        z_seq = np.zeros((d0, n_seqs), dtype=np.float64)
+        exp_sum = np.zeros(n_words, dtype=np.float64)
+        for idx in stratum_indices:
+            ws = sl[idx]
+            wsum = float(ws.sum())
+            if wsum <= 0.0:
+                continue
+            c_blk = np.zeros((n_words, idx.size), dtype=np.float64)
+            for jj, si in enumerate(idx.tolist()):
+                o0 = int(so[si])
+                o1 = int(so[si + 1])
+                if o1 > o0:
+                    c_blk[:, jj] = np.bincount(wc[o0:o1], minlength=n_words)
+            n_s = c_blk.sum(axis=1)
+            m_s = ipf_mod.ipf(
+                n_s.reshape((ALPHABET_SIZE,) * r),
+                tol=tol,
+                max_iter=max_iter,
+                use_cpp=use_cpp,
+                compute_diagnostics=False,
+            )
+            zero_tol_s = 1e-11 * wsum / float(n_words) if m_s.has_boundary_zeros else 0.0
+            f_s = stats_mod.build_null_space_fisher(
+                m_s.expected,
+                is_palindromic_both_strand=is_pal_both,
+                rc_word_perm=rc_w if is_pal_both else None,
+                zero_tol=zero_tol_s,
+            )
+            if f_s.effective_df <= 0 or not np.any(f_s.active_mask):
+                continue
+            act = f_s.active_mask
+            exp_f = np.asarray(m_s.expected, dtype=np.float64).ravel()
+            exp_sum += exp_f
+            exp_a = exp_f[act]
+            b_a = b0[act]
+            h_s = la.cho_solve((f_s.chol_inv_fisher, True), f_s.eff_basis.T @ b_a, check_finite=False)
+            g_act = h_s.T @ (f_s.eff_basis.T * (1.0 / np.maximum(exp_a, 1e-300))[None, :])
+            u_s = g_act @ c_blk[act, :]
+            u_tot = u_s.sum(axis=1)
+            z_seq[:, idx] = u_s - np.outer(u_tot, ws / wsum)
+
+        if float(np.sum(z_seq * z_seq)) <= 0.0:
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+
+        # Word-level HC0-studentized trend score.
+        r_seq = (b0 @ z_seq)[sel, :]
+        num_w = r_seq @ y_mat
+        den2_w = (r_seq * r_seq) @ y2_mat
+        ok_w = (exp_sum[sel] >= min_exp) & (den2_w[:, 0] > 1e-30)
+        t_obs_w = np.full(sel.size, np.nan, dtype=np.float64)
+        if np.any(ok_w):
+            t_w = np.abs(num_w[ok_w, :]) / np.sqrt(np.maximum(den2_w[ok_w, :], 1e-30))
+            t_obs_w[ok_w] = t_w[:, 0]
+            np.maximum(word_max_null, t_w[:, 1:].max(axis=0), out=word_max_null)
+        word_obs_l.append(t_obs_w)
+
+        # Mask-level studentized quadratic form Q / tr(V).
+        u_m = z_seq @ y_mat
+        q_m = np.einsum("ij,ij->j", u_m, u_m)
+        z2_seq = np.einsum("ij,ij->j", z_seq, z_seq)
+        tr_v = z2_seq @ y2_mat
+        t_m = q_m / np.maximum(tr_v, 1e-30)
+        mask_obs_stat[m_i] = float(t_m[0])
+        mask_p_marg[m_i] = (1.0 + float(np.count_nonzero(t_m[1:] >= t_m[0]))) / float(1 + n_perm_i)
+        sd_tm = max(float(np.std(t_m)), 1e-12)
+        z_m = (t_m - float(np.mean(t_m))) / sd_tm
+        mask_z_obs[m_i] = float(z_m[0])
+        np.maximum(mask_max_null, z_m[1:], out=mask_max_null)
+
+    sorted_w = np.sort(word_max_null)
+    word_p_l: list[np.ndarray] = []
+    for w_obs in word_obs_l:
+        is_nan = np.isnan(w_obs)
+        safe = np.where(is_nan, 0.0, w_obs)
+        ge = n_perm_i - np.searchsorted(sorted_w, safe, side="left")
+        word_p_l.append(np.where(is_nan, np.nan, (ge + 1.0) / float(n_perm_i + 1)))
+
+    mask_p_adj = np.full(n_masks, np.nan, dtype=np.float64)
+    valid_m = ~mask_excl & np.isfinite(mask_z_obs)
+    if np.any(valid_m):
+        sorted_m = np.sort(mask_max_null)
+        ge_m = n_perm_i - np.searchsorted(sorted_m, mask_z_obs[valid_m], side="left")
+        mask_p_adj[valid_m] = (ge_m + 1.0) / float(n_perm_i + 1)
+
+    return TrendContrastResult(
+        n_perm=n_perm_i,
+        masks=tuple(mask_list),
+        word_codes=tuple(word_codes_l),
+        word_obs_t=tuple(word_obs_l),
+        word_p_adj=tuple(word_p_l),
+        mask_obs_stat=mask_obs_stat,
+        mask_p_marginal=mask_p_marg,
+        mask_p_adj=mask_p_adj,
+        mask_excluded_sparse=mask_excl,
+        word_max_null=word_max_null,
+        mask_max_null=mask_max_null,
+    )
+
+
+# ---------------------------------------------------------------------------
+# C6 / C7: Unified Within-Sequence Rademacher Influence-Score Contrast
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class WithinSequenceResult:
+    """Output of :func:`within_sequence_bins_c6` and :func:`within_sequence_strand_c7`."""
+
+    mode: Literal["C6_bins", "C7_strand"]
+    n_boot: int
+    masks: tuple[Mask, ...]
+    word_codes: tuple[np.ndarray, ...]
+    word_obs_t: tuple[np.ndarray, ...]
+    word_p_adj: tuple[np.ndarray, ...]
+    mask_g2_obs: np.ndarray
+    mask_p_marginal: np.ndarray
+    mask_p_adj: np.ndarray
+    mask_excluded_sparse: np.ndarray
+    word_max_null: np.ndarray
+    mask_max_null: np.ndarray
+
+
+def _within_sequence_rademacher_core(
+    bin_counts_by_mask: Sequence[np.ndarray],
+    bin_scores: np.ndarray,
+    masks: Sequence[Mask],
+    strand_mode: Literal["single", "both"],
+    *,
+    mode: Literal["C6_bins", "C7_strand"],
+    n_boot: int = 500,
+    seed: int = 0,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+    use_cpp: bool = True,
+    min_expected_cell: float = 5.0,
+) -> WithinSequenceResult:
+    """Exact Rung-3 influence-score studentized Rademacher wild bootstrap core."""
+    if isinstance(n_boot, bool) or not isinstance(n_boot, (int, np.integer)) or int(n_boot) < 1:
+        raise ValueError(f"n_boot must be an integer >= 1, got {n_boot!r}")
+    n_boot_i = int(n_boot)
+    mask_list = list(masks)
+    n_masks = len(mask_list)
+    if n_masks == 0:
+        return WithinSequenceResult(
+            mode=mode,
+            n_boot=n_boot_i,
+            masks=(),
+            word_codes=(),
+            word_obs_t=(),
+            word_p_adj=(),
+            mask_g2_obs=np.empty(0, dtype=np.float64),
+            mask_p_marginal=np.empty(0, dtype=np.float64),
+            mask_p_adj=np.empty(0, dtype=np.float64),
+            mask_excluded_sparse=np.empty(0, dtype=bool),
+            word_max_null=np.zeros(n_boot_i, dtype=np.float64),
+            mask_max_null=np.zeros(n_boot_i, dtype=np.float64),
+        )
+
+    n_units = int(bin_counts_by_mask[0].shape[0])
+    if n_units < 2:
+        raise ValueError(f"Within-sequence test requires >= 2 sequence/block units, got {n_units}")
+    rng = np.random.default_rng(seed)
+    signs = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=(n_units, n_boot_i))
+    y_raw = np.asarray(bin_scores, dtype=np.float64).ravel()
+    min_exp = float(min_expected_cell)
+
+    word_codes_l: list[np.ndarray] = []
+    word_obs_l: list[np.ndarray] = []
+    word_max_null = np.zeros(n_boot_i, dtype=np.float64)
+    mask_g2_obs = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_p_marg = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_z_obs = np.full(n_masks, np.nan, dtype=np.float64)
+    mask_excl = np.zeros(n_masks, dtype=bool)
+    mask_max_null = np.full(n_boot_i, -np.inf, dtype=np.float64)
+
+    for m_i, (mask, bc) in enumerate(zip(mask_list, bin_counts_by_mask)):
+        r = mask.order
+        n_u, m_bins, n_words = bc.shape
+        is_pal_mask = bool(mask.is_palindromic)
+        rc_w = build_rc_word_perm(r).astype(np.intp)
+        codes_all = np.arange(n_words, dtype=np.intp)
+        if mode == "C7_strand" and is_pal_mask:
+            sel = np.flatnonzero(codes_all <= rc_w)
+            is_self_conj = rc_w[sel] == sel
+        else:
+            sel = codes_all
+            is_self_conj = np.zeros(sel.size, dtype=bool)
+        word_codes_l.append(sel.astype(np.int32))
+
+        n_obs = bc.sum(axis=0).T  # (n_words, M)
+        tot_w = float(n_obs.sum())
+        if tot_w <= 0.0 or (min_exp > 0.0 and (tot_w / float(n_words * m_bins)) < min_exp):
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+
+        m0 = ipf_mod.ipf(
+            n_obs.reshape((ALPHABET_SIZE,) * r + (m_bins,)),
+            tol=tol,
+            max_iter=max_iter,
+            use_cpp=use_cpp,
+            compute_diagnostics=False,
+        )
+        zero_tol_m = 1e-11 * tot_w / float(n_words * m_bins) if m0.has_boundary_zeros else 0.0
+        f0 = stats_mod.build_null_space_fisher(m0.expected, zero_tol=zero_tol_m)
+        if f0.effective_df <= 0 or not np.any(f0.active_mask):
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+
+        act = f0.active_mask
+        exp_2d = np.asarray(m0.expected, dtype=np.float64).reshape(n_words, m_bins)
+        exp_a = exp_2d.ravel()[act]
+        b0 = np.asarray(stats_mod.contrast_basis(r), dtype=np.float64)
+        d0 = int(b0.shape[1])
+
+        w_m = n_obs.sum(axis=0)
+        w_m_sum = float(w_m.sum())
+        y_t = y_raw - (float(np.dot(y_raw, w_m)) / w_m_sum if w_m_sum > 0.0 else 0.0)
+        phi_full = (b0[:, None, :] * y_t[None, :, None]).reshape(n_words * m_bins, d0)
+        phi_a = phi_full[act, :]
+
+        h_0 = la.cho_solve((f0.chol_inv_fisher, True), f0.eff_basis.T @ phi_a, check_finite=False)
+        g_act = h_0.T @ (f0.eff_basis.T * (1.0 / np.maximum(exp_a, 1e-300))[None, :])
+        c_flat = np.transpose(bc, (0, 2, 1)).reshape(n_u, n_words * m_bins)
+        u_seq = g_act @ c_flat[:, act].T  # (d0, N_units)
+        u_obs = u_seq.sum(axis=1)
+        sl = c_flat.sum(axis=1)
+        w_s = sl / max(float(sl.sum()), 1e-300)
+        sw2 = float(np.dot(w_s, w_s))
+        if 1.0 - sw2 <= 1e-12:
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+        c_w = 1.0 / (1.0 - sw2)
+        u_c = u_seq - np.outer(u_obs, w_s)
+
+        # Word-level exact re-centered studentized Rademacher wild bootstrap.
+        r_obs = (b0 @ u_obs)[sel]
+        r_c = (b0 @ u_c)[sel, :]
+        r2_sum = np.einsum("ij,ij->i", r_c, r_c)
+        min_bin_exp = exp_2d.min(axis=1)[sel]
+        ok_w = (~is_self_conj) & (min_bin_exp >= min_exp) & (r2_sum > 1e-30)
+        t_obs_w = np.full(sel.size, np.nan, dtype=np.float64)
+        if np.any(ok_w):
+            rc_ok = r_c[ok_w, :]
+            r2_ok = r2_sum[ok_w, None]
+            se_ok = np.sqrt(c_w * r2_ok[:, 0])
+            t_obs_w[ok_w] = np.abs(r_obs[ok_w]) / se_ok
+            r_star = rc_ok @ signs
+            cross = ((rc_ok * w_s[None, :]) @ signs) * r_star
+            v_star = c_w * np.maximum(r2_ok - 2.0 * cross + sw2 * (r_star * r_star), 1e-30)
+            t_star_max = (np.abs(r_star) / np.sqrt(v_star)).max(axis=0)
+            np.maximum(word_max_null, t_star_max, out=word_max_null)
+        word_obs_l.append(t_obs_w)
+
+        # Mask-level studentized Rademacher wild bootstrap with shared signs across masks.
+        p_s = la.solve_triangular(f0.chol_inv_fisher, f0.eff_basis.T @ phi_a, lower=True, check_finite=False)
+        sig_mod = p_s.T @ p_s
+        ev, ec = la.eigh(0.5 * (sig_mod + sig_mod.T))
+        max_ev = float(np.max(ev)) if ev.size > 0 else 0.0
+        kp = ev > _EIG_RANK_TOL * max(1.0, max_ev) if max_ev > 0.0 else np.zeros(ev.size, dtype=bool)
+        if not np.any(kp):
+            mask_excl[m_i] = True
+            continue
+        inv_sev = 1.0 / np.sqrt(ev[kp])
+        z_obs = (ec[:, kp].T @ u_obs) * inv_sev
+        q_obs = float(np.dot(z_obs, z_obs))
+        mask_g2_obs[m_i] = q_obs
+        z_c = (ec[:, kp].T @ u_c) * inv_sev[:, None]
+        tr_raw = float(np.sum(z_c * z_c))
+        tr_k = c_w * tr_raw
+        if tr_k <= 0.0:
+            mask_excl[m_i] = True
+            continue
+        t_obs_m = q_obs / tr_k
+        u_star = z_c @ signs
+        u2 = np.sum(u_star * u_star, axis=0)
+        q_star = c_w * u2
+        cross_m = np.sum(((z_c * w_s[None, :]) @ signs) * u_star, axis=0)
+        tr_k_star = c_w * np.maximum(tr_raw - 2.0 * cross_m + sw2 * u2, 1e-30)
+        t_star_m = q_star / tr_k_star
+        mask_p_marg[m_i] = (1.0 + float(np.count_nonzero(t_star_m >= t_obs_m))) / float(1 + n_boot_i)
+        all_t = np.concatenate([[t_obs_m], t_star_m])
+        sd_t = max(float(np.std(all_t)), 1e-12)
+        z_all_m = (all_t - float(np.mean(all_t))) / sd_t
+        mask_z_obs[m_i] = float(z_all_m[0])
+        np.maximum(mask_max_null, z_all_m[1:], out=mask_max_null)
+
+    sorted_w = np.sort(word_max_null)
+    word_p_l: list[np.ndarray] = []
+    for w_obs in word_obs_l:
+        is_nan = np.isnan(w_obs)
+        safe = np.where(is_nan, 0.0, w_obs)
+        ge = n_boot_i - np.searchsorted(sorted_w, safe, side="left")
+        word_p_l.append(np.where(is_nan, np.nan, (ge + 1.0) / float(n_boot_i + 1)))
+
+    mask_p_adj = np.full(n_masks, np.nan, dtype=np.float64)
+    valid_m = ~mask_excl & np.isfinite(mask_z_obs)
+    if np.any(valid_m):
+        sorted_m = np.sort(mask_max_null)
+        ge_m = n_boot_i - np.searchsorted(sorted_m, mask_z_obs[valid_m], side="left")
+        mask_p_adj[valid_m] = (ge_m + 1.0) / float(n_boot_i + 1)
+
+    return WithinSequenceResult(
+        mode=mode,
+        n_boot=n_boot_i,
+        masks=tuple(mask_list),
+        word_codes=tuple(word_codes_l),
+        word_obs_t=tuple(word_obs_l),
+        word_p_adj=tuple(word_p_l),
+        mask_g2_obs=mask_g2_obs,
+        mask_p_marginal=mask_p_marg,
+        mask_p_adj=mask_p_adj,
+        mask_excluded_sparse=mask_excl,
+        word_max_null=word_max_null,
+        mask_max_null=mask_max_null,
+    )
+
+
+def within_sequence_strand_c7(
+    corpus: Corpus,
+    masks: Sequence[Mask],
+    *,
+    block_size: int | None = 50_000,
+    max_blocks: int = 256,
+    n_boot: int = 500,
+    seed: int = 0,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+    use_cpp: bool = True,
+    min_expected_cell: float = 5.0,
+) -> WithinSequenceResult:
+    """Within-sequence forward vs reverse-complement strand contrast (``C7``).
+
+    Requires ``corpus.strand_mode == 'single'``. Uses sequence/block Rademacher
+    sign flips so within-sequence tandem repeats and strong single-strand G-skew
+    cannot inflate the null.
+    """
+    if corpus.strand_mode != "single":
+        raise ValueError(f"within_sequence_strand_c7 requires strand_mode='single', got {corpus.strand_mode!r}")
+    mask_list = list(masks)
+    if not mask_list:
+        return _within_sequence_rademacher_core((), np.array([-1.0, 1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed)
+
+    work_c = corpus
+    if block_size is not None and int(block_size) >= 1 and corpus.n_seqs < 10 and int(np.max(corpus.lengths)) > int(block_size):
+        b_eff = max(int(block_size), int(corpus.total_bases) // max(1, int(max_blocks)))
+        work_c, _ = corpus.chunk(max(b_eff, max(m.span for m in mask_list)))
+
+    rc_concat = np.where(work_c.concat_bases < ALPHABET_SIZE, (ALPHABET_SIZE - 1) - work_c.concat_bases, work_c.concat_bases).astype(np.uint8)
+    rc_rev = np.empty_like(rc_concat)
+    for i in range(work_c.n_seqs):
+        o0 = int(work_c.offsets[i])
+        o1 = int(work_c.offsets[i + 1])
+        rc_rev[o0:o1] = rc_concat[o0:o1][::-1]
+    rc_corpus = Corpus(
+        concat_bases=rc_rev,
+        offsets=work_c.offsets.copy(),
+        seq_ids=work_c.seq_ids,
+        strand_mode="single",
+    )
+
+    bc_list: list[np.ndarray] = []
+    for mask in mask_list:
+        nw = ALPHABET_SIZE ** mask.order
+        so_f, wc_f = counting.extract_sparse_seq_windows(work_c, mask, use_cpp=use_cpp)
+        so_r, wc_r = counting.extract_sparse_seq_windows(rc_corpus, mask, use_cpp=use_cpp)
+        bc = np.zeros((work_c.n_seqs, 2, nw), dtype=np.float64)
+        for i in range(work_c.n_seqs):
+            f0, f1 = int(so_f[i]), int(so_f[i + 1])
+            if f1 > f0:
+                bc[i, 0, :] = np.bincount(wc_f[f0:f1], minlength=nw)
+            r0, r1 = int(so_r[i]), int(so_r[i + 1])
+            if r1 > r0:
+                bc[i, 1, :] = np.bincount(wc_r[r0:r1], minlength=nw)
+        bc_list.append(bc)
+
+    return _within_sequence_rademacher_core(
+        bc_list,
+        np.array([-1.0, 1.0], dtype=np.float64),
+        mask_list,
+        "single",
+        mode="C7_strand",
+        n_boot=n_boot,
+        seed=seed,
+        tol=tol,
+        max_iter=max_iter,
+        use_cpp=use_cpp,
+        min_expected_cell=min_expected_cell,
+    )
+
+
+def within_sequence_bins_c6(
+    corpus: Corpus,
+    masks: Sequence[Mask],
+    *,
+    n_bins: int = 4,
+    bin_scores: Sequence[float] | np.ndarray | None = None,
+    n_boot: int = 500,
+    seed: int = 0,
+    tol: float = 1e-10,
+    max_iter: int = 2000,
+    use_cpp: bool = True,
+    min_expected_cell: float = 5.0,
+) -> WithinSequenceResult:
+    """Within-sequence ordered position-bin trend contrast (``C6``).
+
+    Bins window start positions inside each sequence into ``n_bins >= 2`` equal
+    relative bins and applies exact Rung-3 influence-score studentized
+    Rademacher wild bootstrap across sequence units.
+    """
+    if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 2:
+        raise ValueError(f"n_bins must be an integer >= 2, got {n_bins!r}")
+    m_bins = int(n_bins)
+    scores = (
+        np.arange(m_bins, dtype=np.float64)
+        if bin_scores is None
+        else np.asarray(bin_scores, dtype=np.float64).ravel()
+    )
+    if scores.size != m_bins or not np.all(np.isfinite(scores)):
+        raise ValueError(f"bin_scores must have length {m_bins} with finite values")
+    if float(np.max(scores) - np.min(scores)) <= 0.0:
+        raise ValueError("bin_scores must not be constant")
+
+    mask_list = list(masks)
+    if not mask_list:
+        return _within_sequence_rademacher_core((), scores, (), corpus.strand_mode, mode="C6_bins", n_boot=n_boot, seed=seed)
+
+    bc_list: list[np.ndarray] = []
+    for mask in mask_list:
+        r = mask.order
+        sp = mask.span
+        nw = ALPHABET_SIZE ** r
+        pos_arr = np.asarray(mask.positions, dtype=np.int64)
+        shifts = np.arange(r - 1, -1, -1, dtype=np.int64) * 2
+        bc = np.zeros((corpus.n_seqs, m_bins, nw), dtype=np.float64)
+        for i in range(corpus.n_seqs):
+            seq = corpus.seq_view(i)
+            n_w = int(seq.size) - sp + 1
+            if n_w <= 0:
+                continue
+            win_idx = np.arange(n_w, dtype=np.int64)[:, None] + pos_arr[None, :]
+            vals = seq[win_idx].astype(np.int64)
+            valid = np.all(vals < ALPHABET_SIZE, axis=1)
+            if not np.any(valid):
+                continue
+            codes = np.sum(vals[valid] << shifts[None, :], axis=1)
+            starts = np.flatnonzero(valid)
+            bins = np.minimum(m_bins - 1, (starts * m_bins) // n_w)
+            np.add.at(bc[i], (bins, codes), 1.0)
+        bc_list.append(bc)
+
+    return _within_sequence_rademacher_core(
+        bc_list,
+        scores,
+        mask_list,
+        corpus.strand_mode,
+        mode="C6_bins",
+        n_boot=n_boot,
+        seed=seed,
+        tol=tol,
+        max_iter=max_iter,
+        use_cpp=use_cpp,
+        min_expected_cell=min_expected_cell,
+    )
+
+
 __all__ = [
     "PermutationContrastResult",
+    "TrendContrastResult",
+    "WithinSequenceResult",
     "build_contrast_table",
     "e4_gap_stratified_contrast_c1",
     "peel_contrast_mask_curve",
     "permutation_max_t_c1",
+    "permutation_trend_c5",
     "test_contrast_c1_exact_fibre",
     "test_contrast_c1_mask",
+    "within_sequence_bins_c6",
+    "within_sequence_strand_c7",
 ]

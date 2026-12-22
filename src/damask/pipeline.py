@@ -1677,6 +1677,79 @@ def explore(
     )
 
 
+def scan_trend(
+    corpus: Corpus,
+    config: ScanConfig | None = None,
+    *,
+    masks: Sequence[Mask] | None = None,
+    covariates: np.ndarray | Sequence[float] | None = None,
+    n_perm: int = 500,
+    stratified: bool = True,
+    n_strata: int = 8,
+    min_expected_cell: float | None = None,
+) -> contrasts.TrendContrastResult:
+    """Calibrated 1-df trend contrast scan for continuous covariates (``C5``) or rounds (``C9``)."""
+    cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
+    work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
+    resolved_masks = _resolve_masks(cfg, masks)
+    return contrasts.permutation_trend_c5(
+        work_corpus,
+        resolved_masks,
+        covariates=covariates,
+        n_perm=n_perm,
+        seed=cfg.seed,
+        stratified=stratified,
+        auto_gc_strata=stratified,
+        n_gc_strata=n_strata,
+        tol=cfg.ipf_tol,
+        max_iter=cfg.ipf_max_iter,
+        min_expected_cell=cfg.min_expected_cell if min_expected_cell is None else min_expected_cell,
+    )
+
+
+def scan_within_sequence(
+    corpus: Corpus,
+    config: ScanConfig | None = None,
+    *,
+    masks: Sequence[Mask] | None = None,
+    mode: Literal["C6_bins", "C7_strand"] = "C7_strand",
+    n_bins: int = 4,
+    bin_scores: Sequence[float] | np.ndarray | None = None,
+    n_boot: int = 500,
+    min_expected_cell: float | None = None,
+) -> contrasts.WithinSequenceResult:
+    """Calibrated within-sequence contrast scan for position bins (``C6``) or strand (``C7``)."""
+    cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
+    work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
+    resolved_masks = _resolve_masks(cfg, masks)
+    me = cfg.min_expected_cell if min_expected_cell is None else min_expected_cell
+    if mode == "C7_strand":
+        return contrasts.within_sequence_strand_c7(
+            work_corpus,
+            resolved_masks,
+            block_size=cfg.block_size,
+            max_blocks=cfg.max_blocks,
+            n_boot=n_boot,
+            seed=cfg.seed,
+            tol=cfg.ipf_tol,
+            max_iter=cfg.ipf_max_iter,
+            min_expected_cell=me,
+        )
+    if mode == "C6_bins":
+        return contrasts.within_sequence_bins_c6(
+            work_corpus,
+            resolved_masks,
+            n_bins=n_bins,
+            bin_scores=bin_scores,
+            n_boot=n_boot,
+            seed=cfg.seed,
+            tol=cfg.ipf_tol,
+            max_iter=cfg.ipf_max_iter,
+            min_expected_cell=me,
+        )
+    raise ValueError(f"mode must be 'C6_bins' or 'C7_strand', got {mode!r}")
+
+
 __all__ = [
     "BackgroundMultiplicityMode",
     "BackgroundScanResult",
@@ -1690,4 +1763,6 @@ __all__ = [
     "run_contrast_scan",
     "scan_background",
     "scan_contrast",
+    "scan_trend",
+    "scan_within_sequence",
 ]

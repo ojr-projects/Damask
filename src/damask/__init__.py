@@ -33,7 +33,7 @@ from damask.masks import (
     word_code_to_str,
     word_code_to_tuple,
 )
-from damask.pipeline import explore, scan_background, scan_contrast
+from damask.pipeline import explore, scan_background, scan_contrast, scan_trend, scan_within_sequence
 from damask.types import (
     ALPHABET_SIZE,
     BASE_A,
@@ -144,6 +144,8 @@ __all__ = [
     "priors",
     "scan_background",
     "scan_contrast",
+    "scan_trend",
+    "scan_within_sequence",
     "stats",
     "str_to_word_code",
     "surrogates",
