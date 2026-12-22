@@ -1081,15 +1081,6 @@ def _cluster_similar_sequences(
         return []
     canonical = corpus.strand_mode == "both"
     min_len = int(np.min(corpus.lengths))
-    k_seed = min(11, max(6, min_len // 3))
-    kmer_sets = [_seq_kmer_set(corpus.seq_view(i), k_seed, canonical=canonical) for i in range(n)]
-
-    inv: dict[int, list[int]] = {}
-    for i, ks in enumerate(kmer_sets):
-        for km in ks:
-            inv.setdefault(km, []).append(i)
-
-    max_freq = max(50, int(0.20 * n))
     parent = list(range(n))
 
     def _find(x: int) -> int:
@@ -1098,36 +1089,18 @@ def _cluster_similar_sequences(
             x = parent[x]
         return x
 
-    checked: set[tuple[int, int]] = set()
-    for idxs in inv.values():
-        if len(idxs) < 2 or len(idxs) > max_freq:
-            continue
-        for a_i in range(len(idxs)):
-            u = idxs[a_i]
-            su = kmer_sets[u]
-            if not su:
-                continue
-            for b_i in range(a_i + 1, len(idxs)):
-                v = idxs[b_i]
-                ru, rv = _find(u), _find(v)
-                if ru == rv:
-                    continue
-                pair = (u, v) if u < v else (v, u)
-                if pair in checked:
-                    continue
-                checked.add(pair)
-                sv = kmer_sets[v]
-                if not sv:
-                    continue
-                inter = len(su & sv)
-                union = len(su) + len(sv) - inter
-                if union > 0 and (float(inter) / float(union)) >= jaccard_threshold:
-                    parent[rv] = ru
-
-    # Also merge exact byte-identical short sequences (< k_seed).
+    # Canonical exact dedup first so identical (or exact-RC) sequences share a single rep.
     seen_exact: dict[bytes, int] = {}
+    unique_reps: list[int] = []
     for i in range(n):
-        key = corpus.seq_view(i).tobytes()
+        sv = corpus.seq_view(i)
+        b_fwd = sv.tobytes()
+        if canonical:
+            rc_arr = np.where(sv < ALPHABET_SIZE, (ALPHABET_SIZE - 1) - sv, sv)[::-1].astype(np.uint8)
+            b_rev = rc_arr.tobytes()
+            key = b_fwd if b_fwd <= b_rev else b_rev
+        else:
+            key = b_fwd
         prev = seen_exact.get(key)
         if prev is not None:
             ri, rp = _find(i), _find(prev)
@@ -1135,6 +1108,75 @@ def _cluster_similar_sequences(
                 parent[ri] = rp
         else:
             seen_exact[key] = i
+            unique_reps.append(i)
+
+    # On ultra-short motif windows (< 15 bp), near-duplicate chaining percolates into
+    # one giant connected component (even exact Hamming<=1 on 9-bp 5'SS), so return
+    # canonical exact-dedup clusters only.
+    if min_len < 15:
+        groups_s: dict[int, list[int]] = {}
+        for i in range(n):
+            groups_s.setdefault(_find(i), []).append(i)
+        return [sorted(v) for _, v in sorted(groups_s.items())]
+
+    k_seed = min(11, max(6, min_len // 3))
+    kmer_sets = {i: _seq_kmer_set(corpus.seq_view(i), k_seed, canonical=canonical) for i in unique_reps}
+    inv: dict[int, list[int]] = {}
+    for i in unique_reps:
+        for km in kmer_sets[i]:
+            inv.setdefault(km, []).append(i)
+
+    max_freq = max(50, int(0.20 * len(unique_reps)))
+    max_local_reps = 32
+    checked: set[tuple[int, int]] = set()
+    for idxs in inv.values():
+        if len(idxs) < 2:
+            continue
+        if len(idxs) <= max_freq:
+            for a_i in range(len(idxs)):
+                u = idxs[a_i]
+                su = kmer_sets[u]
+                if not su:
+                    continue
+                for b_i in range(a_i + 1, len(idxs)):
+                    v = idxs[b_i]
+                    ru, rv = _find(u), _find(v)
+                    if ru == rv:
+                        continue
+                    pair = (u, v) if u < v else (v, u)
+                    if pair in checked:
+                        continue
+                    checked.add(pair)
+                    sv = kmer_sets[v]
+                    if not sv:
+                        continue
+                    inter = len(su & sv)
+                    union = len(su) + len(sv) - inter
+                    if union > 0 and (float(inter) / float(union)) >= jaccard_threshold:
+                        parent[rv] = ru
+        else:
+            # Representative-anchored linear pass avoids O(m^2) blowup on ubiquitous
+            # k-mers while still collapsing arbitrarily large near-duplicate families.
+            local_reps: list[int] = []
+            for v in idxs:
+                sv = kmer_sets[v]
+                if not sv:
+                    continue
+                matched = False
+                for rep in local_reps:
+                    rv, rr = _find(v), _find(rep)
+                    if rv == rr:
+                        matched = True
+                        break
+                    sr = kmer_sets[rep]
+                    inter = len(sv & sr)
+                    union = len(sv) + len(sr) - inter
+                    if union > 0 and (float(inter) / float(union)) >= jaccard_threshold:
+                        parent[rv] = rr
+                        matched = True
+                        break
+                if not matched and len(local_reps) < max_local_reps:
+                    local_reps.append(v)
 
     groups: dict[int, list[int]] = {}
     for i in range(n):
@@ -1195,6 +1237,17 @@ def lsgkm_two_sample_test(
     y_raw = (corpus.labels == uniq[1]).astype(np.int8)
 
     # Cluster exact and near-duplicate sequences; drop mixed-class clusters (P4R-4).
+    min_seq_len = int(np.min(corpus.lengths))
+    clustering_mode = "exact_short_seq" if min_seq_len < 15 else "kmer_jaccard"
+    if min_seq_len < 15:
+        import warnings
+        warnings.warn(
+            f"lsgkm_two_sample_test received short sequences (min_len={min_seq_len} < 15 bp): "
+            "using canonical exact deduplication only because similarity chaining percolates "
+            "on ultra-short motif windows.",
+            UserWarning,
+            stacklevel=2,
+        )
     all_clusters = _cluster_similar_sequences(corpus, jaccard_threshold=float(jaccard_threshold))
     pure_clusters: list[list[int]] = []
     cluster_labels_l: list[int] = []
@@ -1222,7 +1275,8 @@ def lsgkm_two_sample_test(
 
     rng = np.random.default_rng(seed)
     tr_cl_idx, te_cl_idx = _stratified_half_split(cl_y, n_pure_cl, rng)
-    # Train on one representative per pure cluster (or all members? one rep prevents family over-weighting!).
+    # Keep all members of each assigned pure cluster intact on their side of the split;
+    # evaluation uses per-cluster means.
     train_idx = np.sort(np.array([i for ci in tr_cl_idx.tolist() for i in pure_clusters[ci]], dtype=np.int64))
     test_idx = np.sort(np.array([i for ci in te_cl_idx.tolist() for i in pure_clusters[ci]], dtype=np.int64))
     pos_train = train_idx[y_raw[train_idx] == 1]
@@ -1296,6 +1350,7 @@ def lsgkm_two_sample_test(
         "n_clusters_train": int(tr_cl_idx.size),
         "n_clusters_test": int(te_cl_idx.size),
         "n_dedup_dropped": int(n_dropped_seqs),
+        "clustering_mode": clustering_mode,
         "available": True,
         "backend": "lsgkm",
     }

@@ -215,13 +215,15 @@ def main() -> None:
     # 8. Sparse E4 and direct BJ guards (P4-B9, P4-B12)
     sparse_c = synth.generate_iid(1, 2_000, seed=1100, strand_mode="single")
     r_e4_sp = pipeline.scan_background(sparse_c, ScanConfig(max_span=7, orders=(4,), explainer="E4", strand_mode="single", e4_max_span=8), masks=[Mask((0, 2, 3, 6))])
-    checks["sparse_e4_guard"] = {"passed": bool(not np.any(r_e4_sp.rejected) and r_e4_sp.multiplicity.family_size_raw == 0)}
+    ok_e4_sp = bool(not np.any(r_e4_sp.rejected) and r_e4_sp.multiplicity.family_size_raw == 0)
+    checks["sparse_e4_guard"] = {"status": "PASS" if ok_e4_sp else "FAIL", "passed": ok_e4_sp}
     tbl_sp = counting.count_mask(synth.generate_iid(4, 150, seed=1101, strand_mode="single"), m4)
     blk_sp = counting.count_mask_blocks(synth.generate_iid(4, 150, seed=1101, strand_mode="single"), m4, block_unit="sequence", max_blocks=4)
     m0_sp = ipf.ipf(tbl_sp.counts)
     f_sp = stats.build_null_space_fisher(m0_sp.expected, is_palindromic_both_strand=False)
     bv_sp = calibration.block_jackknife_variance(tbl_sp, blk_sp, m0_sp, f_sp)
-    checks["direct_bj_sparse_guard"] = {"passed": bool(np.all(np.isnan(bv_sp.p_calibrated)))}
+    ok_bj_sp = bool(np.all(np.isnan(bv_sp.p_calibrated)))
+    checks["direct_bj_sparse_guard"] = {"status": "PASS" if ok_bj_sp else "FAIL", "passed": ok_bj_sp}
 
     all_pass = all(bool(v.get("passed", False)) for v in checks.values())
     findings.append(f"Total checks: {len(checks)}, passed: {sum(bool(v.get('passed', False)) for v in checks.values())}/{len(checks)}")

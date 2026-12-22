@@ -457,3 +457,57 @@ def test_p4r4_lsgkm_near_duplicate_clustering() -> None:
     if res_mix["available"]:
         assert int(res_mix["n_dedup_dropped"]) == 4
         assert int(res_mix["n_clusters_train"]) + int(res_mix["n_clusters_test"]) == 19
+
+
+def test_pass8_lsgkm_large_family_short_seq_and_rc_clustering() -> None:
+    """Pass 8 [IMPORTANT-1, MINOR-3]: large >max_freq families, 9-bp mid-sub, and 5-bp exact RC."""
+    from damask import surrogates as _surr
+
+    # 1. Large 80-copy 1-sub family per class + 40 random seqs per class (n=240, true=82).
+    rng = np.random.default_rng(808)
+    seqs = []
+    labels = []
+    for cls in (0, 1):
+        founder = rng.integers(0, 4, size=150, dtype=np.uint8)
+        for _ in range(80):
+            z = founder.copy()
+            pos = int(rng.integers(150))
+            z[pos] = np.uint8((int(z[pos]) + int(rng.integers(1, 4))) % 4)
+            seqs.append(z)
+            labels.append(cls)
+        for _ in range(40):
+            seqs.append(rng.integers(0, 4, size=150, dtype=np.uint8))
+            labels.append(cls)
+    corp_big = corpus_from_sequences(seqs, labels=np.array(labels, dtype=np.int32), strand_mode="single")
+    cl_big = _surr._cluster_similar_sequences(corp_big, jaccard_threshold=0.20)
+    assert len(cl_big) <= 86, f"Large near-duplicate family bypassed clustering: {len(cl_big)} clusters"
+    res_big = lsgkm_two_sample_test(corp_big, seed=1, gkm_bin_dir="/home/oliver/micromamba/envs/gkm/bin")
+    if res_big["available"]:
+        assert int(res_big["n_clusters_test"]) <= 60
+        assert float(res_big["p_value"]) > 1e-3, f"Large family leaked: p={res_big['p_value']}, auc={res_big['auc']}"
+
+    # 2. Boundary min_len=15: 15-bp pair with 1-bp substitution at dead center (pos 7) merges.
+    s1 = np.array([0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2], dtype=np.uint8)
+    s2 = s1.copy()
+    s2[7] = 1
+    cl_15 = _surr._cluster_similar_sequences(corpus_from_sequences([s1, s2], strand_mode="single"), jaccard_threshold=0.20)
+    assert len(cl_15) == 1, f"Expected 15-bp center-sub pair to merge, got {cl_15}"
+
+    # 3. Ultra-short 9-bp (< 15 bp): exact-only dedup avoids giant-component percolation and warns in lsgkm.
+    u1 = np.array([0, 1, 2, 3, 0, 1, 2, 3, 0], dtype=np.uint8)
+    u2 = u1.copy()
+    u2[4] = 2
+    cl_9 = _surr._cluster_similar_sequences(corpus_from_sequences([u1, u2], strand_mode="single"), jaccard_threshold=0.20)
+    assert len(cl_9) == 2, f"Expected <15-bp distinct pair to stay separate (exact-only), got {cl_9}"
+    short_seqs = [rng.integers(0, 4, size=9, dtype=np.uint8) for _ in range(24)]
+    short_corp = corpus_from_sequences(short_seqs, labels=np.array([0] * 12 + [1] * 12, dtype=np.int32), strand_mode="single")
+    with pytest.warns(UserWarning, match="exact deduplication only"):
+        res_short = lsgkm_two_sample_test(short_corp, l=8, k=5, seed=1, gkm_bin_dir="/home/oliver/micromamba/envs/gkm/bin")
+    if res_short["available"]:
+        assert res_short["clustering_mode"] == "exact_short_seq"
+
+    # 4. 5-bp exact reverse complement under strand_mode="both" merges.
+    r1 = np.array([0, 0, 1, 2, 3], dtype=np.uint8)
+    r2 = (3 - r1[::-1]).astype(np.uint8)
+    cl_rc = _surr._cluster_similar_sequences(corpus_from_sequences([r1, r2], strand_mode="both"), jaccard_threshold=0.20)
+    assert len(cl_rc) == 1, f"Expected 5-bp exact RC pair to merge under strand_mode='both', got {cl_rc}"

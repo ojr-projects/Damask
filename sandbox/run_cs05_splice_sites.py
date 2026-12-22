@@ -1,7 +1,7 @@
 """CS5: Junction-cropped human 5'/3' splice sites (data files only — never open maxent.py!).
 
 Prep: deduplicate exact cropped sequences, crop tightly to junction (5ss [-3..+6] => 17:26; 3ss [-12..+3] => 8:23),
-strand_mode="single", gene- + GC-stratified permutation max-T, split-sample confirmation,
+strand_mode="single", gene-disjoint split + GC-stratified permutation max-T, split-sample confirmation,
 plus cluster-split lsgkm_two_sample_test baseline (P4R-4).
 """
 
@@ -63,11 +63,20 @@ def _run_splice_site(path: Path, crop: tuple[int, int], score_col: str, seed: in
     # Stratify by gene-group hash bucket (keeps genes intact) combined with GC bins?
     # Use GC bins for split-sample & gene-stratified perm? Build corpus with gene strata for split.
     genes = [items[i][2] for i in sel]
-    _, g_ids = np.unique(np.array(genes, dtype=object), return_inverse=True)
+    uniq_genes, g_ids = np.unique(np.array(genes, dtype=object), return_inverse=True)
     corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=labels, covariates=scores, strata=g_ids.astype(np.int32))
-    # Split cleanly by sequence with duplicate grouping.
-    disc, conf = surrogates.split_corpus_halves(corp, by="sequence", seed=seed, group_duplicates=True)
-    # For GC-stratified permutation max-T inside disc/conf, assign GC bins on disc/conf (keeping gene check descriptive).
+    # Explicit gene-disjoint 50/50 split so zero genes leak between disc and conf (Pass 8 [IMPORTANT-5]).
+    g_perm = rng.permutation(len(uniq_genes))
+    half_g = len(uniq_genes) // 2
+    disc_gset = set(g_perm[:half_g].tolist())
+    conf_gset = set(g_perm[half_g:].tolist())
+    assert len(disc_gset & conf_gset) == 0
+    disc_idx = np.array([i for i, gid in enumerate(g_ids.tolist()) if gid in disc_gset], dtype=np.int64)
+    conf_idx = np.array([i for i, gid in enumerate(g_ids.tolist()) if gid in conf_gset], dtype=np.int64)
+    disc = corp.take(disc_idx, keep_strata=True)
+    conf = corp.take(conf_idx, keep_strata=True)
+    n_shared_genes = len(set(g_ids[disc_idx].tolist()) & set(g_ids[conf_idx].tolist()))
+    # For GC-stratified permutation max-T inside disc/conf, assign GC bins on each gene-disjoint half.
     masks = [Mask((0, 1)), Mask((0, 2)), Mask((0, 3)), Mask((0, 1, 2)), Mask((0, 1, 3))]
     cfg = ScanConfig(max_span=4, orders=(2, 3), strand_mode="single", seed=seed)
     dcfg = DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4)
@@ -101,6 +110,9 @@ def _run_splice_site(path: Path, crop: tuple[int, int], score_col: str, seed: in
         "n_unique": len(items),
         "n_conflicts_dropped": conflicts,
         "n_per_group": n_cap,
+        "n_genes_disc": len(disc_gset),
+        "n_genes_conf": len(conf_gset),
+        "n_shared_genes": n_shared_genes,
         "disc_n_rejected": int(rd.rejected.sum()),
         "conf_n_rejected": int(rc.rejected.sum()),
         "c5_n_sig_masks": int(np.sum(r_c5.mask_p_adj <= 0.05)),

@@ -16,40 +16,47 @@
       "passed": true
     },
     "s9_joint_max_t_power": {
+      "status": "PASS",
       "k": 25,
       "n": 25,
       "rate": 1.0,
       "passed": true
     },
     "p4_b1_gc_cmh_focal": {
+      "status": "PASS",
       "k": 8,
       "n": 8,
       "rate": 1.0,
       "passed": true
     },
     "p4_b1_e4_focal": {
+      "status": "PASS",
       "k": 8,
       "n": 8,
       "rate": 1.0,
       "passed": true
     },
     "x1_four_label_accuracy": {
+      "status": "PASS",
       "correct": 102,
       "total": 105,
       "accuracy": 0.9714285714285714,
       "passed": true
     },
     "x1_pre_peel_subtype_accuracy": {
+      "status": "PASS",
       "correct": 43,
       "total": 43,
       "accuracy": 1.0,
       "passed": true
     },
     "p4_b13_g8_motif_no_false_flag": {
+      "status": "PASS",
       "flagged": 0,
       "passed": true
     },
     "p4_b13_g8_gcdomain_caught": {
+      "status": "PASS",
       "flagged": 4,
       "passed": true
     }
@@ -85,8 +92,8 @@
     "X1 accuracy=0.971 (102/105), subtype=1.000 (43/43)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 6.856998045000182,
+  "elapsed_sec": 4.853508110999883,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:18:19Z"
+  "timestamp_utc": "2026-12-22T15:43:37Z"
 }

@@ -89,7 +89,7 @@ def main() -> None:
     triad: dict = {}
     findings: list[str] = []
 
-    # 1. Focal genomes (E. coli, H. influenzae, N. meningitidis)
+    # 1. Focal genomes (E. coli, H. influenzae, N. meningitidis) + MAX HT-SELEX focal contrast
     for label, path in (("ecoli", ECOLI_FNA), ("hinf", HINF_FNA), ("nmen", NMEN_FNA)):
         if not path.exists():
             triad[label] = {"status": "SKIPPED"}
@@ -107,8 +107,51 @@ def main() -> None:
             "regime": c.regime if c else "none",
             "f1": float(c.f_peel_star_1) if c else 0.0,
             "k_peeled": int(c.k_peeled) if c else 0,
+            "note": "Whole bacterial genomes at r=4, delta0=0 classify diffuse because 9-10 bp USS/DUS span 6-7 overlapping 4-mers atop genome-wide coding/RM structure.",
         }
-        findings.append(f"CS4 genome {label}: regime={triad[label]['regime']}, f1={triad[label]['f1']:.3f}, rej={triad[label]['n_rejected']}")
+        findings.append(f"CS4 genome {label}: regime={triad[label]['regime']}, f1={triad[label]['f1']:.3f}, rej={triad[label]['n_rejected']} (expected diffuse at r=4)")
+
+    # MAX HT-SELEX focal contrast control (SELEX_DIR, matching validate_real_data.py)
+    max_ok = True
+    if SELEX_DIR.exists():
+        cands = sorted(SELEX_DIR.rglob("*"))
+        fg = [p for p in cands if p.is_file() and "MAX" in p.name.upper() and ("4" in p.name or "3" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
+        bg = [p for p in cands if p.is_file() and ("ZERO" in p.name.upper() or "0" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
+        if fg and bg:
+            c_bg = io.load_corpus(bg[0], strand_mode="both")
+            c_fg = io.load_corpus(fg[0], strand_mode="both")
+            if c_bg.n_seqs > 4_000:
+                c_bg = c_bg.take(range(4_000), keep_strata=False)
+            if c_fg.n_seqs > 4_000:
+                c_fg = c_fg.take(range(4_000), keep_strata=False)
+            corp_max = io.corpus_from_sequences(
+                [c_bg.seq_view(i) for i in range(c_bg.n_seqs)] + [c_fg.seq_view(i) for i in range(c_fg.n_seqs)],
+                strand_mode="both",
+                labels=np.array([0] * c_bg.n_seqs + [1] * c_fg.n_seqs, dtype=np.int32),
+            )
+            r_max = pipeline.scan_contrast(
+                corp_max, ScanConfig(max_span=4, orders=(4,), strand_mode="both", seed=7), masks=[m4], n_perm=99, decomposition=dcfg
+            )
+            from damask.masks import word_code_to_str
+            rej_idx = np.flatnonzero(r_max.rejected)
+            rej_sorted = rej_idx[np.argsort(-np.asarray(r_max.contrasts.g2_contrast[rej_idx], dtype=np.float64))]
+            hits = [word_code_to_str(int(r_max.contrasts.word_code[i]), 4) for i in rej_sorted]
+            has_core = any(w in hits[:10] for w in ("CACG", "ACGT", "CGTG"))
+            cm = r_max.decomposition_cards[0] if r_max.decomposition_cards else None
+            max_ok = bool(len(hits) > 0 and has_core)
+            triad["max_selex_cacgtg"] = {
+                "status": "PASS" if max_ok else "FAIL",
+                "n_rejected": len(hits),
+                "has_core_top10": has_core,
+                "top_hits": hits[:6],
+                "regime": cm.regime if cm else "none",
+                "f1": float(cm.f_peel_star_1) if cm else 0.0,
+            }
+            findings.append(f"CS4 MAX HT-SELEX focal contrast: regime={triad['max_selex_cacgtg']['regime']}, f1={triad['max_selex_cacgtg']['f1']:.3f}, rej={len(hits)}, top={hits[:4]}")
+        else:
+            triad["max_selex_cacgtg"] = {"status": "SKIPPED"}
+    else:
+        triad["max_selex_cacgtg"] = {"status": "SKIPPED"}
 
     # 2. RegulonDB oriented promoters vs intergenic & E. coli CDS vs intergenic
     if ECOLI_FNA.exists() and ECOLI_GFF.exists():
@@ -175,7 +218,7 @@ def main() -> None:
 
     out = {
         "experiment": "CS4_triad_and_spikein",
-        "status": "PASS" if mono_ok else "FAIL",
+        "status": "PASS" if (mono_ok and max_ok) else "FAIL",
         "triad": triad,
         "spike_in_recovery": spike_curve,
         "key_findings": findings,

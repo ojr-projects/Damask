@@ -125,6 +125,16 @@ def test_c5_c9_trend_null_power_and_validation() -> None:
             io.corpus_from_sequences(seqs[:4], strand_mode="single"), [m3], n_perm=10
         )
 
+    # Pass 8 [IMPORTANT-3]: direct permutation_trend_c5 must not fail open to unstratified.
+    with pytest.raises(ValueError, match="auto_gc_strata"):
+        contrasts.permutation_trend_c5(
+            io.corpus_from_sequences(seqs[:8], strand_mode="single", covariates=np.arange(8, dtype=np.float64)),
+            [m3],
+            n_perm=10,
+            stratified=True,
+            auto_gc_strata=False,
+        )
+
 
 def test_c7_strand_null_power_and_self_conjugate_nan() -> None:
     """C7: strand test handles G-skew + 4x tandem null, detects asymmetry, masks palindromes."""
@@ -202,3 +212,9 @@ def test_c6_position_bins_gc_gradient_null_and_power() -> None:
     )
     assert float(res_pow.word_p_adj[0][str_to_word_code("ACG")]) <= 0.05
     assert float(res_pow.mask_p_adj[0]) <= 0.05
+
+    # Pass 8 [IMPORTANT-2]: C6 requires oriented single-strand sequences.
+    with pytest.raises(ValueError, match="single"):
+        contrasts.within_sequence_bins_c6(
+            io.corpus_from_sequences(seqs_p[:4], strand_mode="both"), [m3], n_bins=4, n_boot=10
+        )

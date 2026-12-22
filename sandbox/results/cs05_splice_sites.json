@@ -10,8 +10,11 @@
     "n_unique": 10674,
     "n_conflicts_dropped": 14144,
     "n_per_group": 337,
-    "disc_n_rejected": 21,
-    "conf_n_rejected": 22,
+    "n_genes_disc": 228,
+    "n_genes_conf": 229,
+    "n_shared_genes": 0,
+    "disc_n_rejected": 20,
+    "conf_n_rejected": 25,
     "c5_n_sig_masks": 5,
     "cards": [
       {
@@ -50,8 +53,8 @@
           1,
           2
         ],
-        "disc_regime": "diffuse",
-        "conf_regime": "multi_motif",
+        "disc_regime": "multi_motif",
+        "conf_regime": "hybrid",
         "disc_p": 0.005,
         "conf_p": 0.005
       },
@@ -62,19 +65,20 @@
           3
         ],
         "disc_regime": "null",
-        "conf_regime": "diffuse",
-        "disc_p": 0.21,
-        "conf_p": 0.02
+        "conf_regime": "null",
+        "disc_p": 0.28,
+        "conf_p": 0.095
       }
     ],
     "lsgkm": {
-      "auc": 0.8003663003663004,
-      "p_value": 0.006855879407550233,
-      "n_train": 173,
-      "n_test": 151,
-      "n_clusters_train": 85,
-      "n_clusters_test": 85,
-      "n_dedup_dropped": 350,
+      "auc": 0.9759791490560721,
+      "p_value": 1.364000645877382e-51,
+      "n_train": 337,
+      "n_test": 337,
+      "n_clusters_train": 337,
+      "n_clusters_test": 337,
+      "n_dedup_dropped": 0,
+      "clustering_mode": "exact_short_seq",
       "available": true,
       "backend": "lsgkm"
     }
@@ -88,8 +92,11 @@
     "n_unique": 60287,
     "n_conflicts_dropped": 175,
     "n_per_group": 5000,
-    "disc_n_rejected": 14,
-    "conf_n_rejected": 10,
+    "n_genes_disc": 713,
+    "n_genes_conf": 714,
+    "n_shared_genes": 0,
+    "disc_n_rejected": 11,
+    "conf_n_rejected": 12,
     "c5_n_sig_masks": 4,
     "cards": [
       {
@@ -97,8 +104,8 @@
           0,
           1
         ],
-        "disc_regime": "hybrid",
-        "conf_regime": "multi_motif",
+        "disc_regime": "multi_motif",
+        "conf_regime": "hybrid",
         "disc_p": 0.005,
         "conf_p": 0.005
       },
@@ -108,7 +115,7 @@
           2
         ],
         "disc_regime": "multi_motif",
-        "conf_regime": "multi_motif",
+        "conf_regime": "diffuse",
         "disc_p": 0.005,
         "conf_p": 0.005
       },
@@ -120,7 +127,7 @@
         "disc_regime": "diffuse",
         "conf_regime": "diffuse",
         "disc_p": 0.005,
-        "conf_p": 0.01
+        "conf_p": 0.005
       },
       {
         "mask": [
@@ -141,28 +148,29 @@
         ],
         "disc_regime": "diffuse",
         "conf_regime": "diffuse",
-        "disc_p": 0.005,
+        "disc_p": 0.01,
         "conf_p": 0.005
       }
     ],
     "lsgkm": {
-      "auc": 0.7570559210526315,
-      "p_value": 1.5091869760221302e-22,
-      "n_train": 587,
-      "n_test": 558,
-      "n_clusters_train": 504,
-      "n_clusters_test": 504,
-      "n_dedup_dropped": 855,
+      "auc": 0.7726242011956298,
+      "p_value": 1.1661455284881675e-24,
+      "n_train": 562,
+      "n_test": 541,
+      "n_clusters_train": 493,
+      "n_clusters_test": 493,
+      "n_dedup_dropped": 897,
+      "clustering_mode": "kmer_jaccard",
       "available": true,
       "backend": "lsgkm"
     }
   },
   "key_findings": [
-    "5'SS cropped [17:26]: disc rej=21, conf rej=22, lsgkm auc=0.8003663003663004",
-    "3'SS cropped [8:23]: disc rej=14, conf rej=10, lsgkm auc=0.7570559210526315"
+    "5'SS cropped [17:26]: disc rej=20, conf rej=25, lsgkm auc=0.9759791490560721",
+    "3'SS cropped [8:23]: disc rej=11, conf rej=12, lsgkm auc=0.7726242011956298"
   ],
-  "elapsed_sec": 1.5552303810000012,
+  "elapsed_sec": 1.1829522569996698,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:19:32Z"
+  "timestamp_utc": "2026-12-22T15:43:32Z"
 }

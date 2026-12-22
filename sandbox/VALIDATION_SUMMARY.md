@@ -6,9 +6,9 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 
 | Suite | Status | Runtime | OMP Threads | Scope |
 |---|---|---:|---:|---|
-| `validate_nulls.json` | **PASS** | 343.8 s | 4 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
-| `validate_power_and_regimes.json` | **PASS** | 6.9 s | 4 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
-| `validate_real_data.json` | **PASS** | 26.0 s | 4 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
+| `validate_nulls.json` | **PASS** | 24.6 s | 4 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
+| `validate_power_and_regimes.json` | **PASS** | 4.9 s | 4 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
+| `validate_real_data.json` | **PASS** | 18.0 s | 4 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
 
 ## 2. Detailed Checks & Key Findings
 
@@ -65,17 +65,17 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 ### `validate_real_data.json` (PASS)
 - E. coli CTAG/CAAG aliased=True
 - E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0
-- E. coli max_span=12 orders=(3,4) timed benchmark: 22.41 s, 125 masks, 1731 rejections
-- H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x, scan_rej=100, core=True
-- N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x, scan_rej=96, core=True
+- E. coli max_span=12 orders=(3,4) timed benchmark: 15.31 s, 125 masks, 1731 rejections
+- H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x, scan_rej=100, core_top10=True
+- N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x, scan_rej=96, core_top10=True
 - MAX HT-SELEX r=4 contrast: 47 rejections (top: ['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'])
 
 | Check | Passed | Details |
 |---|---|---|
 | `ecoli_ctag_caag_alias` | PASS | caag_kind=T2a_aliased, ctag_kind=T2a_aliased |
 | `ecoli_markov2_neg_ctrl` | PASS | n_rejected=0 |
-| `ecoli_max_span12_bench` | PASS | elapsed_sec=22.4115, n_masks=125, n_words=23080, n_rejected=1731 |
-| `hinf_uss_enrichment` | PASS | obs=1545, mk2_exp=19, fold=81.3158, scan_n_rejected=100, scan_has_uss_core=True |
+| `ecoli_max_span12_bench` | PASS | elapsed_sec=15.3093, n_masks=125, n_words=23080, n_rejected=1731 |
+| `hinf_uss_enrichment` | PASS | obs=1545, mk2_exp=19, fold=81.3158, scan_n_rejected=100, top10_enriched=['CCGC', 'CGAG', 'GCGA', 'GTAA', 'CTAA', 'CGCC', 'AAGT', 'TCCA', 'TAGA', 'GATA'], scan_has_uss_core=True |
 | `max_selex_cacgtg` | PASS | n_rejected=47, has_cacg_or_acgt=True, top_hits=['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'] |
-| `nmen_dus_enrichment` | PASS | obs=1915, mk2_exp=6, fold=319.1667, scan_n_rejected=96, scan_has_dus_core=True |
+| `nmen_dus_enrichment` | PASS | obs=1915, mk2_exp=6, fold=319.1667, scan_n_rejected=96, top10_enriched=['CAGG', 'ATCC', 'CTGA', 'CAAG', 'ACGG', 'AACC', 'GACA', 'ATCG', 'ACCT', 'CGCC'], scan_has_dus_core=True |
 

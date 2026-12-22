@@ -117,20 +117,24 @@ def main() -> None:
             ScanConfig(max_span=4, orders=(4,), explainer="E3", strand_mode="both"),
             masks=[Mask((0, 1, 2, 3))],
         )
-        h_hits = {masks_mod.word_code_to_str(int(c), 4) for c in res_h.words.word_code[res_h.rejected]}
+        h_rej = np.flatnonzero(res_h.rejected)
+        h_pos = h_rej[np.asarray(res_h.words.delta_hat[h_rej], dtype=np.float64) > 0.0]
+        h_top10_idx = h_pos[np.argsort(-np.abs(np.asarray(res_h.words.z_score[h_pos], dtype=np.float64)))[:10]]
+        h_top10 = [masks_mod.word_code_to_str(int(c), 4) for c in res_h.words.word_code[h_top10_idx]]
         uss_cores = ("AAGT", "GTGC", "GCGG", "TGCG", "ACTT", "GCAC", "CCGC", "CGCA")
-        has_uss_core = any(w in h_hits for w in uss_cores)
+        has_uss_core = any(w in h_top10 for w in uss_cores)
         uss_ok = bool(fold_uss > 10.0 and has_uss_core)
         checks["hinf_uss_enrichment"] = {
             "status": "PASS" if uss_ok else "FAIL",
             "obs": uss_obs,
             "mk2_exp": uss_exp,
             "fold": fold_uss,
-            "scan_n_rejected": len(h_hits),
+            "scan_n_rejected": int(h_rej.size),
+            "top10_enriched": h_top10,
             "scan_has_uss_core": has_uss_core,
             "passed": uss_ok,
         }
-        findings.append(f"H. influenzae USS AAGTGCGGT: obs={uss_obs}, mk2={uss_exp}, fold={fold_uss:.1f}x, scan_rej={len(h_hits)}, core={has_uss_core}")
+        findings.append(f"H. influenzae USS AAGTGCGGT: obs={uss_obs}, mk2={uss_exp}, fold={fold_uss:.1f}x, scan_rej={int(h_rej.size)}, core_top10={has_uss_core}")
     else:
         checks["hinf_uss_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
@@ -146,20 +150,24 @@ def main() -> None:
             ScanConfig(max_span=4, orders=(4,), explainer="E3", strand_mode="both"),
             masks=[Mask((0, 1, 2, 3))],
         )
-        n_hits = {masks_mod.word_code_to_str(int(c), 4) for c in res_n.words.word_code[res_n.rejected]}
+        n_rej = np.flatnonzero(res_n.rejected)
+        n_pos = n_rej[np.asarray(res_n.words.delta_hat[n_rej], dtype=np.float64) > 0.0]
+        n_top10_idx = n_pos[np.argsort(-np.abs(np.asarray(res_n.words.z_score[n_pos], dtype=np.float64)))[:10]]
+        n_top10 = [masks_mod.word_code_to_str(int(c), 4) for c in res_n.words.word_code[n_top10_idx]]
         dus_cores = ("GCCG", "CCGT", "CGTC", "GTCT", "TCTG", "CTGA", "TGAA", "CGGC", "ACGG", "GACG", "AGAC", "CAGA", "TCAG", "TTCA")
-        has_dus_core = any(w in n_hits for w in dus_cores)
+        has_dus_core = any(w in n_top10 for w in dus_cores)
         dus_ok = bool(fold_dus > 10.0 and has_dus_core)
         checks["nmen_dus_enrichment"] = {
             "status": "PASS" if dus_ok else "FAIL",
             "obs": dus_obs,
             "mk2_exp": dus_exp,
             "fold": fold_dus,
-            "scan_n_rejected": len(n_hits),
+            "scan_n_rejected": int(n_rej.size),
+            "top10_enriched": n_top10,
             "scan_has_dus_core": has_dus_core,
             "passed": dus_ok,
         }
-        findings.append(f"N. meningitidis DUS GCCGTCTGAA: obs={dus_obs}, mk2={dus_exp}, fold={fold_dus:.1f}x, scan_rej={len(n_hits)}, core={has_dus_core}")
+        findings.append(f"N. meningitidis DUS GCCGTCTGAA: obs={dus_obs}, mk2={dus_exp}, fold={fold_dus:.1f}x, scan_rej={int(n_rej.size)}, core_top10={has_dus_core}")
     else:
         checks["nmen_dus_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
@@ -199,19 +207,21 @@ def main() -> None:
     else:
         checks["max_selex_cacgtg"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
-    all_pass = all(v.get("status") in ("PASS", "SKIPPED") and v.get("passed") is not False for v in checks.values())
+    any_fail = any(v.get("status") in ("FAIL", "ERROR") or v.get("passed") is False for v in checks.values())
+    any_pass = any(v.get("status") == "PASS" for v in checks.values())
+    top_status = "FAIL" if any_fail else ("PASS" if any_pass else "SKIPPED")
     out_path = save_result_json(
         "validate_real_data.json",
         {
             "experiment": "validate_real_data",
-            "status": "PASS" if all_pass else "FAIL",
+            "status": top_status,
             "seed": "1,2,7,42",
             "checks": checks,
             "key_findings": findings,
         },
         elapsed_sec=time.perf_counter() - t0,
     )
-    print(f"Wrote {out_path} ({'PASS' if all_pass else 'FAIL'})")
+    print(f"Wrote {out_path} ({top_status})")
 
 
 if __name__ == "__main__":

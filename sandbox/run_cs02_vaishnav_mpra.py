@@ -70,7 +70,7 @@ def main() -> None:
     ]
     dcfg = DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4)
     cfg = ScanConfig(max_span=6, orders=(2, 3, 4), strand_mode="single", seed=202)
-    res_disc = pipeline.scan_contrast(disc, cfg, masks=masks, n_perm=199, decomposition=dcfg)
+    res_disc = pipeline.scan_contrast(disc, cfg, masks=masks, n_perm=199, compute_rungs=True, decomposition=dcfg)
     res_conf = pipeline.scan_contrast(conf, cfg, masks=masks, n_perm=199, decomposition=dcfg)
 
     n_tr = min(8_000, len(u_seqs))

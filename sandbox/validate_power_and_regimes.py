@@ -61,7 +61,8 @@ def main() -> None:
         r_a = pipeline.scan_contrast(c_alt, ScanConfig(max_span=4, orders=(3,), strand_mode="single", seed=2400 + s), masks=m_s9, n_perm=99, stratified=False)
         k_s9_pow += int(np.any(r_a.rejected))
     checks["s9_joint_max_t_null"] = rate_record(k_s9_null, n_s9)
-    checks["s9_joint_max_t_power"] = {"k": k_s9_pow, "n": n_s9, "rate": k_s9_pow / n_s9, "passed": bool(k_s9_pow >= 20)}
+    ok_s9 = bool(k_s9_pow >= 20)
+    checks["s9_joint_max_t_power"] = {"status": "PASS" if ok_s9 else "FAIL", "k": k_s9_pow, "n": n_s9, "rate": k_s9_pow / n_s9, "passed": ok_s9}
 
     # 2. P4-B1 stratified focal recovery (gc_cmh & E4) + table-level S8 peel
     base = synth.generate_iid(20, 4_000, seed=2500, strand_mode="single")
@@ -77,8 +78,10 @@ def main() -> None:
         pg = synth.plant_word(base, Mask((0, 1, 3)), str_to_word_code("ACG"), log_fold_lambda=1.2, seed=2550 + s)
         re4 = pipeline.run_background_scan(pg, ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4), masks=[Mask((0, 1, 3))], calibration_mode="gc_cmh", decomposition=dcfg)
         k_b1_e4 += int(re4.decomposition_cards is not None and re4.decomposition_cards[0].regime == "focal")
-    checks["p4_b1_gc_cmh_focal"] = {"k": k_b1_gc, "n": n_b1, "rate": k_b1_gc / n_b1, "passed": bool(k_b1_gc >= 7)}
-    checks["p4_b1_e4_focal"] = {"k": k_b1_e4, "n": n_b1, "rate": k_b1_e4 / n_b1, "passed": bool(k_b1_e4 >= 7)}
+    ok_gc = bool(k_b1_gc >= 7)
+    ok_e4 = bool(k_b1_e4 >= 7)
+    checks["p4_b1_gc_cmh_focal"] = {"status": "PASS" if ok_gc else "FAIL", "k": k_b1_gc, "n": n_b1, "rate": k_b1_gc / n_b1, "passed": ok_gc}
+    checks["p4_b1_e4_focal"] = {"status": "PASS" if ok_e4 else "FAIL", "k": k_b1_e4, "n": n_b1, "rate": k_b1_e4 / n_b1, "passed": ok_e4}
 
     # 3. Fresh-seed X1 four-label confusion matrix (word, two, mix, SW, WC, iso, null)
     rng = np.random.default_rng(2600)
@@ -129,8 +132,10 @@ def main() -> None:
                 sub_total += 1
     acc = correct / total
     sub_acc = sub_correct / max(1, sub_total)
-    checks["x1_four_label_accuracy"] = {"correct": correct, "total": total, "accuracy": acc, "passed": bool(acc >= 0.78)}
-    checks["x1_pre_peel_subtype_accuracy"] = {"correct": sub_correct, "total": sub_total, "accuracy": sub_acc, "passed": bool(sub_acc >= 0.85)}
+    ok_acc = bool(acc >= 0.78)
+    ok_sub = bool(sub_acc >= 0.85)
+    checks["x1_four_label_accuracy"] = {"status": "PASS" if ok_acc else "FAIL", "correct": correct, "total": total, "accuracy": acc, "passed": ok_acc}
+    checks["x1_pre_peel_subtype_accuracy"] = {"status": "PASS" if ok_sub else "FAIL", "correct": sub_correct, "total": sub_total, "accuracy": sub_acc, "passed": ok_sub}
 
     # 4. P4-B13: SW-majority G8 (0 false flags on 6-mer motif, catches GC-domain)
     m_list_3 = [Mask((0, 1, 2)), Mask((0, 1, 3)), Mask((0, 2, 3)), Mask((0, 1, 4))]
@@ -147,8 +152,10 @@ def main() -> None:
     gc_corp = io.corpus_from_sequences(gc_seqs, strand_mode="single")
     r_gc = pipeline.run_background_scan(gc_corp, ScanConfig(max_span=5, orders=(2,), explainer="E2", strand_mode="single", min_effect_delta0=0.01), masks=m_list_2, calibration_mode="gc_cmh", decomposition=dcfg)
     gc_flagged = sum(1 for c in (r_gc.decomposition_cards or ()) if c.regime == "compositional_domain")
-    checks["p4_b13_g8_motif_no_false_flag"] = {"flagged": mot_flagged, "passed": bool(mot_flagged == 0)}
-    checks["p4_b13_g8_gcdomain_caught"] = {"flagged": gc_flagged, "passed": bool(gc_flagged >= 3)}
+    ok_mot = bool(mot_flagged == 0)
+    ok_gcd = bool(gc_flagged >= 3)
+    checks["p4_b13_g8_motif_no_false_flag"] = {"status": "PASS" if ok_mot else "FAIL", "flagged": mot_flagged, "passed": ok_mot}
+    checks["p4_b13_g8_gcdomain_caught"] = {"status": "PASS" if ok_gcd else "FAIL", "flagged": gc_flagged, "passed": ok_gcd}
 
     all_pass = all(bool(v.get("passed", False)) for v in checks.values())
     findings.append(f"S9 joint max-T: null={k_s9_null}/{n_s9}, power={k_s9_pow}/{n_s9}")

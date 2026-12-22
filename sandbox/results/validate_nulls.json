@@ -268,9 +268,11 @@
       "passed": true
     },
     "sparse_e4_guard": {
+      "status": "PASS",
       "passed": true
     },
     "direct_bj_sparse_guard": {
+      "status": "PASS",
       "passed": true
     }
   },
@@ -280,8 +282,8 @@
     "Beta(5,3) vs Beta(30,50) unstratified=78/100 vs stratified=6/100",
     "Unaligned isochores r=2 descriptive=0/80, r=3 calibrated=4/80"
   ],
-  "elapsed_sec": 343.8399243470001,
+  "elapsed_sec": 24.60796003800033,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:18:11Z"
+  "timestamp_utc": "2026-12-22T15:44:21Z"
 }

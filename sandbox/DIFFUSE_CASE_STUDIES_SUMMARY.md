@@ -5,10 +5,10 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 | Case | Status | Runtime | Description |
 |---|---|---:|---|
 | `CS1` | **PASS** | 12.3 s | Human 5' UTR MPRA (GSM3130436) |
-| `CS2` | **PASS** | 8.2 s | Vaishnav yeast random promoters |
+| `CS2` | **PASS** | 6.4 s | Vaishnav yeast random promoters |
 | `CS3` | **PASS** | 29.2 s | C10 E. coli CDS surrogates + e5/e6 null screens |
-| `CS4` | **PASS** | 18.1 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
-| `CS5` | **PASS** | 1.6 s | Junction-cropped human 5'/3' splice sites |
+| `CS4` | **PASS** | 2.0 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
+| `CS5` | **PASS** | 1.2 s | Junction-cropped human 5'/3' splice sites |
 
 ## Findings
 
@@ -34,14 +34,15 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 - e6 null screen (100 modules): 10/200 = 0.050
 
 ### CS4: Focal/Hybrid/Diffuse triad + spike-in recovery (`PASS`)
-- CS4 genome ecoli: regime=diffuse, f1=0.195, rej=111
-- CS4 genome hinf: regime=diffuse, f1=0.208, rej=100
-- CS4 genome nmen: regime=diffuse, f1=0.216, rej=96
+- CS4 genome ecoli: regime=diffuse, f1=0.195, rej=111 (expected diffuse at r=4)
+- CS4 genome hinf: regime=diffuse, f1=0.208, rej=100 (expected diffuse at r=4)
+- CS4 genome nmen: regime=diffuse, f1=0.216, rej=96 (expected diffuse at r=4)
+- CS4 MAX HT-SELEX focal contrast: regime=hybrid, f1=0.669, rej=47, top=['CACG', 'CGCG', 'ACGT', 'CGTC']
 - CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]
 
 ### CS5: Junction-cropped human 5'/3' splice sites (`PASS`)
-- 5'SS cropped [17:26]: disc rej=21, conf rej=22, lsgkm auc=0.8003663003663004
-- 3'SS cropped [8:23]: disc rej=14, conf rej=10, lsgkm auc=0.7570559210526315
+- 5'SS cropped [17:26]: disc rej=20, conf rej=25, lsgkm auc=0.9759791490560721
+- 3'SS cropped [8:23]: disc rej=11, conf rej=12, lsgkm auc=0.7726242011956298
 

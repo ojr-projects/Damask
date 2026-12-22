@@ -238,8 +238,8 @@
     "Confirmed regimes: [([0, 1], 'hybrid', 'hybrid'), ([0, 2], 'diffuse', 'diffuse'), ([0, 3], 'hybrid', 'hybrid'), ([0, 5], 'diffuse', 'diffuse'), ([0, 1, 2], 'diffuse', 'diffuse'), ([0, 1, 3], 'diffuse', 'diffuse'), ([0, 2, 4], 'diffuse', 'diffuse'), ([0, 1, 2, 3], 'diffuse', 'diffuse')]",
     "lsgkm (cluster-split): available=True, auc=0.9953463234248329, p=7.497823947412262e-136"
   ],
-  "elapsed_sec": 8.166552963999948,
+  "elapsed_sec": 6.389841991000139,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:19:28Z"
+  "timestamp_utc": "2026-12-22T15:39:55Z"
 }

@@ -1718,7 +1718,13 @@ def scan_within_sequence(
     n_boot: int = 500,
     min_expected_cell: float | None = None,
 ) -> contrasts.WithinSequenceResult:
-    """Calibrated within-sequence contrast scan for position bins (``C6``) or strand (``C7``)."""
+    """Calibrated within-sequence contrast scan for position bins (``C6``) or strand (``C7``).
+
+    Both modes require ``strand_mode='single'``. For ``C6_bins``, pooled-bin
+    exchangeability is assumed: heterogeneous *between-sequence* GC variance
+    across position bins can cause pooled Simpson's-paradox inflation
+    (especially at ``r=2``).
+    """
     cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
     resolved_masks = _resolve_masks(cfg, masks)

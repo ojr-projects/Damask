@@ -1970,10 +1970,16 @@ def permutation_trend_c5(
         )
 
     eff_strata = corpus.strata
-    if stratified and eff_strata is None and auto_gc_strata:
-        eff_strata = _assign_gc_bins(
-            corpus, n_gc_bins=max(1, min(int(n_gc_strata), max(1, n_seqs // 20)))
-        )
+    if stratified and eff_strata is None:
+        if auto_gc_strata:
+            eff_strata = _assign_gc_bins(
+                corpus, n_gc_bins=max(1, min(int(n_gc_strata), max(1, n_seqs // 20)))
+            )
+        else:
+            raise ValueError(
+                "permutation_trend_c5(stratified=True) requires corpus.strata or auto_gc_strata=True; "
+                "pass stratified=False for unstratified permutation"
+            )
     if stratified and eff_strata is not None:
         _, st_arr = np.unique(np.asarray(eff_strata), return_inverse=True)
     else:
@@ -2314,7 +2320,7 @@ def _within_sequence_rademacher_core(
         t_obs_m = q_obs / tr_k
         u_star = z_c @ signs
         u2 = np.sum(u_star * u_star, axis=0)
-        q_star = c_w * u2
+        q_star = u2
         cross_m = np.sum(((z_c * w_s[None, :]) @ signs) * u_star, axis=0)
         tr_k_star = c_w * np.maximum(tr_raw - 2.0 * cross_m + sw2 * u2, 1e-30)
         t_star_m = q_star / tr_k_star
@@ -2444,10 +2450,18 @@ def within_sequence_bins_c6(
 ) -> WithinSequenceResult:
     """Within-sequence ordered position-bin trend contrast (``C6``).
 
-    Bins window start positions inside each sequence into ``n_bins >= 2`` equal
-    relative bins and applies exact Rung-3 influence-score studentized
-    Rademacher wild bootstrap across sequence units.
+    Requires ``corpus.strand_mode == 'single'`` because ordered ``5'->3'``
+    position bins require oriented sequences. Bins window start positions
+    inside each sequence into ``n_bins >= 2`` equal relative bins and applies
+    exact Rung-3 influence-score studentized Rademacher wild bootstrap across
+    sequence units.
+
+    Note: assumes pooled-bin exchangeability under the null. Heterogeneous
+    *between-sequence* GC variance across position bins can cause pooled
+    Simpson's-paradox inflation, especially at ``r=2``.
     """
+    if corpus.strand_mode != "single":
+        raise ValueError(f"within_sequence_bins_c6 requires strand_mode='single', got {corpus.strand_mode!r}")
     if isinstance(n_bins, bool) or not isinstance(n_bins, (int, np.integer)) or int(n_bins) < 2:
         raise ValueError(f"n_bins must be an integer >= 2, got {n_bins!r}")
     m_bins = int(n_bins)
