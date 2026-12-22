@@ -452,15 +452,18 @@ def test_oracle_fail_wishart_rao_scott() -> None:
         if p_naive < 0.05:
             naive_fp += 1
 
-        # Damask Wishart-safe Rao-Scott
+        # Damask Wishart-safe Rao-Scott: order=1 gives exact df_eff==243, while
+        # order='auto' uses unbiased U-statistic (nu=49 >= 10) avoiding ~40 collapse.
+        rs1_damask = calibration.rao_scott_scale_t1(t1_res, tbl, blocks, fisher, order=1)
+        assert rs1_damask.df_eff == pytest.approx(243.0, abs=1e-12)
         rs_damask = calibration.rao_scott_scale_t1(t1_res, tbl, blocks, fisher, order="auto")
-        assert rs_damask.df_eff == pytest.approx(243.0, abs=1e-12)
+        assert rs_damask.df_eff is not None and rs_damask.df_eff >= 150.0
         if rs_damask.p_value < 0.05:
             damask_fp += 1
 
     # ORACLE-FAIL: naive plug-in collapses df_eff from 243 to ~40!
     assert float(np.mean(naive_dfs)) < 50.0, f"Expected naive df collapse to ~40, got {np.mean(naive_dfs)}"
-    # DAMASK PASS: auto selects 1st-order (df_eff == 243) and stays calibrated under i.i.d.
+    # DAMASK PASS: auto uses unbiased Wishart 2nd-order (nu >= 10) and stays calibrated under i.i.d.
     assert damask_fp / n_rep <= 0.20
 
     # Part B: Explicit Monte Carlo demonstration that naive plug-in df collapse causes severe

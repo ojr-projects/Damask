@@ -282,20 +282,24 @@ class TestLooIpfE3Variance:
 # 3. rao_scott_scale_t1 (Wishart-safe 1st & 2nd order + palindromic)
 # ---------------------------------------------------------------------------
 class TestRaoScottScaleT1:
-    def test_wishart_safe_b50_d243_uses_first_order_no_df_collapse(self) -> None:
-        # Critical-4 test: at B=50, d=243 (nu=49 < 2*243), naive plug-in Satterthwaite
-        # collapses df_eff to ~40.6. Auto mode must select 1st-order with df_eff == 243.
+    def test_wishart_safe_b50_d243_order1_and_auto_unbiased(self) -> None:
+        # Critical-4 + Phase 4A [CRITICAL-3]: at B=50, d=243 (nu=49 >= 10),
+        # order=1 enforces exact df_eff == 243, while order='auto' uses the unbiased
+        # Wishart U-statistic (avoiding naive plug-in collapse to ~40.6!).
         corpus = synth.generate_iid(50, 4000, seed=701, strand_mode="single")
         mask = Mask((0, 1, 2, 3, 4))
         table, blocks, _, fisher, t1_res = _fit_mask_baseline(
             corpus, mask, max_blocks=50, block_unit="sequence"
         )
         assert t1_res.df == 243
+        rs1 = calibration.rao_scott_scale_t1(t1_res, table, blocks, fisher, order=1)
+        assert rs1.df == 243
+        assert rs1.df_eff == pytest.approx(243.0, abs=1e-12)
         rs = calibration.rao_scott_scale_t1(t1_res, table, blocks, fisher, order="auto")
         assert rs.df == 243
-        assert rs.df_eff == pytest.approx(243.0, abs=1e-12)
+        assert rs.df_eff is not None and rs.df_eff >= 150.0
         assert rs.rs_scale is not None
-        assert 0.85 <= rs.rs_scale <= 1.20
+        assert 0.80 <= rs.rs_scale <= 1.25
         assert 0.0 <= rs.p_value <= 1.0
 
     def test_second_order_satterthwaite_b300_d9_iid(self) -> None:

@@ -422,6 +422,7 @@ class WordScanTable:
     is_self_conjugate: np.ndarray     # bool
     test_kind: np.ndarray             # object/str array
     alias_group: np.ndarray | None = None  # int32 (-1 unaliased, >=0 alias class ID)
+    suppressed_diffuse_mask: np.ndarray | None = None  # bool (DC-F4 diffuse-mask word suppression)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
@@ -450,6 +451,8 @@ class WordScanTable:
         }
         if self.alias_group is not None:
             d["alias_group"] = self.alias_group
+        if self.suppressed_diffuse_mask is not None:
+            d["suppressed_diffuse_mask"] = self.suppressed_diffuse_mask
         return d
 
     def row(self, i: int, mask: Mask) -> WordTestResult:
@@ -681,3 +684,189 @@ class ScanConfig:
             raise ValueError(
                 f"Invalid sparse_policy={self.sparse_policy!r}; expected 'none', 'mask_nan', or 'exact_e1'"
             )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4A — Diffuse Higher-Order Outcome Contracts (Proposal v0.2 §3.5)
+# ---------------------------------------------------------------------------
+RegimeLabel = Literal[
+    "null",
+    "below_min_effect",
+    "compositional_domain",
+    "focal",
+    "multi_motif",
+    "hybrid",
+    "diffuse",
+    "unresolved",
+]
+
+DiffuseSubtype = Literal[
+    "none",
+    "degenerate_iupac",
+    "structured_low_rank",
+    "isotropic_cloud",
+]
+
+
+@dataclass(frozen=True)
+class PostPeelState:
+    """Post-peeling M_0 fit, Fisher operator, and telescoping residual trace."""
+
+    cur_m0: IPFResult
+    cur_fisher: NullSpaceFisher
+    blank_mask: np.ndarray        # bool, shape (4,)*r or (4,)*r + (K,)
+    g2_init: float
+    g2_res_trace: np.ndarray      # float64, shape (n_steps,)
+    peel_g2_trace: np.ndarray     # float64, shape (n_steps,)
+    n_aliased_peels: int
+    df_init: int
+
+
+@dataclass(frozen=True)
+class DecompositionConfig:
+    """Configuration for mask-level diffuse/focal decomposition (Proposal v0.2)."""
+
+    min_effect_mask_delta0: float = 0.0
+    peel_alpha_decomp: float = 1e-4
+    k_max_cap: int = 8
+    joint_fwer_split: tuple[float, float] | None = None
+    suppress_diffuse_words: bool = True
+    run_downsampling_check: bool = False
+    enable_wh_scan: bool = True
+    enable_relational_sector: bool = True
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.min_effect_mask_delta0) or self.min_effect_mask_delta0 < 0.0:
+            raise ValueError(
+                f"min_effect_mask_delta0 must be finite and >= 0, got {self.min_effect_mask_delta0}"
+            )
+        if not math.isfinite(self.peel_alpha_decomp) or not (0.0 < self.peel_alpha_decomp < 1.0):
+            raise ValueError(
+                f"peel_alpha_decomp must lie in (0, 1), got {self.peel_alpha_decomp}"
+            )
+        if isinstance(self.k_max_cap, bool) or not isinstance(self.k_max_cap, (int, np.integer)):
+            raise TypeError(f"k_max_cap must be an integer, got {self.k_max_cap!r}")
+        if int(self.k_max_cap) < 1:
+            raise ValueError(f"k_max_cap must be >= 1, got {self.k_max_cap}")
+        if self.joint_fwer_split is not None:
+            if len(self.joint_fwer_split) != 2:
+                raise ValueError("joint_fwer_split must be a 2-tuple (w_word, w_decomp)")
+            w0, w1 = float(self.joint_fwer_split[0]), float(self.joint_fwer_split[1])
+            if not (math.isfinite(w0) and math.isfinite(w1) and w0 > 0.0 and w1 > 0.0):
+                raise ValueError(
+                    f"joint_fwer_split entries must be finite and > 0, got {self.joint_fwer_split}"
+                )
+            if abs((w0 + w1) - 1.0) > 1e-9:
+                raise ValueError(
+                    f"joint_fwer_split must sum to 1.0, got {w0 + w1}"
+                )
+
+
+@dataclass(frozen=True)
+class MaskDecompositionCard:
+    """FWER-safe mask-level focal/hybrid/diffuse report card (Proposal v0.2 §3.5)."""
+
+    mask: Mask
+    order: int
+    span: int
+    gaps: int
+    geometry_family: str
+    g2_init: float
+    df_eff: float
+    cal_scale: float
+    p_mask_cal: float
+    p_mask_adj: float
+    epsilon_rms: float
+    epsilon_rms_ci: tuple[float, float]
+    p_min_effect: float
+    downsampling_stable: bool | None
+    amari_order_kl: tuple[float, ...]
+    g2_rung3_over_rung2: float | None
+    f_peel_star_1: float
+    f_peel_star_kmax: float
+    k_peeled: int
+    n_aliased_peels: int
+    alias_flag: bool
+    g2_res_kmax: float
+    p_res_cal: float
+    k_max_used: int
+    n_eff_wh: float
+    n_eff_wh_ci: tuple[float, float]
+    n_eff_cell: float
+    rank1_var_frac: float
+    pos_peakedness: tuple[float, ...]
+    pred_best_word_share: float
+    top_phys_axis: str | None
+    top_phys_z: float
+    top_phys_p_adj: float
+    top_phys_r2: float
+    wh_max_z: float
+    wh_max_p_adj: float
+    relational_sector_p: float
+    global_epistasis_r2: float
+    regime: RegimeLabel
+    diffuse_subtype: DiffuseSubtype
+    geometry_concentration: float
+    admissibility_flags: dict[str, bool | None]
+
+    def to_dict(self) -> dict[str, object]:
+        """JSON-friendly flat dictionary representation."""
+        return {
+            "mask": list(self.mask.positions),
+            "order": int(self.order),
+            "span": int(self.span),
+            "gaps": int(self.gaps),
+            "geometry_family": self.geometry_family,
+            "g2_init": float(self.g2_init),
+            "df_eff": float(self.df_eff),
+            "cal_scale": float(self.cal_scale),
+            "p_mask_cal": float(self.p_mask_cal),
+            "p_mask_adj": float(self.p_mask_adj),
+            "epsilon_rms": float(self.epsilon_rms),
+            "epsilon_rms_ci": [float(self.epsilon_rms_ci[0]), float(self.epsilon_rms_ci[1])],
+            "p_min_effect": float(self.p_min_effect),
+            "downsampling_stable": self.downsampling_stable,
+            "amari_order_kl": [float(x) for x in self.amari_order_kl],
+            "g2_rung3_over_rung2": (
+                None if self.g2_rung3_over_rung2 is None else float(self.g2_rung3_over_rung2)
+            ),
+            "f_peel_star_1": float(self.f_peel_star_1),
+            "f_peel_star_kmax": float(self.f_peel_star_kmax),
+            "k_peeled": int(self.k_peeled),
+            "n_aliased_peels": int(self.n_aliased_peels),
+            "alias_flag": bool(self.alias_flag),
+            "g2_res_kmax": float(self.g2_res_kmax),
+            "p_res_cal": float(self.p_res_cal),
+            "k_max_used": int(self.k_max_used),
+            "n_eff_wh": float(self.n_eff_wh),
+            "n_eff_wh_ci": [float(self.n_eff_wh_ci[0]), float(self.n_eff_wh_ci[1])],
+            "n_eff_cell": float(self.n_eff_cell),
+            "rank1_var_frac": float(self.rank1_var_frac),
+            "pos_peakedness": [float(x) for x in self.pos_peakedness],
+            "pred_best_word_share": float(self.pred_best_word_share),
+            "top_phys_axis": self.top_phys_axis,
+            "top_phys_z": float(self.top_phys_z),
+            "top_phys_p_adj": float(self.top_phys_p_adj),
+            "top_phys_r2": float(self.top_phys_r2),
+            "wh_max_z": float(self.wh_max_z),
+            "wh_max_p_adj": float(self.wh_max_p_adj),
+            "relational_sector_p": float(self.relational_sector_p),
+            "global_epistasis_r2": float(self.global_epistasis_r2),
+            "regime": self.regime,
+            "diffuse_subtype": self.diffuse_subtype,
+            "geometry_concentration": float(self.geometry_concentration),
+            "admissibility_flags": dict(self.admissibility_flags),
+        }
+
+
+@dataclass(frozen=True)
+class GeometryFamilySummary:
+    """Aggregated second-axis geometry-family report (DC-A6)."""
+
+    family: str
+    n_masks: int
+    n_rejected: int
+    n_diffuse: int
+    max_epsilon_rms: float
+    median_excess_e: float
+    concentration_ratio: float

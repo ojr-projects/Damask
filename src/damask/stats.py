@@ -45,6 +45,7 @@ from damask.types import (
     MaskCountTable,
     MaskTestResult,
     NullSpaceFisher,
+    PostPeelState,
     WordScanTable,
 )
 
@@ -1270,7 +1271,12 @@ def scan_mask_with_peeling(
     tol: float = 1e-10,
     max_iter: int = 2000,
     ipf_fn: Callable[..., IPFResult] | None = None,
-) -> tuple[MaskTestResult, WordScanTable, NullSpaceFisher]:
+    return_post_peel_state: bool = False,
+    stop_half_df: bool = False,
+) -> (
+    tuple[MaskTestResult, WordScanTable, NullSpaceFisher]
+    | tuple[MaskTestResult, WordScanTable, NullSpaceFisher, PostPeelState]
+):
     """Run T1, T2b screening, T2a exact LR, and sequential orbit peeling on one mask.
 
     1. Fits initial ``M_0`` IPF, builds ``NullSpaceFisher``, and computes ``T1``.
@@ -1341,6 +1347,13 @@ def scan_mask_with_peeling(
 
     peeled_records: dict[int, dict[str, Any]] = {}
     next_alias_id = 0
+    df_init = int(fisher_initial.effective_df)
+    g2_init = float(mask_res.g2)
+    g2_prev = g2_init
+    g2_res_trace: list[float] = []
+    peel_g2_trace: list[float] = []
+    n_aliased_peels = 0
+    pal_scale = 0.5 if is_pal_both else 1.0
     # Cache M_1 fits from the final peeling check (without SE) so step 5 never
     # reruns IPF for unpeeled words that pass t2a_screen_z.
     final_t2a_cache: dict[
@@ -1358,6 +1371,9 @@ def scan_mask_with_peeling(
 
     for step in range(1, max_peel + 1):
         if cur_fisher.effective_df <= 0:
+            break
+        if stop_half_df and cur_fisher.effective_df <= df_init // 2:
+            break
             break
 
         cur_scan = score_words_t2b(
@@ -1573,6 +1589,11 @@ def scan_mask_with_peeling(
                 rc_word_perm=rc_perm,
                 zero_tol=zero_tol_cur,
             )
+            g2_after = max(0.0, pal_scale * _g2_masked(obs, cur_m0.expected, blank_mask))
+            peel_g2_trace.append(max(0.0, g2_prev - g2_after))
+            g2_res_trace.append(g2_after)
+            g2_prev = g2_after
+            n_aliased_peels += 1
             final_t2a_cache = {}
             final_scan_cached = None
             continue
@@ -1631,6 +1652,10 @@ def scan_mask_with_peeling(
             rc_word_perm=rc_perm,
             zero_tol=zero_tol_cur,
         )
+        g2_after = max(0.0, pal_scale * _g2_masked(obs, cur_m0.expected, blank_mask))
+        peel_g2_trace.append(max(0.0, g2_prev - g2_after))
+        g2_res_trace.append(g2_after)
+        g2_prev = g2_after
         final_t2a_cache = {}
         final_scan_cached = None
 
@@ -1794,4 +1819,16 @@ def scan_mask_with_peeling(
         final_scan.test_kind[row_i] = rec["test_kind"]
         final_scan.alias_group[row_i] = rec["alias_group"]
 
+    if return_post_peel_state:
+        post_state = PostPeelState(
+            cur_m0=cur_m0,
+            cur_fisher=cur_fisher,
+            blank_mask=blank_mask.copy(),
+            g2_init=g2_init,
+            g2_res_trace=np.asarray(g2_res_trace, dtype=np.float64),
+            peel_g2_trace=np.asarray(peel_g2_trace, dtype=np.float64),
+            n_aliased_peels=int(n_aliased_peels),
+            df_init=df_init,
+        )
+        return mask_res, final_scan, fisher_initial, post_state
     return mask_res, final_scan, fisher_initial
