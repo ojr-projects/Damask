@@ -199,29 +199,6 @@ def test_p3_m6_e4_composable_with_gc_cmh() -> None:
     assert not np.any(res.rejected)
 
 
-def test_p3_c2_exact_symmetry_tie_acgc_acgg_flagged_aliased() -> None:
-    """S8 exact symmetry tie: equal ACGT+ACGA creates exact |G^2_1| tie on ACGC vs ACGG."""
-    mask = Mask((0, 1, 2, 3))
-    acgt = masks_mod.str_to_word_code("ACGT")
-    acga = masks_mod.str_to_word_code("ACGA")
-    acgc = masks_mod.str_to_word_code("ACGC")
-    acgg = masks_mod.str_to_word_code("ACGG")
-    obs = np.full((4, 4, 4, 4), 2000.0, dtype=np.float64)
-    obs[masks_mod.word_code_to_tuple(acgt, 4)] *= math.exp(1.0)
-    obs[masks_mod.word_code_to_tuple(acga, 4)] *= math.exp(1.0)
-    tbl = MaskCountTable(mask, obs, int(round(obs.sum())), int(round(obs.sum())), "single")
-
-    _, scan, _ = stats.scan_mask_with_peeling(tbl, peel_alpha=1e-4, max_peel=8, tol=1e-12)
-    r_c = int(np.flatnonzero(scan.word_code == acgc)[0])
-    r_g = int(np.flatnonzero(scan.word_code == acgg)[0])
-    assert scan.test_kind[r_c] == "T2a_aliased"
-    assert scan.test_kind[r_g] == "T2a_aliased"
-    assert scan.alias_group is not None
-    assert scan.alias_group[r_c] >= 0 and scan.alias_group[r_c] == scan.alias_group[r_g]
-    assert np.isnan(scan.p_value[r_c]) and np.isnan(scan.p_value[r_g])
-    assert np.isnan(scan.delta_hat[r_c]) and np.isnan(scan.delta_hat[r_g])
-
-
 def test_p3_c1_block_jackknife_leverage_guard_masks_nonidentifiable() -> None:
     """S1 fix: direct block_jackknife_variance masks leverage <= 1e-10 cells as NaN."""
     corpus, _, _ = synth.generate_markov(
@@ -258,70 +235,6 @@ def test_p5_independent_equal_spikes_dh_ge_2_peel_sequentially() -> None:
     assert scan.alias_group[r_a] == -1 and scan.alias_group[r_c] == -1
     assert abs(float(scan.delta_hat[r_a]) - 1.0) < 1e-6
     assert abs(float(scan.delta_hat[r_c]) - 1.0) < 1e-6
-
-
-def test_p5_c2_min_effect_preserves_nan_and_sparse_guard_and_defaults() -> None:
-    """Pass 5 [IMPORTANT-2]: C2 preserves NaN across min_effect_delta0, guards sparse fg, updates defaults."""
-    sig = inspect.signature(contrasts.test_contrast_c2_prior)
-    assert sig.parameters["peel_alpha"].default == 1e-4
-    assert sig.parameters["max_peel"].default == 8
-
-    # Both-strand palindromic r=3 mask always yields 8 exact alias/non-identifiable NaN rows.
-    base = synth.generate_iid(40, 200, seed=7701, strand_mode="both")
-    labels = np.array([0] * 30 + [1] * 10, dtype=np.int32)
-    corpus = Corpus(
-        concat_bases=base.concat_bases,
-        offsets=base.offsets,
-        seq_ids=base.seq_ids,
-        strand_mode="both",
-        labels=labels,
-    )
-    m3 = Mask((0, 1, 2))
-    cfg0 = ScanConfig(
-        orders=(3,),
-        max_span=3,
-        strand_mode="both",
-        min_effect_delta0=0.0,
-        min_expected_cell=0.0,
-    )
-    cfg1 = ScanConfig(
-        orders=(3,),
-        max_span=3,
-        strand_mode="both",
-        min_effect_delta0=0.1,
-        min_expected_cell=0.0,
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        res0 = pipeline.run_contrast_scan(corpus, cfg0, mode="C2", masks=[m3])
-        res1 = pipeline.run_contrast_scan(corpus, cfg1, mode="C2", masks=[m3])
-    n_nan0 = int(np.sum(np.isnan(res0.words.p_value)))
-    n_nan1 = int(np.sum(np.isnan(res1.words.p_value)))
-    assert n_nan0 > 0
-    assert n_nan1 == n_nan0
-    assert res1.multiplicity.family_size_raw == res0.multiplicity.family_size_raw
-
-    # Sparse foreground mask under C2 triggers mask_nan guard.
-    base_s = synth.generate_iid(32, 60, seed=7703, strand_mode="single")
-    tiny_fg_labels = np.array([0] * 30 + [1] * 2, dtype=np.int32)
-    tiny_corpus = Corpus(
-        concat_bases=base_s.concat_bases,
-        offsets=base_s.offsets,
-        seq_ids=base_s.seq_ids,
-        strand_mode="single",
-        labels=tiny_fg_labels,
-    )
-    cfg_sparse = ScanConfig(
-        orders=(3,),
-        max_span=3,
-        strand_mode="single",
-        min_expected_cell=5.0,
-        sparse_policy="mask_nan",
-    )
-    with pytest.warns(UserWarning, match="Masked .* sparse foreground"):
-        res_sparse = pipeline.run_contrast_scan(tiny_corpus, cfg_sparse, mode="C2", masks=[m3])
-    assert np.all(np.isnan(res_sparse.words.p_value))
-    assert np.all(res_sparse.words.test_kind == "sparse_untested")
 
 
 def test_p5_concat_alias_groups_unique_across_masks_and_e1_has_alias_col() -> None:

@@ -38,6 +38,7 @@ import numpy as np
 from scipy import linalg as la
 from scipy import special, stats as sp_stats
 
+from damask._utils import _g2_masked, _norm_two_sided_p
 from damask.masks import build_rc_word_perm, palindromic_sym_df, word_code_to_tuple
 from damask.types import (
     ALPHABET_SIZE,
@@ -372,53 +373,7 @@ def _compute_m1_word_var(
     b_vec = eff_basis[pos_idx]
     m_pos = m_full_flat[active_m1]
 
-    # Fast exact PCG path for large df (r >= 4) preconditioned by F_0 = L_0 L_0^T.
-    # Because r^T F_0^{-1} r approximates the energy-norm error |b^T x* - b^T x|,
-    # stopping on rz <= _PCG_ENERGY_TOL * (b^T x) is scale-invariant across any count magnitude.
-    if same_support and fisher_m0 is not None and effective_df > _PCG_MIN_DF:
-        l_0 = fisher_m0.chol_inv_fisher
-        dpotrs = la.lapack.dpotrs
-        w_inv = 1.0 / m_pos
-
-        x, info = dpotrs(l_0, b_vec, lower=1)
-        if info == 0:
-            r_vec = b_vec - eff_basis.T @ (w_inv * (eff_basis @ x))
-            z_vec, info = dpotrs(l_0, r_vec, lower=1)
-            if info == 0:
-                rz = float(np.dot(r_vec, z_vec))
-                bx = float(np.dot(b_vec, x))
-                if rz <= _PCG_ENERGY_TOL * max(abs(bx), 1e-30):
-                    var_a = max(0.0, bx)
-                    return 2.0 * var_a if is_pal_both else var_a
-
-                p_vec = z_vec.copy()
-                converged_pcg = False
-                for _ in range(_PCG_MAX_ITER):
-                    ap = eff_basis.T @ (w_inv * (eff_basis @ p_vec))
-                    p_ap = float(np.dot(p_vec, ap))
-                    if p_ap <= 0.0 or not math.isfinite(p_ap):
-                        break
-                    alpha = rz / p_ap
-                    x = x + alpha * p_vec
-                    r_vec = r_vec - alpha * ap
-                    z_vec, info = dpotrs(l_0, r_vec, lower=1)
-                    if info != 0:
-                        break
-                    rz_new = float(np.dot(r_vec, z_vec))
-                    bx = float(np.dot(b_vec, x))
-                    if rz_new <= _PCG_ENERGY_TOL * max(abs(bx), 1e-30):
-                        converged_pcg = True
-                        break
-                    if rz <= 0.0 or not math.isfinite(rz_new):
-                        break
-                    p_vec = z_vec + (rz_new / rz) * p_vec
-                    rz = rz_new
-
-                if converged_pcg:
-                    var_a = max(0.0, float(np.dot(b_vec, x)))
-                    return 2.0 * var_a if is_pal_both else var_a
-
-    # Exact single-RHS dsyrk + Cholesky fallback.
+    # Exact single-RHS dsyrk + Cholesky solve (PCG removed per Audit B S5).
     inv_sqrt_m = 1.0 / np.sqrt(m_pos)
     weighted_basis = np.ascontiguousarray(eff_basis * inv_sqrt_m[:, None], dtype=np.float64)
     fisher_mat = la.blas.dsyrk(1.0, weighted_basis.T, trans=0, lower=1)
@@ -496,36 +451,6 @@ def _call_ipf_solver(
     return solver(obs, **kwargs)
 
 
-def _g2_masked(
-    obs: np.ndarray,
-    exp: np.ndarray,
-    active_mask: np.ndarray | None = None,
-) -> float:
-    """Poisson deviance G^2 summed over active cells (0 log(0/m) = 0; +inf if obs>0 & exp<=0)."""
-    obs_arr = np.asarray(obs, dtype=np.float64)
-    exp_arr = np.asarray(exp, dtype=np.float64)
-    if active_mask is None:
-        act = np.ones(obs_arr.shape, dtype=bool)
-    else:
-        act = np.asarray(active_mask, dtype=bool).reshape(obs_arr.shape)
-
-    if not np.any(act):
-        return 0.0
-
-    o = obs_arr[act]
-    e = exp_arr[act]
-    pos = o > 0.0
-    if np.any(e[pos] <= 0.0):
-        return float(np.inf)
-
-    safe_e = np.where(pos, e, 1.0)
-    safe_o = np.where(pos, o, 1.0)
-    # Cell-wise non-negative form: 2 * [o * log(o/e) - (o - e)] >= 0
-    terms = np.where(pos, o * np.log(safe_o / safe_e), 0.0) - (o - e)
-    val = float(2.0 * np.sum(terms))
-    return max(0.0, val)
-
-
 def _cell_deviance(obs: np.ndarray, exp: np.ndarray, active: np.ndarray) -> np.ndarray:
     """Element-wise single-cell Poisson deviance d(x) = 2[n log(n/m) - (n - m)]."""
     out = np.zeros_like(obs, dtype=np.float64)
@@ -553,11 +478,6 @@ def _chi2_1df_sf(stat: float) -> float:
     if stat <= 0.0:
         return 1.0
     return float(special.erfc(math.sqrt(0.5 * stat)))
-
-
-def _norm_two_sided_p(z: np.ndarray) -> np.ndarray:
-    """Accurate two-sided normal p-value 2 * Phi(-|z|) = erfc(|z| / sqrt(2))."""
-    return np.asarray(special.erfc(np.abs(z) / math.sqrt(2.0)), dtype=np.float64)
 
 
 def _has_zero_submargin_after_blanking(
@@ -1485,9 +1405,9 @@ def scan_mask_with_peeling(
             final_scan_cached = cur_scan
             break
 
-        # Detect exact/near algebraic alias classes (e.g. C*AG {CAAG, CTAG} tie or
-        # 2-vs-2 palindromic fibre symmetry like {AAT/ATT, ACT/AGT}) BEFORE
-        # attributing a sign or p-value to a single arbitrarily chosen word (P3-C2).
+        # Detect exact/near algebraic collinear alias classes (e.g. C*AG {CAAG, CTAG} tie
+        # or 2-vs-2 palindromic fibre symmetry). Exact-|G^2| and loose-tie guards removed
+        # per Audit B S3 (0 firings in 34,400 simulated tables and E. coli).
         alias_map = _find_collinear_alias_groups(
             cur_fisher,
             sel,
@@ -1495,54 +1415,7 @@ def scan_mask_with_peeling(
             identifiable_mask=identifiable_rows,
         )
         alias_members: set[int] = set(alias_map.get(best_row, [best_row]))
-
-        # Also catch:
-        # (a) exact likelihood-ratio symmetry ties between (r-1)-margin-adjacent
-        #     orbits (min orbit Hamming distance == 1, e.g. equal ACGT+ACGA inducing
-        #     identically tied |G^2_1| on ACGC vs ACGG with mirrored M_1 fits) so
-        #     independent equal-strength motifs at d_H >= 2 (e.g. AAAA + CCCC) still
-        #     peel sequentially, and
-        # (b) looser near-tied |G^2_1| candidates whose augmented M_1 fit agrees
-        #     with best_row on the active intersection.
         _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
-        g2_exact_tie_tol = max(1e-9 * best_g2_abs, 1e-8)
-        g2_tie_tol = max(1e-5 * best_g2_abs, 1e-5)
-        best_exp_m1 = np.asarray(best_m1_res.expected, dtype=np.float64)
-
-        def _is_margin_adjacent_orbit(orbit_a: tuple[int, ...], orbit_b: tuple[int, ...]) -> bool:
-            for ua in orbit_a:
-                for ub in orbit_b:
-                    xor_val = int(ua) ^ int(ub)
-                    d_h = 0
-                    for shift in range(0, 2 * r, 2):
-                        if (xor_val >> shift) & 3:
-                            d_h += 1
-                            if d_h > 1:
-                                break
-                    if d_h == 1:
-                        return True
-            return False
-
-        for row in cand_rows:
-            row_i = int(row)
-            if row_i in alias_members:
-                continue
-            cand_g2_abs = abs(step_cache[row_i][0])
-            dg2 = abs(cand_g2_abs - best_g2_abs)
-            if dg2 <= g2_exact_tie_tol and _is_margin_adjacent_orbit(
-                best_orbit, step_cache[row_i][6]
-            ):
-                alias_members.add(row_i)
-            elif dg2 <= g2_tie_tol:
-                cand_m1_res = step_cache[row_i][4]
-                cand_m1_mask = step_cache[row_i][5]
-                both_active = best_m1_mask & cand_m1_mask
-                if np.any(both_active):
-                    cand_exp_m1 = np.asarray(cand_m1_res.expected, dtype=np.float64)
-                    diff_max = float(np.max(np.abs(best_exp_m1[both_active] - cand_exp_m1[both_active])))
-                    scale_ref = max(1.0, float(np.max(np.abs(best_exp_m1[both_active]))))
-                    if diff_max <= 1e-4 * scale_ref:
-                        alias_members.add(row_i)
 
         if len(alias_members) >= 2:
             aid = next_alias_id

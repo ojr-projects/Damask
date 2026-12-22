@@ -452,16 +452,10 @@ def test_s9_equal_freq_contrast_rung3_irreducible() -> None:
     assert scan_seq.rung2_p[acgt] > 0.05
     assert scan_seq.irreducible_rung[acgt] == 3
 
-    # Verify per-sequence Fisher Rung 1 matches scipy.stats.fisher_exact verbatim
-    pres_arr, n_fg, n_bg = pres4
-    _, p_exact_ref = sp_stats.fisher_exact(
-        [[int(pres_arr[acgt, 1]), n_fg - int(pres_arr[acgt, 1])],
-         [int(pres_arr[acgt, 0]), n_bg - int(pres_arr[acgt, 0])]],
-        alternative="two-sided",
-    )
-    assert abs(scan_seq.rung1_p[acgt] - float(p_exact_ref)) < 1e-15
+    # Per-sequence Fisher Rung 1 removed per Audit C #9; window-level Rung 1 is used consistently.
+    assert np.allclose(scan_seq.rung1_p, scan_win.rung1_p)
 
-    # Small sequence count (< 20) falls back to window-level Rung 1
+    # Small sequence count (< 20) also uses window-level Rung 1
     small_pres = (np.zeros((256, 2), dtype=np.int64), 10, 10)
     _, scan_fb = contrasts.test_contrast_c1_mask(tbl4, seq_presence_counts=small_pres)
     assert np.allclose(scan_fb.rung1_p, scan_win.rung1_p)
@@ -513,73 +507,8 @@ def test_c1_boundary_zero_cell_haldane_fallback() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5. C2 reference-corpus prior converges toward C1 when bg >> fg
+# 5. (C2 removed per P4-X4)
 # ---------------------------------------------------------------------------
-def test_c2_prior_converges_to_c1_as_bg_grows() -> None:
-    rng = np.random.default_rng(606)
-    mask = Mask((0, 1, 3))
-    # Build fg counts with a clear top-order signal on word 5, and base bg counts with different interaction
-    fg_counts = rng.poisson(40, size=(4, 4, 4)).astype(np.int64)
-    fg_counts[0, 1, 1] += 45  # code 5
-    bg_unit = rng.poisson(40, size=(4, 4, 4)).astype(np.int64)
-    bg_unit[2, 2, 1] += 25  # background-specific interaction
-
-    fg_tbl = MaskCountTable(
-        mask=mask,
-        counts=fg_counts,
-        n_windows=int(fg_counts.sum()),
-        n_loci=int(fg_counts.sum()),
-        strand_mode="single",
-    )
-
-    g2_diffs: list[float] = []
-    delta_diffs: list[float] = []
-    for scale in (10, 100, 1000, 10_000):
-        bg_scaled = bg_unit * scale
-        bg_tbl = MaskCountTable(
-            mask=mask,
-            counts=bg_scaled,
-            n_windows=int(bg_scaled.sum()),
-            n_loci=int(bg_scaled.sum()),
-            strand_mode="single",
-        )
-        c2_mask_res, c2_scan, _ = contrasts.test_contrast_c2_prior(
-            fg_tbl, bg_tbl, pseudocount=0.5, t2a_screen_z=0.0, max_peel=0
-        )
-
-        c1_counts = np.stack([bg_scaled, fg_counts], axis=-1)
-        c1_tbl = MaskCountTable(
-            mask=mask,
-            counts=c1_counts,
-            n_windows=int(c1_counts.sum()),
-            n_loci=int(c1_counts.sum()),
-            strand_mode="single",
-            label_levels=("bg", "fg"),
-        )
-        c1_mask_res, c1_scan = contrasts.test_contrast_c1_mask(
-            c1_tbl, t2a_screen_z=0.0, compute_rungs=False
-        )
-
-        g2_diffs.append(abs(c2_mask_res.g2 - c1_mask_res.g2))
-        delta_diffs.append(abs(c2_scan.delta_hat[5] - c1_scan.joint_delta_diff[5]))
-
-    # Monotonic convergence to C1 limit as bg >> fg
-    assert g2_diffs[0] > g2_diffs[1] > g2_diffs[2] > g2_diffs[3]
-    assert g2_diffs[-1] < 0.05
-    assert delta_diffs[-1] < 1e-3
-
-    # Validation checks
-    with pytest.raises(ValueError, match="mask"):
-        contrasts.test_contrast_c2_prior(
-            fg_tbl,
-            MaskCountTable(
-                mask=Mask((0, 1, 2)),
-                counts=bg_unit,
-                n_windows=int(bg_unit.sum()),
-                n_loci=int(bg_unit.sum()),
-                strand_mode="single",
-            ),
-        )
 
 
 # ---------------------------------------------------------------------------

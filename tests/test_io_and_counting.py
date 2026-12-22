@@ -10,7 +10,6 @@ import pytest
 
 from damask import counting, io as dio
 from damask.counting import (
-    count_contiguous_kmer_blocks,
     count_contiguous_kmers,
     count_mask,
     count_mask_blocks,
@@ -420,14 +419,6 @@ def test_contiguous_kmers_and_blocks(use_cpp: bool) -> None:
                 expected1 = fwd1 + fwd1[::-1] if eff_sm == "both" else fwd1
                 assert np.array_equal(arr, expected1)
 
-            blk = count_contiguous_kmer_blocks(
-                c_both, k, block_size=35, max_blocks=5, strand_mode=sm, use_cpp=use_cpp
-            )
-            assert blk.dtype == np.int32
-            assert blk.shape[1:] == (4,) * k
-            assert blk.shape[0] <= 5
-            assert np.array_equal(blk.sum(axis=0, dtype=np.int64), arr)
-
 
 @pytest.mark.parametrize("use_cpp", [False, True])
 @pytest.mark.parametrize("strand_mode", ["single", "both"])
@@ -542,27 +533,8 @@ def test_cpp_vs_numpy_exact_parity_all_kernels(strand_mode: str) -> None:
         assert rd.n_windows == rp.n_windows and rt.n_windows == rp.n_windows
         assert rd.n_loci == rp.n_loci and rt.n_loci == rp.n_loci
 
-    # Contiguous k-mers and blocks
+    # Contiguous k-mers
     for k in (1, 2, 3, 5):
         kc = count_contiguous_kmers(corpus, k, use_cpp=True)
         kp = count_contiguous_kmers(corpus, k, use_cpp=False)
         assert np.array_equal(kc, kp)
-
-        kbc = count_contiguous_kmer_blocks(corpus, k, block_size=15_000, max_blocks=12, use_cpp=True)
-        kbp = count_contiguous_kmer_blocks(corpus, k, block_size=15_000, max_blocks=12, use_cpp=False)
-        assert np.array_equal(kbc, kbp)
-
-
-def test_contiguous_kmer_blocks_int32_overflow_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify NumPy fallback rejects int32 overflow identically to C++."""
-    corpus = corpus_from_sequences(["AAAA"], strand_mode="single")
-    real_bincount = np.bincount
-
-    def _huge_bincount(x: np.ndarray, *args: object, **kwargs: object) -> np.ndarray:
-        out = real_bincount(x, *args, **kwargs)
-        out[0] = np.iinfo(np.int32).max + 1
-        return out
-
-    monkeypatch.setattr(counting.np, "bincount", _huge_bincount)
-    with pytest.raises(OverflowError):
-        count_contiguous_kmer_blocks(corpus, 1, block_size=10, use_cpp=False)

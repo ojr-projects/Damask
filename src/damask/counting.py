@@ -566,80 +566,6 @@ def count_contiguous_kmers(
     return counts_flat.reshape((ALPHABET_SIZE,) * ki)
 
 
-def count_contiguous_kmer_blocks(
-    corpus: Corpus,
-    k: int,
-    *,
-    block_size: int = 50_000,
-    max_blocks: int = 256,
-    block_unit: BlockUnit = "chunk",
-    strand_mode: StrandMode | None = None,
-    use_cpp: bool = True,
-) -> np.ndarray:
-    """Count macro-blocked contiguous ``k``-mers into a shape-``(B,) + (4,)*k`` ``int32`` tensor."""
-    ki = _validate_k(k)
-    eff_strand = _resolve_strand_mode(corpus, strand_mode)
-    both = eff_strand == "both"
-    n_words = ALPHABET_SIZE ** ki
-    rc_perm = _get_rc_perm_u32(ki)
-
-    seq_chunk_offsets, chunk_to_block, eff_block_size, n_blocks, _ = _build_block_plan(
-        corpus,
-        ki,
-        block_size=block_size,
-        max_blocks=max_blocks,
-        block_unit=block_unit,
-    )
-
-    if use_cpp and _has_core_symbol("count_contiguous_kmer_blocks"):
-        out_bc = np.empty((n_blocks, n_words), dtype=np.int32)
-        _core.count_contiguous_kmer_blocks(
-            corpus.concat_bases,
-            corpus.offsets,
-            ki,
-            rc_perm,
-            both,
-            seq_chunk_offsets,
-            chunk_to_block,
-            eff_block_size,
-            n_blocks,
-            out_bc,
-        )
-        return out_bc.reshape((n_blocks,) + (ALPHABET_SIZE,) * ki)
-
-    block_counts_64 = np.zeros((n_blocks, n_words), dtype=np.int64)
-    positions = tuple(range(ki))
-    for i in range(corpus.n_seqs):
-        seq = corpus.seq_view(i)
-        if len(seq) < ki:
-            continue
-        n_starts = len(seq) - ki + 1
-        valid, codes = _extract_seq_codes_numpy(seq, positions, n_starts)
-        if not valid.any():
-            continue
-        if eff_block_size <= 0:
-            b = int(chunk_to_block[int(seq_chunk_offsets[i])])
-            block_counts_64[b] += np.bincount(codes[valid], minlength=n_words)
-        else:
-            c0 = int(seq_chunk_offsets[i])
-            raw_c = c0 + (np.arange(n_starts, dtype=np.int64) // eff_block_size)
-            b_ids = chunk_to_block[raw_c].astype(np.int64, copy=False)
-            b_lo = int(b_ids[0])
-            b_hi = int(b_ids[-1])
-            n_span_b = b_hi - b_lo + 1
-            flat_idx = (b_ids[valid] - b_lo) * n_words + codes[valid]
-            sub = np.bincount(flat_idx, minlength=n_span_b * n_words).reshape(n_span_b, n_words)
-            block_counts_64[b_lo : b_hi + 1] += sub
-
-    if both and n_blocks > 0:
-        block_counts_64 = block_counts_64 + block_counts_64[:, rc_perm]
-
-    if n_blocks > 0 and int(block_counts_64.max()) > np.iinfo(np.int32).max:
-        raise OverflowError("Block count exceeded int32 maximum")
-
-    return block_counts_64.astype(np.int32).reshape((n_blocks,) + (ALPHABET_SIZE,) * ki)
-
-
 def extract_sparse_seq_windows(
     corpus: Corpus,
     mask: Mask,
@@ -736,7 +662,6 @@ def extract_sparse_seq_windows(
 
 
 __all__ = [
-    "count_contiguous_kmer_blocks",
     "count_contiguous_kmers",
     "count_mask",
     "count_mask_blocks",

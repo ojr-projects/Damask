@@ -14,7 +14,6 @@ from damask.priors import (
     fit_markov_chain,
     markov_order_for_mask,
     markov_prior_for_mask,
-    reference_corpus_prior,
     uniform_prior,
 )
 from damask.types import Mask
@@ -230,37 +229,3 @@ def test_e3_palindromic_symmetrisation_both_vs_single() -> None:
     q_asym_single = markov_prior_for_mask(asym_mask, c3, strand_mode="single")
     assert np.allclose(q_asym_both, q_asym_single, atol=1e-15)
     assert float(np.max(np.abs(q_asym_both.ravel() - q_asym_both.ravel()[rc_perm_3]))) > 1e-3
-
-
-def test_c2_reference_corpus_prior() -> None:
-    rng = np.random.default_rng(404)
-    ref_counts = rng.integers(0, 30, size=(4, 4, 4)).astype(np.float64)
-    ref_counts[0, 0, 0] = 0.0  # zero cell in reference
-
-    # Default pseudocount=0.5 guarantees strictly positive support -> finite G^2
-    q = reference_corpus_prior(ref_counts, pseudocount=0.5)
-    assert q.shape == (4, 4, 4)
-    assert np.isclose(q.sum(), 1.0, atol=1e-15)
-    assert np.all(q > 0.0)
-
-    fg_counts = rng.integers(1, 20, size=(4, 4, 4)).astype(np.float64)
-    fg_counts[0, 0, 0] = 5.0
-    fit = ipf(fg_counts, prior=q, use_cpp=False)
-    assert fit.converged
-    assert np.isfinite(g2_statistic(fg_counts, fit.expected))
-
-    # Palindromic symmetrisation when mask.is_palindromic and strand_mode="both"
-    pal_mask = Mask((0, 2, 4))
-    rc_perm = build_rc_word_perm(3)
-    q_sym = reference_corpus_prior(
-        ref_counts, pseudocount=0.5, mask=pal_mask, strand_mode="both"
-    )
-    assert np.allclose(q_sym.ravel(), q_sym.ravel()[rc_perm], atol=1e-15)
-    assert np.isclose(q_sym.sum(), 1.0, atol=1e-15)
-
-    # Error on all-zero counts with pseudocount=0
-    with pytest.raises(ValueError):
-        reference_corpus_prior(np.zeros((4, 4)), pseudocount=0.0)
-    # Shape mismatch against mask raises
-    with pytest.raises(ValueError):
-        reference_corpus_prior(np.ones((4, 4)), mask=pal_mask)

@@ -20,7 +20,6 @@ from damask.synth import (
     generate_with_repeats,
     plant_word,
     planted_table_expected,
-    shuffle_markov_empirical,
 )
 from damask.types import ALPHABET_SIZE, BASE_INVALID, Corpus, Mask
 
@@ -135,11 +134,6 @@ def test_determinism_and_csr_invariants() -> None:
     assert np.array_equal(pi1, pi2)
     assert np.array_equal(T1, T2)
 
-    s1 = shuffle_markov_empirical(m1, order=2, seed=11)
-    s2 = shuffle_markov_empirical(m1, order=2, seed=11)
-    _assert_valid_csr(s1, 15, 1200)
-    assert np.array_equal(s1.concat_bases, s2.concat_bases)
-
     p1 = plant_word(c1, mask, w, log_fold_lambda=0.5, seed=9)
     p2 = plant_word(c1, mask, w, log_fold_lambda=0.5, seed=9)
     _assert_valid_csr(p1, 20, 2000)
@@ -199,13 +193,6 @@ def test_throughput_1mb() -> None:
     dt_m1 = time.perf_counter() - t0
     assert c_m1.total_bases == 1_000_000
     assert dt_m1 < 0.5, f"generate_markov(order=2, 1x1Mb) took {dt_m1:.3f}s"
-
-    # Empirical shuffle 1 Mb
-    t0 = time.perf_counter()
-    c_shuf = shuffle_markov_empirical(c_m, order=2, seed=3)
-    dt_shuf = time.perf_counter() - t0
-    assert c_shuf.total_bases == 1_000_000
-    assert dt_shuf < 0.5, f"shuffle_markov_empirical 1 Mb took {dt_shuf:.3f}s"
 
     # Plant word 1 Mb
     t0 = time.perf_counter()
@@ -300,56 +287,6 @@ def test_generate_markov_empirical_transition_fidelity_and_periodic() -> None:
     c_short, pi_s, _ = generate_markov(100, 2, order=4, seed=3)
     _assert_valid_csr(c_short, 100, 200)
     assert pi_s.shape == (4, 4, 4, 4)
-
-
-# ---------------------------------------------------------------------------
-# 5. shuffle_markov_empirical
-# ---------------------------------------------------------------------------
-def test_shuffle_markov_empirical_preserves_metadata_lengths_and_transitions() -> None:
-    # Variable-length corpus with N-bases and full metadata
-    rng = np.random.default_rng(10)
-    lengths = np.array([15, 0, 3, 500, 2500, 6000, 400, 120] + [300] * 40, dtype=np.int64)
-    offsets = np.concatenate(([0], np.cumsum(lengths))).astype(np.int64)
-    c_src, _, T_true = generate_markov(1, int(offsets[-1]), order=1, dirichlet_alpha=0.5, seed=21)
-    bases = c_src.concat_bases.copy()
-    bases[50:60] = BASE_INVALID  # inject Ns
-    n_seqs = len(lengths)
-    orig = Corpus(
-        concat_bases=bases,
-        offsets=offsets,
-        seq_ids=tuple(f"var_{i}" for i in range(n_seqs)),
-        strand_mode="single",
-        labels=rng.integers(0, 2, size=n_seqs, dtype=np.int32),
-        covariates=rng.normal(size=n_seqs).astype(np.float64),
-        strata=rng.integers(0, 3, size=n_seqs, dtype=np.int32),
-    )
-
-    shuf = shuffle_markov_empirical(orig, order=1, pseudocount=0.5, seed=99)
-    assert np.array_equal(shuf.offsets, orig.offsets)
-    assert np.array_equal(shuf.lengths, orig.lengths)
-    assert shuf.seq_ids == orig.seq_ids
-    assert shuf.strand_mode == orig.strand_mode
-    assert np.array_equal(shuf.labels, orig.labels)
-    assert np.array_equal(shuf.covariates, orig.covariates)
-    assert np.array_equal(shuf.strata, orig.strata)
-    assert np.all(shuf.concat_bases < ALPHABET_SIZE)
-
-    # Check empirical 1st-order transitions match original closely
-    tab_orig = _count_mask_table(orig, Mask((0, 1)))
-    tab_shuf = _count_mask_table(shuf, Mask((0, 1)))
-    T_orig = tab_orig / tab_orig.sum(axis=-1, keepdims=True)
-    T_shuf = tab_shuf / tab_shuf.sum(axis=-1, keepdims=True)
-    assert np.max(np.abs(T_shuf - T_orig)) < 0.03
-    assert np.max(np.abs(T_shuf - T_true)) < 0.04
-
-    # Order-0 shuffle preserves base composition
-    shuf0 = shuffle_markov_empirical(orig, order=0, pseudocount=0.5, seed=5)
-    assert np.array_equal(shuf0.offsets, orig.offsets)
-    assert shuf0.seq_ids == orig.seq_ids
-    valid_orig = orig.concat_bases[orig.concat_bases < ALPHABET_SIZE]
-    p_orig = np.bincount(valid_orig, minlength=4) / len(valid_orig)
-    p_shuf0 = np.bincount(shuf0.concat_bases, minlength=4) / shuf0.total_bases
-    assert np.allclose(p_shuf0, p_orig, atol=0.02)
 
 
 # ---------------------------------------------------------------------------

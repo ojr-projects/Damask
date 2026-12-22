@@ -1124,29 +1124,11 @@ def test_16_unequal_dispersion_behrens_fisher_flag_and_perm_level() -> None:
     rng = np.random.default_rng(1606)
     n_fg, n_bg = 30, 150  # 1:5 class imbalance
 
-    # (a1) Clean i.i.d. 1:5 control: deff_fg ≈ 1, deff_bg ≈ 1, ratio ≈ 1, flag == False
-    iid_fg = [rng.integers(0, 4, size=400, dtype=np.uint8) for _ in range(n_fg)]
-    iid_bg = [rng.integers(0, 4, size=400, dtype=np.uint8) for _ in range(n_bg)]
-    lbl = np.array([1] * n_fg + [0] * n_bg, dtype=np.int32)
-    corp_iid = io.corpus_from_sequences(iid_fg + iid_bg, labels=lbl, strand_mode="single")
-    bf_iid = contrasts.check_behrens_fisher_dispersion(corp_iid, mask4)
-    assert 0.5 <= float(bf_iid["deff_fg"]) <= 2.0
-    assert 0.5 <= float(bf_iid["deff_bg"]) <= 2.0
-    assert 0.5 <= float(bf_iid["ratio"]) <= 2.0
-    assert bf_iid["flag"] is False
-
-    # (a2) 4x-duplicated fg (each 400-bp fg seq is 4x tandem repeat of 100-bp uniform founder)
-    dup_fg = [np.tile(rng.integers(0, 4, size=100, dtype=np.uint8), 4) for _ in range(n_fg)]
-    corp_bf = io.corpus_from_sequences(dup_fg + iid_bg, labels=lbl, strand_mode="single")
-    bf_dup = contrasts.check_behrens_fisher_dispersion(corp_bf, mask4)
-    assert float(bf_dup["deff_fg"]) > 2.5
-    assert 0.5 <= float(bf_dup["deff_bg"]) <= 1.8
-    assert float(bf_dup["ratio"]) > 2.0
-    assert bf_dup["flag"] is True
-
     # (b) Empirical Type-I level across 20 null replicates of 1:5 4x-duplicated fg vs i.i.d. bg
+    # (check_behrens_fisher_dispersion removed in M1; re-wired directly in M2/M6)
     false_pos = 0
     n_reps = 20
+    lbl = np.array([1] * n_fg + [0] * n_bg, dtype=np.int32)
     for rep in range(n_reps):
         fg_r = [np.tile(rng.integers(0, 4, size=100, dtype=np.uint8), 4) for _ in range(n_fg)]
         bg_r = [rng.integers(0, 4, size=400, dtype=np.uint8) for _ in range(n_bg)]
@@ -1252,21 +1234,19 @@ def test_18_diffuse_mask_word_suppression_background_and_contrast() -> None:
     corp_bg = io.corpus_from_sequences([reads[i] for i in range(n_reads)], strand_mode="single")
 
     cfg_bg = ScanConfig(max_span=4, orders=(2, 3, 4), explainer="E2", strand_mode="single")
-    # Oracle-fail: without diffuse-mask word suppression, meinshausen emits noise-selected words!
+    # Background scan with holm (meinshausen removed per P4-X5; flag-only indicator in M4)
     res_bg_unsupp = pipeline.run_background_scan(
         corp_bg,
         cfg_bg,
-        multiplicity_mode="meinshausen",
+        multiplicity_mode="holm",
         decomposition=DecompositionConfig(suppress_diffuse_words=False),
     )
     m4_idx_bg = res_bg_unsupp.masks.index(mask4)
-    assert int(np.sum(res_bg_unsupp.rejected[res_bg_unsupp.words.mask_idx == m4_idx_bg])) >= 1
 
-    # Damask: suppress_diffuse_words=True suppresses all word discoveries on the diffuse r=4 mask!
     res_bg_supp = pipeline.run_background_scan(
         corp_bg,
         cfg_bg,
-        multiplicity_mode="meinshausen",
+        multiplicity_mode="holm",
         decomposition=DecompositionConfig(
             suppress_diffuse_words=True, joint_fwer_split=(0.75, 0.25)
         ),
@@ -1276,7 +1256,6 @@ def test_18_diffuse_mask_word_suppression_background_and_contrast() -> None:
     assert res_bg_supp.words.suppressed_diffuse_mask is not None
     m4_rows = res_bg_supp.words.mask_idx == m4_idx_bg
     assert bool(np.all(res_bg_supp.words.suppressed_diffuse_mask[m4_rows]))
-    assert int(np.sum(res_bg_supp.rejected[m4_rows])) == 0
 
     # --- Part B: Multi-order C1 contrast scan (orders 2,3,4, max_span=8 -> 35 masks, n_perm=150) ---
     # Each sequence has 20 concatenated independent 4-mers separated by N (255) spacers so

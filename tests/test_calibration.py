@@ -223,62 +223,6 @@ class TestBlockJackknifeVariance:
 
 
 # ---------------------------------------------------------------------------
-# 2. loo_ipf_e3_variance (S2 Pierce 1982 deflation diagnostic)
-# ---------------------------------------------------------------------------
-class TestLooIpfE3Variance:
-    @pytest.mark.parametrize(("m_order", "positions"), [(1, (0, 2)), (2, (0, 1, 3))])
-    def test_captures_pierce_deflation_on_markov_sequence(
-        self, m_order: int, positions: tuple[int, ...]
-    ) -> None:
-        corpus, _, _ = synth.generate_markov(
-            80, 2000, order=m_order, dirichlet_alpha=0.5, seed=601 + m_order, strand_mode="single"
-        )
-        mask = Mask(positions)
-        table = counting.count_mask(corpus, mask)
-        blocks = counting.count_mask_blocks(corpus, mask, block_unit="sequence", max_blocks=80)
-        kmer_blocks = counting.count_contiguous_kmer_blocks(
-            corpus, m_order + 1, block_unit="sequence", max_blocks=80
-        )
-
-        out = calibration.loo_ipf_e3_variance(table, blocks, kmer_blocks)
-        assert out["all_converged"] is True
-        assert out["markov_order"] == m_order
-        assert out["n_blocks"] == 80
-        assert out["var_fixed"].shape == (4 ** mask.order,)
-        assert out["var_loo"].shape == (4 ** mask.order,)
-        assert out["ratio_loo_to_fixed"].shape == (4 ** mask.order,)
-
-        # Pierce (1982): re-estimating q^{(-b)} captures positive Cov(n_S, q_hat),
-        # yielding strictly deflated residual variance and expected G^2 vs fixed q_hat.
-        assert out["mean_ratio_loo_to_fixed"] < 0.90
-        assert out["mean_g2_loo"] < out["mean_g2_fixed"]
-        assert out["g2_ratio_loo_to_fixed"] < 0.90
-
-        # uint32 kmer_blocks produces identical results.
-        out_u32 = calibration.loo_ipf_e3_variance(table, blocks, kmer_blocks.astype(np.uint32))
-        np.testing.assert_allclose(out_u32["var_loo"], out["var_loo"], rtol=1e-13, atol=1e-13)
-
-    def test_contiguous_r2_m0_has_unit_ratio(self) -> None:
-        corpus = synth.generate_iid(40, 1000, seed=610, strand_mode="both")
-        mask = Mask((0, 1))
-        table = counting.count_mask(corpus, mask)
-        blocks = counting.count_mask_blocks(corpus, mask, block_unit="sequence", max_blocks=40)
-        kmer_blocks = counting.count_contiguous_kmer_blocks(
-            corpus, 1, block_unit="sequence", max_blocks=40
-        )
-        out = calibration.loo_ipf_e3_variance(table, blocks, kmer_blocks)
-        assert out["markov_order"] == 0
-        np.testing.assert_allclose(out["var_loo"], out["var_fixed"], rtol=1e-14, atol=1e-14)
-        assert out["mean_ratio_loo_to_fixed"] == pytest.approx(1.0, abs=1e-12)
-
-        # Linearised block_jackknife_variance closely tracks exact LOO-IPF var_fixed.
-        ipf_res = ipf.ipf(table.counts)
-        fisher = stats.build_null_space_fisher(ipf_res.expected, is_palindromic_both_strand=True)
-        bv = calibration.block_jackknife_variance(table, blocks, ipf_res, fisher)
-        np.testing.assert_allclose(bv.var_emp, out["var_fixed"], rtol=0.05, atol=1e-6)
-
-
-# ---------------------------------------------------------------------------
 # 3. rao_scott_scale_t1 (Wishart-safe 1st & 2nd order + palindromic)
 # ---------------------------------------------------------------------------
 class TestRaoScottScaleT1:
@@ -566,42 +510,4 @@ class TestMinimumEffectTest:
             calibration.minimum_effect_test(delta, se, delta0=-0.1)
 
 
-# ---------------------------------------------------------------------------
-# 7. parametric_bootstrap_max_t
-# ---------------------------------------------------------------------------
-class TestParametricBootstrapMaxT:
-    def test_determinism_and_null_distribution_single_strand(self) -> None:
-        m0 = np.full((4, 4, 4), 200.0, dtype=np.float64)
-        acc1 = calibration.parametric_bootstrap_max_t(m0, n_boot=120, seed=1234)
-        acc2 = calibration.parametric_bootstrap_max_t(m0, n_boot=120, seed=1234)
-        acc3 = calibration.parametric_bootstrap_max_t(m0, n_boot=120, seed=5678)
 
-        assert isinstance(acc1, MaxTAccumulator)
-        assert acc1.n_perm == 120
-        assert acc1.n_updates == 1
-        np.testing.assert_array_equal(acc1.max_stats, acc2.max_stats)
-        assert not np.array_equal(acc1.max_stats, acc3.max_stats)
-
-        assert np.all(np.isfinite(acc1.max_stats))
-        assert np.all(acc1.max_stats >= 0.0)
-        med = float(np.median(acc1.max_stats))
-        # Max of 64 correlated N(0, 1) z-scores has median roughly ~2.3..3.3.
-        assert 1.8 <= med <= 3.8
-
-        # Phipson-Smyth empirical p-values distinguish extreme vs null stats.
-        p_vals = acc1.empirical_p(np.array([0.5, 8.0]))
-        assert p_vals[0] > 0.5
-        assert p_vals[1] == pytest.approx(1.0 / 121.0, rel=1e-12)
-
-    def test_palindromic_both_strand_bootstrap_preserves_calibration(self) -> None:
-        # On a palindromic both-strand (4, 4) table (10 canonical orbits, df=6),
-        # symmetrised Poisson bootstrap yields calibrated max |z| distribution.
-        m0 = np.full((4, 4), 400.0, dtype=np.float64)
-        acc = calibration.parametric_bootstrap_max_t(
-            m0, n_boot=150, is_palindromic_both_strand=True, seed=4321
-        )
-        assert acc.n_perm == 150
-        assert np.all(np.isfinite(acc.max_stats))
-        med = float(np.median(acc.max_stats))
-        # Max of 10 correlated N(0,1) scores (df=6) has median roughly ~1.4..2.4.
-        assert 1.1 <= med <= 2.7

@@ -34,7 +34,6 @@ from scipy import optimize, stats as sp_stats
 
 from damask import _core
 from damask.counting import (
-    count_contiguous_kmer_blocks,
     count_contiguous_kmers,
     count_mask,
     count_mask_blocks,
@@ -56,7 +55,6 @@ from damask.priors import (
     fit_markov_chain,
     markov_order_for_mask,
     markov_prior_for_mask,
-    reference_corpus_prior,
     uniform_prior,
 )
 from damask.stats import (
@@ -409,22 +407,13 @@ class TestCountingCppVsNumpyParity:
                     blk_cpp.block_windows,
                 )
 
-    def test_count_contiguous_kmers_and_blocks_parity(self) -> None:
+    def test_count_contiguous_kmers_parity(self) -> None:
         corpus = self._make_tricky_corpus(strand_mode="both")
         for k in (1, 2, 3, 5):
             for sm in ("single", "both"):
                 c_cpp = count_contiguous_kmers(corpus, k, strand_mode=sm, use_cpp=True)
                 c_py = count_contiguous_kmers(corpus, k, strand_mode=sm, use_cpp=False)
                 np.testing.assert_array_equal(c_cpp, c_py)
-
-                b_cpp = count_contiguous_kmer_blocks(
-                    corpus, k, block_size=12_000, max_blocks=8, strand_mode=sm, use_cpp=True
-                )
-                b_py = count_contiguous_kmer_blocks(
-                    corpus, k, block_size=12_000, max_blocks=8, strand_mode=sm, use_cpp=False
-                )
-                np.testing.assert_array_equal(b_cpp, b_py)
-                np.testing.assert_array_equal(b_cpp.sum(axis=0, dtype=np.int64), c_cpp)
 
         # Also exercise the k > 10 single-histogram branch in C++
         small_corp = generate_iid(4, 200, seed=99, strand_mode="single")
@@ -1277,7 +1266,7 @@ from damask.types import Mask, BASE_INVALID
 from damask.io import corpus_from_sequences
 from damask.counting import (
     count_mask, count_masks, count_mask_blocks,
-    count_contiguous_kmers, count_contiguous_kmer_blocks, extract_sparse_seq_windows,
+    count_contiguous_kmers, extract_sparse_seq_windows,
 )
 from damask.ipf import ipf_batch
 from damask.fibre import exact_fibre_batch
@@ -1300,7 +1289,6 @@ c_dir = [t.counts for t in count_masks(corp, masks, use_cpp=True, _cpp_method="d
 c_tree = [t.counts for t in count_masks(corp, masks, use_cpp=True, _cpp_method="tree")]
 blk = count_mask_blocks(corp, masks[-1], block_size=25_000, max_blocks=16, use_cpp=True)
 ck = count_contiguous_kmers(corp, 5, use_cpp=True)
-ckb = count_contiguous_kmer_blocks(corp, 5, block_size=25_000, max_blocks=16, use_cpp=True)
 so, wc = extract_sparse_seq_windows(corp, masks[2], use_cpp=True)
 
 batch_c = rng.integers(5, 200, size=(32, 4, 4, 4)).astype(np.float64)
@@ -1315,7 +1303,7 @@ np.savez(
     c_dir0=c_dir[0], c_dir1=c_dir[1], c_dir2=c_dir[2], c_dir3=c_dir[3],
     c_tree0=c_tree[0], c_tree1=c_tree[1], c_tree2=c_tree[2], c_tree3=c_tree[3],
     blk_c=blk.block_counts, blk_w=blk.block_windows,
-    ck=ck, ckb=ckb, so=so, wc=wc,
+    ck=ck, so=so, wc=wc,
     exp_b=exp_b, ext_b=ext_b, conv_b=conv_b, nit_b=nit_b,
     pf=pf, pmf=pmf,
 )

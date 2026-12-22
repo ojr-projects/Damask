@@ -821,57 +821,8 @@ def test_audit_multiplicity_edge_cases_and_partial_null_oracle_fail() -> None:
     with pytest.warns(UserWarning, match="asymptotic"):
         multiplicity.tarone_fwer(p, pm, alpha=0.05, mode="asymptotic", mid_p_used=True)
 
-    # 2. ORACLE-FAIL for Meinshausen partial-null FWER:
-    #    Naive sideways recycling (running Holm across masks at level alpha, then spending alpha/M
-    #    inside rejected masks) violates FWER under partial nulls (FWER -> ~0.073 at alpha=0.05),
-    #    whereas Damask's fixed-share meinshausen_mask_then_word keeps FWER <= alpha!
+    # 2. BH monotonicity and order_budget_holm budget sum == alpha
     rng = np.random.default_rng(10101)
-    alpha = 0.05
-    n_rep = 2500
-    n_masks = 10
-    words_per_mask = 16
-    w_midx = np.repeat(np.arange(n_masks), words_per_mask)
-    is_null_mask = np.arange(n_masks) >= 5
-    is_null_word = np.ones(n_masks * words_per_mask, dtype=bool)
-    for m_id in range(5):
-        is_null_word[m_id * words_per_mask] = False
-
-    naive_recycle_fp = 0
-    damask_meinshausen_fp = 0
-    for _ in range(n_rep):
-        mp = rng.uniform(0.0, 1.0, size=n_masks)
-        mp[:5] = 0.0  # 5 non-null masks
-        wp = rng.uniform(0.0, 1.0, size=n_masks * words_per_mask)
-        wp[~is_null_word] = 0.0
-
-        # Naive broken hierarchical gate: Holm on masks (recycles 5 rejected mask budgets
-        # sideways to the 5 null masks -> null masks tested at alpha/5 instead of alpha/10!)
-        # while STILL spending alpha/10 inside each of the 5 rejected non-null masks!
-        _, m_rej_naive, _ = multiplicity.holm_adjust(mp, alpha=alpha)
-        false_m_naive = bool(np.any(m_rej_naive[is_null_mask]))
-        false_w_naive = False
-        for m_id in range(5):
-            idx = np.arange(m_id * words_per_mask, (m_id + 1) * words_per_mask)
-            _, r_w, _ = multiplicity.holm_adjust(wp[idx], alpha=alpha / n_masks)
-            if np.any(r_w[1:]):  # words 1..15 are null
-                false_w_naive = True
-        if false_m_naive or false_w_naive:
-            naive_recycle_fp += 1
-
-        # Damask fixed-share Meinshausen (no sideways recycling)
-        m_rej_d, _, w_rej_d, _ = multiplicity.meinshausen_mask_then_word(
-            mp, wp, w_midx, alpha=alpha
-        )
-        if np.any(m_rej_d[is_null_mask]) or np.any(w_rej_d[is_null_word]):
-            damask_meinshausen_fp += 1
-
-    # ORACLE-FAIL: naive sideways recycling inflates FWER well above alpha=0.05 (~0.074)
-    assert naive_recycle_fp / n_rep > 0.062
-    # DAMASK PASS: fixed-share Meinshausen stays <= alpha (+3 SE)
-    se = 3.0 * math.sqrt(alpha * (1.0 - alpha) / n_rep)
-    assert damask_meinshausen_fp / n_rep <= alpha + se
-
-    # 3. BH monotonicity and order_budget_holm budget sum == alpha
     p_rand = rng.uniform(0.0, 1.0, size=200)
     p_bh, _, _ = multiplicity.bh_adjust(p_rand, alpha=0.05)
     ord_idx = np.argsort(p_rand)
@@ -951,23 +902,6 @@ def test_audit_contrasts_k3_full_fibre_and_c2_and_perm_parity() -> None:
     assert abs(scan_k2.joint_delta_diff[2] - 0.8) < 0.02
     assert abs(scan_k2.joint_delta_diff[2] - scan_k2.quick_delta_diff[2]) > 0.02
 
-    # C2 reference-corpus prior converges to C1 as bg >> fg
-    fg_t = MaskCountTable(mask=mask, counts=obs_fg, n_windows=int(obs_fg.sum()), n_loci=int(obs_fg.sum()), strand_mode="single")
-    bg_large = obs_bg * 5000
-    bg_t = MaskCountTable(mask=mask, counts=bg_large, n_windows=int(bg_large.sum()), n_loci=int(bg_large.sum()), strand_mode="single")
-    c2_mres, c2_sc, _ = contrasts.test_contrast_c2_prior(fg_t, bg_t, pseudocount=0.5, t2a_screen_z=0.0, max_peel=0)
-    c1_big = MaskCountTable(
-        mask=mask,
-        counts=np.stack([bg_large, obs_fg], axis=-1),
-        n_windows=int(bg_large.sum() + obs_fg.sum()),
-        n_loci=int(bg_large.sum() + obs_fg.sum()),
-        strand_mode="single",
-        label_levels=("bg", "fg"),
-    )
-    c1_mres, c1_sc = contrasts.test_contrast_c1_mask(c1_big, t2a_screen_z=0.0, compute_rungs=False)
-    assert abs(c2_mres.g2 - c1_mres.g2) < 0.05
-    assert abs(c2_sc.delta_hat[2] - c1_sc.joint_delta_diff[2]) < 1e-3
-
     # Exact parity of permutation_max_t_c1 collapsed harmonic-weight Fisher vs NullSpaceFisher
     c_bin = synth.generate_equal_freq_contrast(
         n_seqs_per_group=25, seq_len=80, mask=Mask((0, 1, 2)),
@@ -992,19 +926,13 @@ def test_audit_contrasts_k3_full_fibre_and_c2_and_perm_parity() -> None:
 
 
 def test_audit_calibration_guards_and_pierce_deflation() -> None:
-    """Audit LOO-IPF E3 Pierce deflation, minimum_effect boundary safety, e4_max_span, bootstrap, uint32."""
-    # 1. LOO-IPF E3 captures Pierce (1982) in-sample estimated-prior deflation
+    """Audit minimum_effect boundary safety, e4_max_span, and uint32 block_jackknife_variance."""
     c_m2, _, _ = synth.generate_markov(60, 1500, order=2, dirichlet_alpha=0.5, seed=1313, strand_mode="single")
     m = Mask((0, 1, 3))
     tbl = counting.count_mask(c_m2, m)
     blk = counting.count_mask_blocks(c_m2, m, block_unit="sequence", max_blocks=60)
-    kblk = counting.count_contiguous_kmer_blocks(c_m2, 3, block_unit="sequence", max_blocks=60)
-    loo = calibration.loo_ipf_e3_variance(tbl, blk, kblk.astype(np.uint32))
-    assert loo["all_converged"] is True
-    assert loo["mean_ratio_loo_to_fixed"] < 0.90
-    assert loo["g2_ratio_loo_to_fixed"] < 0.90
 
-    # 2. minimum_effect_test produces zero NaNs across all pathological boundary/inf/NaN inputs
+    # 1. minimum_effect_test produces zero NaNs across all pathological boundary/inf/NaN inputs
     delta = np.array([0.6, -0.6, 0.1, np.inf, -np.inf, np.inf, np.nan, 0.5, 0.5])
     se = np.array([0.1, 0.1, 0.1, np.inf, 0.1, 0.1, 0.1, 0.0, -1.0])
     bdry = np.array([False, True, False, True, True, False, False, False, False])
@@ -1023,19 +951,7 @@ def test_audit_calibration_guards_and_pierce_deflation() -> None:
     with pytest.raises(ValueError, match="exceeds e4_max_span"):
         calibration.e4_gap_stratified_scan(c_m2, Mask((0, 4, 8)), e4_max_span=8)
 
-    # 4. parametric_bootstrap_max_t preserves palindromic double-strand involution & determinism
-    m0 = np.full((4, 4), 400.0, dtype=np.float64)
-    acc1 = calibration.parametric_bootstrap_max_t(
-        m0, n_boot=80, is_palindromic_both_strand=True, seed=99
-    )
-    acc2 = calibration.parametric_bootstrap_max_t(
-        m0, n_boot=80, is_palindromic_both_strand=True, seed=99
-    )
-    assert np.array_equal(acc1.max_stats, acc2.max_stats)
-    assert np.all(np.isfinite(acc1.max_stats))
-    assert 1.1 <= float(np.median(acc1.max_stats)) <= 2.8
-
-    # 5. uint32 block_counts produce bit-identical block_jackknife_variance without underflow
+    # 4. uint32 block_counts produce bit-identical block_jackknife_variance without underflow
     blk_u32 = BlockCountTables(
         mask=blk.mask,
         block_counts=blk.block_counts.astype(np.uint32),

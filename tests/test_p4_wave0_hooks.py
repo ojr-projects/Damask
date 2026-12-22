@@ -175,8 +175,6 @@ def test_peel_contrast_mask_curve_k2_and_k3_and_behrens_fisher() -> None:
     assert st3.peel_g2_trace.size == 1
     assert st3.g2_res_trace[-1] < 1e-6
 
-    # E4 gap-stratified binary contrast & Behrens-Fisher dispersion check
+    # E4 gap-stratified binary contrast
     q_c1 = contrasts.e4_gap_stratified_contrast_c1(c_s9, Mask((0, 1, 3)), e4_max_span=6)
     assert q_c1.df == 27
-    bf = contrasts.check_behrens_fisher_dispersion(c_s9, Mask((0, 1, 2)), max_blocks=32)
-    assert "ratio" in bf and "flag" in bf

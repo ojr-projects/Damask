@@ -205,6 +205,116 @@ class Corpus:
             raise IndexError(f"Sequence index {i} out of range [0, {self.n_seqs})")
         return self.concat_bases[self.offsets[i] : self.offsets[i + 1]]
 
+    def take(self, indices: np.ndarray | Sequence[int], *, keep_strata: bool = True) -> "Corpus":
+        """Return a new contiguous ``Corpus`` containing the selected sequences."""
+        idx_arr = np.asarray(indices, dtype=np.int64).ravel()
+        if idx_arr.size == 0:
+            return Corpus(
+                concat_bases=np.empty(0, dtype=np.uint8),
+                offsets=np.zeros(1, dtype=np.int64),
+                seq_ids=(),
+                strand_mode=self.strand_mode,
+                labels=None if self.labels is None else np.empty(0, dtype=self.labels.dtype),
+                covariates=None if self.covariates is None else np.empty(0, dtype=self.covariates.dtype),
+                strata=(
+                    None
+                    if (not keep_strata or self.strata is None)
+                    else np.empty(0, dtype=self.strata.dtype)
+                ),
+            )
+        parts = [
+            self.concat_bases[int(self.offsets[i]) : int(self.offsets[i + 1])]
+            for i in idx_arr.tolist()
+        ]
+        offs = np.zeros(len(parts) + 1, dtype=np.int64)
+        offs[1:] = np.cumsum([int(p.size) for p in parts], dtype=np.int64)
+        concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
+        return Corpus(
+            concat_bases=concat,
+            offsets=offs,
+            seq_ids=tuple(self.seq_ids[i] for i in idx_arr.tolist()),
+            strand_mode=self.strand_mode,
+            labels=None if self.labels is None else self.labels[idx_arr].copy(),
+            covariates=None if self.covariates is None else self.covariates[idx_arr].copy(),
+            strata=(
+                None
+                if (not keep_strata or self.strata is None)
+                else self.strata[idx_arr].copy()
+            ),
+        )
+
+    def chunk(self, window_bp: int) -> tuple["Corpus", np.ndarray]:
+        """Split sequences longer than ``window_bp`` into non-overlapping chunks.
+
+        Returns ``(chunked_corpus, parent_seq_indices)`` where
+        ``parent_seq_indices[c]`` is the original sequence index of chunk ``c``.
+        """
+        win = int(window_bp)
+        if win < 1:
+            raise ValueError(f"window_bp must be >= 1, got {window_bp}")
+        parts: list[np.ndarray] = []
+        ids: list[str] = []
+        parent_idx: list[int] = []
+        labels_out: list[int] = []
+        cov_out: list[float] = []
+        strata_out: list[int] = []
+        for i in range(self.n_seqs):
+            s = int(self.offsets[i])
+            e = int(self.offsets[i + 1])
+            length = e - s
+            if length <= win:
+                parts.append(self.concat_bases[s:e])
+                ids.append(self.seq_ids[i])
+                parent_idx.append(i)
+                if self.labels is not None:
+                    labels_out.append(self.labels[i])
+                if self.covariates is not None:
+                    cov_out.append(self.covariates[i])
+                if self.strata is not None:
+                    strata_out.append(self.strata[i])
+            else:
+                k = 0
+                for pos in range(s, e, win):
+                    end = min(pos + win, e)
+                    parts.append(self.concat_bases[pos:end])
+                    ids.append(f"{self.seq_ids[i]}__c{k}")
+                    parent_idx.append(i)
+                    if self.labels is not None:
+                        labels_out.append(self.labels[i])
+                    if self.covariates is not None:
+                        cov_out.append(self.covariates[i])
+                    if self.strata is not None:
+                        strata_out.append(self.strata[i])
+                    k += 1
+        offs = np.zeros(len(parts) + 1, dtype=np.int64)
+        if parts:
+            offs[1:] = np.cumsum([int(p.size) for p in parts], dtype=np.int64)
+            concat = np.ascontiguousarray(np.concatenate(parts), dtype=np.uint8)
+        else:
+            concat = np.empty(0, dtype=np.uint8)
+        chunked = Corpus(
+            concat_bases=concat,
+            offsets=offs,
+            seq_ids=tuple(ids),
+            strand_mode=self.strand_mode,
+            labels=(
+                None
+                if self.labels is None
+                else np.asarray(labels_out, dtype=self.labels.dtype)
+            ),
+            covariates=(
+                None
+                if self.covariates is None
+                else np.asarray(cov_out, dtype=self.covariates.dtype)
+            ),
+            strata=(
+                None
+                if self.strata is None
+                else np.asarray(strata_out, dtype=self.strata.dtype)
+            ),
+        )
+        return chunked, np.asarray(parent_idx, dtype=np.int64)
+
 
 @dataclass(frozen=True)
 class MaskCountTable:
@@ -614,10 +724,6 @@ class ScanConfig:
     orders: tuple[int, ...] = (2, 3, 4, 5)
     explainer: ExplainerMode = "E3"
     strand_mode: StrandMode = "both"
-    lowercase_policy: LowercasePolicy = "upper"
-    dedup_sequences: bool = False
-    trim_5p: int = 0
-    trim_3p: int = 0
     prior_pseudocount: float = 0.5
     t2a_screen_z: float = 2.5
     max_blocks: int = 256
@@ -628,7 +734,7 @@ class ScanConfig:
     peel_alpha: float = 1e-4
     min_effect_delta0: float = 0.0
     min_expected_cell: float = 5.0
-    sparse_policy: Literal["none", "mask_nan", "exact_e1"] = "mask_nan"
+    sparse_policy: Literal["none", "mask_nan"] = "mask_nan"
     seed: int = 0
 
     def __post_init__(self) -> None:
@@ -650,10 +756,6 @@ class ScanConfig:
             raise ValueError(f"Invalid explainer: {self.explainer}")
         if self.strand_mode not in ("single", "both"):
             raise ValueError(f"Invalid strand_mode: {self.strand_mode}")
-        if self.lowercase_policy not in ("upper", "mask"):
-            raise ValueError(f"Invalid lowercase_policy: {self.lowercase_policy}")
-        if self.trim_5p < 0 or self.trim_3p < 0:
-            raise ValueError("trim_5p and trim_3p must be non-negative")
         for name, val in (
             ("prior_pseudocount", self.prior_pseudocount),
             ("t2a_screen_z", self.t2a_screen_z),
@@ -684,9 +786,9 @@ class ScanConfig:
             raise ValueError("min_effect_delta0 must be >= 0")
         if self.min_expected_cell < 0.0:
             raise ValueError("min_expected_cell must be >= 0")
-        if self.sparse_policy not in ("none", "mask_nan", "exact_e1"):
+        if self.sparse_policy not in ("none", "mask_nan"):
             raise ValueError(
-                f"Invalid sparse_policy={self.sparse_policy!r}; expected 'none', 'mask_nan', or 'exact_e1'"
+                f"Invalid sparse_policy={self.sparse_policy!r}; expected 'none' or 'mask_nan'"
             )
 
 

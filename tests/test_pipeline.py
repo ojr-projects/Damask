@@ -364,17 +364,12 @@ def test_all_background_multiplicity_modes() -> None:
 
     cfg_e2 = ScanConfig(max_span=4, orders=(2, 3), explainer="E2", strand_mode="single")
     res_holm = run_background_scan(corpus, cfg_e2, masks=masks, multiplicity_mode="holm")
-    res_oh = run_background_scan(corpus, cfg_e2, masks=masks, multiplicity_mode="order_holm")
     res_bh = run_background_scan(corpus, cfg_e2, masks=masks, multiplicity_mode="bh")
-    res_mein = run_background_scan(corpus, cfg_e2, masks=masks, multiplicity_mode="meinshausen")
 
     row = _find_word_row(res_holm, mask3, code3)
     assert res_holm.rejected[row]
-    assert res_oh.rejected[row]
     assert res_bh.rejected[row]
-    assert res_mein.rejected[row]
 
-    assert res_oh.multiplicity.order_budgets == {2: pytest.approx(0.025), 3: pytest.approx(0.025)}
     assert res_bh.multiplicity.bh_cutoff_p is not None
 
     # Exact Tarone on E1 with sparse higher-order table (prunes untestable cells so family_size_tarone < raw).
@@ -594,7 +589,7 @@ def test_contrast_c1_s9_holm_tarone_and_max_t() -> None:
     assert res_maxt.p_adj[row] == pytest.approx(1.0 / 100.0)
 
 
-def test_contrast_c1_multiclass_k3_and_order_holm_bh() -> None:
+def test_contrast_c1_multiclass_k3_and_holm_bh() -> None:
     c0 = synth.generate_iid(15, 300, seed=901, strand_mode="single")
     c1 = synth.generate_iid(15, 300, seed=902, strand_mode="single")
     m = Mask((0, 1))
@@ -621,49 +616,15 @@ def test_contrast_c1_multiclass_k3_and_order_holm_bh() -> None:
     )
 
     cfg = ScanConfig(max_span=3, orders=(2, 3), strand_mode="single")
-    res_oh = run_contrast_scan(corpus, cfg, mode="C1", multiplicity_mode="order_holm")
+    res_h = run_contrast_scan(corpus, cfg, mode="C1", multiplicity_mode="holm")
     res_bh = run_contrast_scan(corpus, cfg, mode="C1", multiplicity_mode="bh")
-    assert isinstance(res_oh, ContrastScanResult)
+    assert isinstance(res_h, ContrastScanResult)
     assert isinstance(res_bh, ContrastScanResult)
-    row = _find_word_row(res_oh, m, code)
-    assert res_oh.rejected[row]
+    row = _find_word_row(res_h, m, code)
+    assert res_h.rejected[row]
     assert res_bh.rejected[row]
-    assert int(res_oh.contrasts.df[row]) == 2
-    assert res_oh.multiplicity.order_budgets == {2: pytest.approx(0.025), 3: pytest.approx(0.025)}
+    assert int(res_h.contrasts.df[row]) == 2
     assert res_bh.multiplicity.bh_cutoff_p is not None
-
-
-def test_contrast_c2_reference_prior_scan() -> None:
-    mask = Mask((0, 1, 3))
-    code = str_to_word_code("GTC")
-    bg = synth.generate_iid(30, 600, seed=1001, strand_mode="both")
-    fg = synth.plant_word(
-        synth.generate_iid(30, 600, seed=1002, strand_mode="both"),
-        mask,
-        code,
-        log_fold_lambda=0.85,
-        seed=1003,
-    )
-    concat = np.ascontiguousarray(np.concatenate([bg.concat_bases, fg.concat_bases]), dtype=np.uint8)
-    n_tot = bg.n_seqs + fg.n_seqs
-    offsets = np.arange(0, (n_tot + 1) * 600, 600, dtype=np.int64)
-    labels = np.array([0] * bg.n_seqs + [1] * fg.n_seqs, dtype=np.int32)
-    corpus = Corpus(
-        concat_bases=concat,
-        offsets=offsets,
-        seq_ids=tuple(f"seq_{i}" for i in range(n_tot)),
-        strand_mode="both",
-        labels=labels,
-    )
-
-    cfg = ScanConfig(max_span=4, orders=(2, 3), strand_mode="both")
-    res = run_contrast_scan(corpus, cfg, mode="C2", multiplicity_mode="holm")
-    assert isinstance(res, BackgroundScanResult)
-    assert len(res.words) == family_size(4, (2, 3), strand_mode="both")
-    row = _find_word_row(res, mask, code)
-    assert res.rejected[row]
-    assert int(res.lowest_irreducible_order[row]) in (2, 3)
-    assert np.all(res.lowest_irreducible_order[~res.rejected] == 0)
 
 
 # ---------------------------------------------------------------------------
@@ -694,10 +655,6 @@ def test_empty_masks_and_empty_corpus_safety() -> None:
     assert isinstance(res_c1, ContrastScanResult)
     assert len(res_c1.contrasts) == 0
     assert res_c1.p_adj.shape == (0,)
-
-    res_c2 = run_contrast_scan(labeled, cfg, masks=[], mode="C2")
-    assert isinstance(res_c2, BackgroundScanResult)
-    assert len(res_c2.words) == 0
 
     # Empty corpus (0 bases) with non-empty masks does not crash.
     empty_corpus = Corpus(
@@ -749,8 +706,8 @@ def test_validation_errors() -> None:
     )
     with pytest.raises(ValueError, match="n_perm"):
         run_contrast_scan(labeled, cfg, mode="C1", multiplicity_mode="max_t", n_perm=0)
-    with pytest.raises(ValueError, match="max_t"):
-        run_contrast_scan(labeled, cfg, mode="C2", multiplicity_mode="max_t", n_perm=10)
+    with pytest.raises(ValueError, match="C1"):
+        run_contrast_scan(labeled, cfg, mode="C2")  # type: ignore[arg-type]
 
     labeled_k3 = Corpus(
         concat_bases=corpus.concat_bases,
@@ -759,8 +716,6 @@ def test_validation_errors() -> None:
         strand_mode="single",
         labels=np.array([0, 0, 1, 1, 2, 2], dtype=np.int32),
     )
-    with pytest.raises(ValueError, match="binary"):
-        run_contrast_scan(labeled_k3, cfg, mode="C2")
     with pytest.raises(ValueError, match="K=2"):
         run_contrast_scan(labeled_k3, cfg, mode="C1", multiplicity_mode="tarone")
 

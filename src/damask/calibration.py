@@ -35,6 +35,7 @@ from scipy import special
 from scipy import stats as sp_stats
 
 from damask import counting, ipf, priors, stats
+from damask._utils import _norm_two_sided_p
 from damask.masks import build_rc_word_perm
 from damask.types import (
     ALPHABET_SIZE,
@@ -76,11 +77,6 @@ class BlockVarianceResult:
 # ---------------------------------------------------------------------------
 # Internal validation & shared math helpers
 # ---------------------------------------------------------------------------
-def _norm_two_sided_p(z: np.ndarray) -> np.ndarray:
-    """Accurate two-sided normal p-value 2 * Phi(-|z|) = erfc(|z| / sqrt(2))."""
-    return np.asarray(special.erfc(np.abs(z) / math.sqrt(2.0)), dtype=np.float64)
-
-
 def _t_two_sided_p(t_vals: np.ndarray, df: float) -> np.ndarray:
     """Two-sided Student-t p-value 2 * P(T_{df} >= |t|) with finite df >= 1."""
     df_safe = max(float(df), 1.0)
@@ -369,161 +365,7 @@ def block_jackknife_variance(
 
 
 # ---------------------------------------------------------------------------
-# 2. Leave-One-Block-Out E3 IPF Variance Diagnostic (S2 / Pierce 1982)
-# ---------------------------------------------------------------------------
-def loo_ipf_e3_variance(
-    table: MaskCountTable,
-    block_tables: BlockCountTables,
-    kmer_blocks: np.ndarray,
-    *,
-    pseudocount: float = 0.5,
-    use_stationary: bool = True,
-) -> dict[str, Any]:
-    """Compare fixed-``q_hat`` vs LOO-``q^{(-b)}`` residual variance for ``E3`` (Pierce 1982).
-
-    Leaves out each block ``b`` in turn from both ``block_tables`` and
-    ``kmer_blocks``, fits ``IPF(n^{(-b)}; q_hat)`` (fixed prior) and
-    ``IPF(n^{(-b)}; q^{(-b)})`` (re-estimated Markov prior) via ``ipf.ipf_batch``,
-    and computes exact weighted leave-one-block-out jackknife variances and
-    expected ``G^2`` traces.
-    """
-    if pseudocount < 0.0 or not math.isfinite(pseudocount):
-        raise ValueError(f"pseudocount must be finite and >= 0, got {pseudocount}")
-
-    mask = table.mask
-    r = mask.order
-    n_cells = ALPHABET_SIZE ** r
-    n_blocks = block_tables.n_blocks
-
-    # Validate table/block compatibility via dummy expected shape.
-    weights, c_w, eff_blocks, is_pal_both = _validate_block_inputs(
-        table, block_tables, np.asarray(table.counts, dtype=np.float64), fisher=None
-    )
-
-    m_ord = priors.markov_order_for_mask(mask)
-    kb_f64 = np.asarray(kmer_blocks, dtype=np.float64)
-    if kb_f64.ndim < 1 or kb_f64.shape[0] != n_blocks:
-        raise ValueError(
-            f"kmer_blocks leading dimension {kb_f64.shape[0] if kb_f64.ndim >= 1 else 0} "
-            f"must match n_blocks={n_blocks}"
-        )
-    if m_ord >= 1:
-        expected_kshape = (n_blocks,) + (ALPHABET_SIZE,) * (m_ord + 1)
-        if kb_f64.shape != expected_kshape:
-            raise ValueError(
-                f"Expected kmer_blocks shape {expected_kshape} for Markov order m={m_ord}, "
-                f"got {kb_f64.shape}"
-            )
-    if not np.all(np.isfinite(kb_f64)) or np.any(kb_f64 < 0.0):
-        raise ValueError("kmer_blocks must be finite and non-negative")
-
-    bc_f64 = np.asarray(block_tables.block_counts, dtype=np.float64)
-    n_tot = bc_f64.sum(axis=0)
-    n_loo = n_tot[None, ...] - bc_f64  # shape (B,) + (4,)*r, strictly >= 0
-
-    if m_ord == 0:
-        q_full = priors.uniform_prior(r, ALPHABET_SIZE)
-        q_loo_batch: np.ndarray | None = None
-    else:
-        k_tot = kb_f64.sum(axis=0)
-        q_full = priors.markov_prior_for_mask(
-            mask,
-            k_tot,
-            pseudocount=pseudocount,
-            strand_mode=table.strand_mode,
-            use_stationary=use_stationary,
-        )
-        q_loo_batch = np.empty((n_blocks,) + (ALPHABET_SIZE,) * r, dtype=np.float64)
-        for b in range(n_blocks):
-            q_loo_batch[b] = priors.markov_prior_for_mask(
-                mask,
-                k_tot - kb_f64[b],
-                pseudocount=pseudocount,
-                strand_mode=table.strand_mode,
-                use_stationary=use_stationary,
-            )
-
-    ipf_full = ipf.ipf(
-        n_tot,
-        prior=q_full,
-        compute_diagnostics=False,
-        return_log_potentials=False,
-    )
-    total_n = float(n_tot.sum())
-    zero_tol = (
-        1e-11 * total_n / n_cells
-        if (ipf_full.has_boundary_zeros and total_n > 0.0)
-        else 0.0
-    )
-    fisher_full = stats.build_null_space_fisher(
-        ipf_full.expected,
-        is_palindromic_both_strand=is_pal_both,
-        zero_tol=zero_tol,
-    )
-    t1_full = stats.test_mask_t1(table, ipf_full, fisher=fisher_full)
-
-    exp_fixed_loo, _, conv_fixed, _ = ipf.ipf_batch(n_loo, priors_batch=q_full)
-    if m_ord == 0:
-        exp_reest_loo = exp_fixed_loo
-        conv_loo = conv_fixed
-    else:
-        exp_reest_loo, _, conv_loo, _ = ipf.ipf_batch(n_loo, priors_batch=q_loo_batch)
-
-    r_full = (n_tot - ipf_full.expected).ravel()
-    r_fixed_loo = (n_loo - exp_fixed_loo).reshape(n_blocks, n_cells)
-    r_reest_loo = (n_loo - exp_reest_loo).reshape(n_blocks, n_cells)
-
-    # Exact degree-1 / degree-0 LOO jackknife influence vectors:
-    # psi_b = (1 - w_b) * r_full - r^{(-b)}, then weight-centred to zero sum.
-    psi_fixed = (1.0 - weights[:, None]) * r_full[None, :] - r_fixed_loo
-    psi_loo = (1.0 - weights[:, None]) * r_full[None, :] - r_reest_loo
-    psi_fixed = psi_fixed - np.outer(weights, np.sum(psi_fixed, axis=0))
-    psi_loo = psi_loo - np.outer(weights, np.sum(psi_loo, axis=0))
-
-    active = fisher_full.active_mask
-    var_fixed = np.zeros(n_cells, dtype=np.float64)
-    var_loo = np.zeros(n_cells, dtype=np.float64)
-    var_fixed[active] = c_w * np.sum(psi_fixed[:, active] ** 2, axis=0)
-    var_loo[active] = c_w * np.sum(psi_loo[:, active] ** 2, axis=0)
-
-    ratio_loo_to_fixed = np.ones(n_cells, dtype=np.float64)
-    pos_vf = active & (var_fixed > 0.0)
-    ratio_loo_to_fixed[pos_vf] = var_loo[pos_vf] / var_fixed[pos_vf]
-
-    mean_ratio = float(np.mean(ratio_loo_to_fixed[pos_vf])) if np.any(pos_vf) else 1.0
-
-    # Jackknife-estimated E[G^2] under fixed-q_hat vs LOO-q^{(-b)}.
-    if np.any(active):
-        m_pos = ipf_full.expected.ravel()[active]
-        scale_g2 = 0.5 * c_w if is_pal_both else c_w
-        mean_g2_fixed = float(scale_g2 * np.sum((psi_fixed[:, active] ** 2) / m_pos[None, :]))
-        mean_g2_loo = float(scale_g2 * np.sum((psi_loo[:, active] ** 2) / m_pos[None, :]))
-    else:
-        mean_g2_fixed = 0.0
-        mean_g2_loo = 0.0
-
-    g2_ratio = float(mean_g2_loo / mean_g2_fixed) if mean_g2_fixed > 0.0 else 1.0
-
-    return {
-        "var_fixed": var_fixed,
-        "var_loo": var_loo,
-        "var_nom": fisher_full.diag_var.copy(),
-        "ratio_loo_to_fixed": ratio_loo_to_fixed,
-        "mean_ratio_loo_to_fixed": mean_ratio,
-        "mean_g2_fixed": mean_g2_fixed,
-        "mean_g2_loo": mean_g2_loo,
-        "g2_ratio_loo_to_fixed": g2_ratio,
-        "g2_full": float(t1_full.g2),
-        "df": int(t1_full.df),
-        "markov_order": int(m_ord),
-        "n_blocks": int(n_blocks),
-        "effective_blocks": float(eff_blocks),
-        "all_converged": bool(ipf_full.converged and np.all(conv_fixed) and np.all(conv_loo)),
-    }
-
-
-# ---------------------------------------------------------------------------
-# 3. Wishart-Safe Rao-Scott Scaling for T1
+# 2. Wishart-Safe Rao-Scott Scaling for T1
 # ---------------------------------------------------------------------------
 def rao_scott_scale_t1(
     t1_res: MaskTestResult,
@@ -1449,119 +1291,11 @@ def minimum_effect_test(
     return z_out, p_out
 
 
-# ---------------------------------------------------------------------------
-# 7. Parametric Poisson Bootstrap Max-T Accumulator
-# ---------------------------------------------------------------------------
-def parametric_bootstrap_max_t(
-    m0_expected: np.ndarray,
-    *,
-    n_boot: int = 200,
-    prior: np.ndarray | None = None,
-    is_palindromic_both_strand: bool = False,
-    rc_word_perm: np.ndarray | None = None,
-    seed: int = 0,
-) -> MaxTAccumulator:
-    """Draw parametric Poisson bootstrap replicates from ``m0_expected`` into ``MaxTAccumulator``.
-
-    When ``is_palindromic_both_strand=True``, draws forward-strand Poisson
-    replicates at half rate ``0.5 * m0_expected`` and symmetrises
-    ``n_boot = n_fwd + tau(n_fwd)`` so exact double-strand involution and
-    self-conjugate variance hold in every bootstrap table. Fits each replicate
-    with ``ipf.ipf_batch``, computes exact Haberman ``max_a |z_a|`` via
-    ``stats.build_null_space_fisher``, and updates a ``MaxTAccumulator(n_boot)``.
-    """
-    if isinstance(n_boot, bool) or not isinstance(n_boot, (int, np.integer)) or n_boot < 1:
-        raise ValueError(f"n_boot must be an integer >= 1, got {n_boot!r}")
-
-    m0_arr = np.asarray(m0_expected, dtype=np.float64)
-    if m0_arr.ndim < 2 or any(s < 2 for s in m0_arr.shape):
-        raise ValueError(
-            f"m0_expected must have ndim >= 2 with axes >= 2, got shape {m0_arr.shape}"
-        )
-    if not np.all(np.isfinite(m0_arr)) or np.any(m0_arr < 0.0):
-        raise ValueError("m0_expected must be finite and non-negative")
-
-    if prior is not None:
-        prior_arr = np.asarray(prior, dtype=np.float64)
-        if prior_arr.shape != m0_arr.shape:
-            raise ValueError(
-                f"prior shape {prior_arr.shape} != m0_expected shape {m0_arr.shape}"
-            )
-        if not np.all(np.isfinite(prior_arr)) or np.any(prior_arr < 0.0):
-            raise ValueError("prior must be finite and non-negative")
-    else:
-        prior_arr = None
-
-    shape = m0_arr.shape
-    n_cells = int(m0_arr.size)
-    n_boot_i = int(n_boot)
-    rng = np.random.default_rng(seed)
-
-    rc_perm: np.ndarray | None = None
-    if is_palindromic_both_strand:
-        if rc_word_perm is None:
-            if not all(s == ALPHABET_SIZE for s in shape):
-                raise ValueError(
-                    f"rc_word_perm must be provided for non-4^r shape {shape} "
-                    "when is_palindromic_both_strand=True"
-                )
-            rc_perm = build_rc_word_perm(len(shape)).astype(np.intp)
-        else:
-            rc_perm = np.asarray(rc_word_perm, dtype=np.intp).ravel()
-            if rc_perm.size != n_cells:
-                raise ValueError(f"rc_word_perm length {rc_perm.size} != {n_cells}")
-            if not np.array_equal(rc_perm[rc_perm], np.arange(n_cells, dtype=np.intp)):
-                raise ValueError("rc_word_perm must be an involution")
-
-        m0_flat = m0_arr.ravel()
-        m0_sym = 0.5 * (m0_flat + m0_flat[rc_perm])
-        n_fwd = rng.poisson(0.5 * m0_sym, size=(n_boot_i, n_cells))
-        counts_boot = (n_fwd + n_fwd[:, rc_perm]).reshape((n_boot_i,) + shape).astype(np.float64)
-    else:
-        counts_boot = rng.poisson(m0_arr, size=(n_boot_i,) + shape).astype(np.float64)
-
-    exp_boot, _, _, _ = ipf.ipf_batch(counts_boot, priors_batch=prior_arr)
-
-    max_abs_z = np.zeros(n_boot_i, dtype=np.float64)
-    for b in range(n_boot_i):
-        obs_b = counts_boot[b].ravel()
-        exp_b = exp_boot[b].ravel()
-        tot_b = float(obs_b.sum())
-        if tot_b <= 0.0:
-            max_abs_z[b] = 0.0
-            continue
-        zero_tol_b = 1e-11 * tot_b / n_cells
-        fisher_b = stats.build_null_space_fisher(
-            exp_boot[b],
-            is_palindromic_both_strand=is_palindromic_both_strand,
-            rc_word_perm=rc_perm,
-            zero_tol=zero_tol_b,
-        )
-        if fisher_b.effective_df <= 0:
-            max_abs_z[b] = 0.0
-            continue
-        var_b = fisher_b.diag_var
-        pos_e = fisher_b.active_mask & (exp_b > 0.0) & (var_b > 0.0)
-        ident = pos_e & ((var_b / np.where(pos_e, exp_b, 1.0)) > _LEVERAGE_GUARD)
-        if np.any(ident):
-            z_b = np.abs(obs_b[ident] - exp_b[ident]) / np.sqrt(var_b[ident])
-            val = float(np.max(z_b))
-            max_abs_z[b] = val if math.isfinite(val) else -np.inf
-        else:
-            max_abs_z[b] = 0.0
-
-    acc = MaxTAccumulator(n_boot_i)
-    acc.update(max_abs_z)
-    return acc
-
-
 __all__ = [
     "BlockVarianceResult",
     "block_jackknife_variance",
     "e4_gap_stratified_scan",
-    "loo_ipf_e3_variance",
     "minimum_effect_test",
-    "parametric_bootstrap_max_t",
     "rao_scott_scale_t1",
     "stratified_cmh_scan",
     "stratified_q_cmh",

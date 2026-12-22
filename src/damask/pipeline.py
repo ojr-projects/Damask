@@ -31,6 +31,7 @@ from damask import (
     priors,
     stats,
 )
+from damask._utils import _validate_alpha
 from damask.masks import build_canonical_mask_map, build_rc_word_perm
 from damask.types import (
     ALPHABET_SIZE,
@@ -50,9 +51,9 @@ from damask.types import (
 )
 
 CalibrationMode = Literal["none", "block_jackknife", "gc_cmh"]
-BackgroundMultiplicityMode = Literal["holm", "order_holm", "bh", "tarone", "meinshausen"]
-ContrastMode = Literal["C1", "C2"]
-ContrastMultiplicityMode = Literal["holm", "order_holm", "bh", "tarone", "max_t"]
+BackgroundMultiplicityMode = Literal["holm", "bh", "tarone"]
+ContrastMode = Literal["C1"]
+ContrastMultiplicityMode = Literal["holm", "bh", "tarone", "max_t"]
 
 _INV_SQRT2: float = 1.0 / math.sqrt(2.0)
 
@@ -98,15 +99,6 @@ class ContrastScanResult:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-def _validate_alpha(alpha: float) -> float:
-    if isinstance(alpha, bool) or not isinstance(alpha, (int, float, np.number)):
-        raise ValueError(f"alpha must be a real number in (0, 1], got {alpha!r}")
-    a = float(alpha)
-    if not math.isfinite(a) or not (0.0 < a <= 1.0):
-        raise ValueError(f"alpha must lie in (0, 1], got {alpha!r}")
-    return a
-
-
 def _validate_nonneg_int(val: int, name: str) -> int:
     if isinstance(val, bool) or not isinstance(val, (int, np.integer)) or int(val) < 0:
         raise ValueError(f"{name} must be a non-negative integer, got {val!r}")
@@ -128,49 +120,8 @@ def _corpus_with_strand(corpus: Corpus, strand_mode: StrandMode) -> Corpus:
 
 
 def _subset_corpus(corpus: Corpus, seq_indices: np.ndarray) -> Corpus:
-    """Build a contiguous CSR sub-``Corpus`` for ``seq_indices``."""
-    idx = np.asarray(seq_indices, dtype=np.int64)
-    n_sub = int(idx.size)
-    if n_sub == 0:
-        return Corpus(
-            concat_bases=np.empty(0, dtype=np.uint8),
-            offsets=np.zeros(1, dtype=np.int64),
-            seq_ids=(),
-            strand_mode=corpus.strand_mode,
-        )
-
-    start = int(idx[0])
-    end = int(idx[-1]) + 1
-    if end - start == n_sub and np.array_equal(idx, np.arange(start, end, dtype=np.int64)):
-        b0 = int(corpus.offsets[start])
-        b1 = int(corpus.offsets[end])
-        return Corpus(
-            concat_bases=np.ascontiguousarray(corpus.concat_bases[b0:b1], dtype=np.uint8),
-            offsets=np.ascontiguousarray(corpus.offsets[start : end + 1] - b0, dtype=np.int64),
-            seq_ids=corpus.seq_ids[start:end],
-            strand_mode=corpus.strand_mode,
-        )
-
-    lengths = corpus.lengths[idx]
-    sub_offsets = np.empty(n_sub + 1, dtype=np.int64)
-    sub_offsets[0] = 0
-    np.cumsum(lengths, out=sub_offsets[1:])
-    total_len = int(sub_offsets[-1])
-    sub_bases = np.empty(total_len, dtype=np.uint8)
-    for out_i, src_i in enumerate(idx.tolist()):
-        dst0 = int(sub_offsets[out_i])
-        dst1 = int(sub_offsets[out_i + 1])
-        if dst1 > dst0:
-            s0 = int(corpus.offsets[src_i])
-            s1 = int(corpus.offsets[src_i + 1])
-            sub_bases[dst0:dst1] = corpus.concat_bases[s0:s1]
-    sub_ids = tuple(corpus.seq_ids[i] for i in idx.tolist())
-    return Corpus(
-        concat_bases=sub_bases,
-        offsets=sub_offsets,
-        seq_ids=sub_ids,
-        strand_mode=corpus.strand_mode,
-    )
+    """Build a contiguous CSR sub-``Corpus`` for ``seq_indices`` (without strata)."""
+    return corpus.take(seq_indices, keep_strata=False)
 
 
 def _resolve_masks(
@@ -178,11 +129,16 @@ def _resolve_masks(
     masks: Sequence[Mask] | None,
 ) -> tuple[Mask, ...]:
     if masks is not None:
+        seen: set[Mask] = set()
         resolved: list[Mask] = []
         for m in masks:
             if not isinstance(m, Mask):
                 raise TypeError(f"All entries in masks must be Mask instances, got {type(m).__name__}")
-            resolved.append(m)
+            mir = m.mirror()
+            canon = mir if (config.strand_mode == "both" and mir.positions < m.positions) else m
+            if canon not in seen:
+                seen.add(canon)
+                resolved.append(canon)
         return tuple(resolved)
 
     out: list[Mask] = []
@@ -488,8 +444,6 @@ def _apply_background_multiplicity(
 ) -> tuple[np.ndarray, np.ndarray, MultiplicitySummary]:
     if multiplicity_mode == "holm":
         return multiplicity.holm_adjust(words.p_value, alpha=alpha)
-    if multiplicity_mode == "order_holm":
-        return multiplicity.order_budget_holm(words.p_value, words.order, alpha=alpha)
     if multiplicity_mode == "bh":
         return multiplicity.bh_adjust(words.p_value, alpha=alpha)
     if multiplicity_mode == "tarone":
@@ -500,18 +454,9 @@ def _apply_background_multiplicity(
             alpha=alpha,
             mode=t_mode,
         )
-    if multiplicity_mode == "meinshausen":
-        mask_p = np.array([mr.p_value for mr in mask_results], dtype=np.float64)
-        _, p_adj, rejected, summary = multiplicity.meinshausen_mask_then_word(
-            mask_p,
-            words.p_value,
-            words.mask_idx,
-            alpha=alpha,
-        )
-        return p_adj, rejected, summary
     raise ValueError(
         f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
-        "'holm', 'order_holm', 'bh', 'tarone', 'meinshausen'"
+        "'holm', 'bh', 'tarone'"
     )
 
 
@@ -681,11 +626,13 @@ def run_background_scan(
         raise ValueError(
             f"Invalid calibration_mode={calibration_mode!r}; expected 'none', 'block_jackknife', or 'gc_cmh'"
         )
-    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "meinshausen"):
+    if multiplicity_mode not in ("holm", "bh", "tarone"):
         raise ValueError(
             f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
-            "'holm', 'order_holm', 'bh', 'tarone', 'meinshausen'"
+            "'holm', 'bh', 'tarone'"
         )
+    if decomposition is not None and cfg.explainer == "E1":
+        raise ValueError("decomposition is not supported with explainer='E1' (exact 1D fibre)")
     a = _validate_alpha(alpha)
     max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
 
@@ -949,22 +896,11 @@ def run_background_scan(
                     np.isfinite(w_tbl.p_value) & (w_tbl.exp < float(cfg.min_expected_cell))
                 )
             if sparse_rows.size > 0:
-                if cfg.sparse_policy == "exact_e1" and not is_pal_both:
-                    p_ex, p_min_ex = fibre.exact_fibre_batch(
-                        tbl.counts,
-                        word_codes=w_tbl.word_code[sparse_rows],
-                        compute_tarone_pmin=need_pmin_non_e1,
-                    )
-                    w_tbl.p_value[sparse_rows] = p_ex
-                    if need_pmin_non_e1:
-                        w_tbl.p_min_tarone[sparse_rows] = p_min_ex
-                    w_tbl.test_kind[sparse_rows] = "E1_sparse_fallback"
-                else:
-                    w_tbl.z_score[sparse_rows] = np.nan
-                    w_tbl.p_value[sparse_rows] = np.nan
-                    w_tbl.test_kind[sparse_rows] = "sparse_untested"
-                    n_sparse_masked_total += int(sparse_rows.size)
-                    sparse_warned = True
+                w_tbl.z_score[sparse_rows] = np.nan
+                w_tbl.p_value[sparse_rows] = np.nan
+                w_tbl.test_kind[sparse_rows] = "sparse_untested"
+                n_sparse_masked_total += int(sparse_rows.size)
+                sparse_warned = True
 
         # Optional exact 1D fibre Tarone p_min population on single-strand / asymmetric masks.
         if need_pmin_non_e1 and not is_pal_both and len(w_tbl) > 0:
@@ -1037,9 +973,8 @@ def run_background_scan(
         warnings.warn(
             f"Masked {n_sparse_masked_total} sparse word test(s) with expected count "
             f"< min_expected_cell={cfg.min_expected_cell} under explainer={cfg.explainer!r} "
-            "(excluded from multiplicity family). Use explainer='E1' or "
-            "sparse_policy='exact_e1' for exact sparse inference, or min_expected_cell=0.0 "
-            "to disable.",
+            "(excluded from multiplicity family). Use explainer='E1' for exact sparse "
+            "inference, or min_expected_cell=0.0 to disable.",
             UserWarning,
             stacklevel=2,
         )
@@ -1093,9 +1028,6 @@ def run_background_scan(
                 [int(mi) in diffuse_idxs for mi in words.mask_idx.tolist()], dtype=bool
             )
             words.suppressed_diffuse_mask = supp
-            if multiplicity_mode == "meinshausen":
-                rejected = rejected.copy()
-                rejected[supp] = False
 
     lowest_order = annotate_lowest_irreducible_order(
         resolved_masks,
@@ -1163,8 +1095,8 @@ def run_contrast_scan(
             raise TypeError(f"config must be a ScanConfig instance or None, got {type(config).__name__}")
         cfg = config
 
-    if mode not in ("C1", "C2"):
-        raise ValueError(f"Invalid contrast mode={mode!r}; expected 'C1' or 'C2'")
+    if mode != "C1":
+        raise ValueError(f"Invalid contrast mode={mode!r}; only 'C1' is supported (C2 removed per P4-X4)")
     a = _validate_alpha(alpha)
     n_perm_i = _validate_nonneg_int(n_perm, "n_perm")
     max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
@@ -1195,173 +1127,14 @@ def run_contrast_scan(
         else:
             multiplicity_mode = "holm"
 
-    if multiplicity_mode not in ("holm", "order_holm", "bh", "tarone", "max_t"):
+    if multiplicity_mode not in ("holm", "bh", "tarone", "max_t"):
         raise ValueError(
             f"Invalid multiplicity_mode={multiplicity_mode!r}; expected one of "
-            "'holm', 'order_holm', 'bh', 'tarone', 'max_t'"
+            "'holm', 'bh', 'tarone', 'max_t'"
         )
 
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
     resolved_masks = _resolve_masks(cfg, masks)
-
-    # ------------------------------------------------------------------
-    # C2: Reference-corpus prior scan (binary {0: bg, 1: fg})
-    # ------------------------------------------------------------------
-    if mode == "C2":
-        if not is_binary_01:
-            raise ValueError(
-                "mode='C2' requires binary corpus.labels containing both 0 (bg) and 1 (fg), "
-                f"got unique labels {unique_labels.tolist()}"
-            )
-        if multiplicity_mode == "max_t":
-            raise ValueError("multiplicity_mode='max_t' is only supported for mode='C1', not 'C2'")
-
-        if not resolved_masks:
-            empty_words = _empty_word_scan_table()
-            p_adj, rejected, mult_summary = _apply_background_multiplicity(
-                empty_words,
-                (),
-                multiplicity_mode=multiplicity_mode,
-                alpha=a,
-                tarone_exact=False,
-            )
-            return BackgroundScanResult(
-                config=cfg,
-                masks=(),
-                mask_results=(),
-                words=empty_words,
-                p_adj=p_adj,
-                rejected=rejected,
-                multiplicity=mult_summary,
-                lowest_irreducible_order=np.empty(0, dtype=np.int8),
-                calibration_applied="none",
-                elapsed_sec=float(time.perf_counter() - t0),
-            )
-
-        bg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 0))
-        fg_corpus = _subset_corpus(work_corpus, np.flatnonzero(labels_arr == 1))
-        if bg_corpus.n_seqs < 10 * fg_corpus.n_seqs:
-            warnings.warn(
-                f"C2 reference-prior mode has n_bg={bg_corpus.n_seqs} < 10 * n_fg={fg_corpus.n_seqs}; "
-                "C2 treats bg as fixed and inflates variance by roughly (1 + n_fg/n_bg) "
-                "(DMK-S10-5). Prefer mode='C1' unless bg >> fg.",
-                UserWarning,
-                stacklevel=2,
-            )
-        bg_tables = counting.count_masks(bg_corpus, resolved_masks)
-        fg_tables = counting.count_masks(fg_corpus, resolved_masks)
-
-        mask_results_list: list[MaskTestResult] = []
-        word_tables_list: list[WordScanTable] = []
-        sparse_warned_c2 = False
-        n_sparse_masked_c2 = 0
-
-        for idx, (m, fg_tbl, bg_tbl) in enumerate(zip(resolved_masks, fg_tables, bg_tables)):
-            m_res, w_tbl, _ = contrasts.test_contrast_c2_prior(
-                fg_tbl,
-                bg_tbl,
-                pseudocount=cfg.prior_pseudocount,
-                mask_idx=idx,
-                t2a_screen_z=cfg.t2a_screen_z,
-                peel_alpha=cfg.peel_alpha,
-                max_peel=max_peel_i,
-                tol=cfg.ipf_tol,
-                max_iter=cfg.ipf_max_iter,
-            )
-            is_pal_both = bool(m.is_palindromic and cfg.strand_mode == "both")
-            need_pmin_c2 = multiplicity_mode == "tarone" and not is_pal_both and len(w_tbl) > 0
-            if (
-                cfg.min_expected_cell > 0.0
-                and cfg.sparse_policy != "none"
-                and len(w_tbl) > 0
-            ):
-                n_cells_m = ALPHABET_SIZE ** m.order
-                mask_is_sparse = (float(fg_tbl.n_windows) / float(n_cells_m)) < float(
-                    cfg.min_expected_cell
-                )
-                if mask_is_sparse:
-                    sparse_rows = np.flatnonzero(np.isfinite(w_tbl.p_value))
-                else:
-                    sparse_rows = np.flatnonzero(
-                        np.isfinite(w_tbl.p_value) & (w_tbl.exp < float(cfg.min_expected_cell))
-                    )
-                if sparse_rows.size > 0:
-                    if cfg.sparse_policy == "exact_e1" and not is_pal_both:
-                        p_ex, p_min_ex = fibre.exact_fibre_batch(
-                            fg_tbl.counts,
-                            word_codes=w_tbl.word_code[sparse_rows],
-                            compute_tarone_pmin=need_pmin_c2,
-                        )
-                        w_tbl.p_value[sparse_rows] = p_ex
-                        if need_pmin_c2:
-                            w_tbl.p_min_tarone[sparse_rows] = p_min_ex
-                        w_tbl.test_kind[sparse_rows] = "E1_sparse_fallback"
-                    else:
-                        w_tbl.z_score[sparse_rows] = np.nan
-                        w_tbl.p_value[sparse_rows] = np.nan
-                        w_tbl.test_kind[sparse_rows] = "sparse_untested"
-                        n_sparse_masked_c2 += int(sparse_rows.size)
-                        sparse_warned_c2 = True
-            if need_pmin_c2:
-                _, p_min = fibre.exact_fibre_batch(
-                    fg_tbl.counts,
-                    word_codes=w_tbl.word_code,
-                    compute_tarone_pmin=True,
-                )
-                w_tbl.p_min_tarone[:] = p_min
-            mask_results_list.append(m_res)
-            word_tables_list.append(w_tbl)
-
-        if sparse_warned_c2:
-            warnings.warn(
-                f"Masked {n_sparse_masked_c2} sparse foreground word test(s) with expected count "
-                f"< min_expected_cell={cfg.min_expected_cell} under mode='C2' "
-                "(excluded from multiplicity family). Use mode='C1' or "
-                "sparse_policy='exact_e1' for exact sparse inference, or min_expected_cell=0.0 "
-                "to disable.",
-                UserWarning,
-                stacklevel=2,
-            )
-
-        words = _concat_word_scan_tables(word_tables_list)
-        if cfg.min_effect_delta0 > 0.0 and len(words) > 0:
-            keep_nan = np.isnan(words.p_value) | np.isnan(words.delta_hat)
-            z_me, p_me = calibration.minimum_effect_test(
-                words.delta_hat,
-                words.se_delta,
-                cfg.min_effect_delta0,
-                delta_is_boundary=words.delta_is_boundary,
-            )
-            z_me[keep_nan] = np.nan
-            p_me[keep_nan] = np.nan
-            words.z_score = z_me
-            words.p_value = p_me
-
-        p_adj, rejected, mult_summary = _apply_background_multiplicity(
-            words,
-            mask_results_list,
-            multiplicity_mode=multiplicity_mode,
-            alpha=a,
-            tarone_exact=False,
-        )
-        lowest_order = annotate_lowest_irreducible_order(
-            resolved_masks,
-            words,
-            rejected,
-            strand_mode=cfg.strand_mode,
-        )
-        return BackgroundScanResult(
-            config=cfg,
-            masks=resolved_masks,
-            mask_results=tuple(mask_results_list),
-            words=words,
-            p_adj=p_adj,
-            rejected=rejected,
-            multiplicity=mult_summary,
-            lowest_irreducible_order=lowest_order,
-            calibration_applied="none",
-            elapsed_sec=float(time.perf_counter() - t0),
-        )
 
     # ------------------------------------------------------------------
     # C1 / C3: Extra-coordinate contrast scan
@@ -1398,12 +1171,6 @@ def run_contrast_scan(
                 np.empty(0, dtype=np.float64),
                 alpha=a,
                 mode="asymptotic",
-            )
-        elif multiplicity_mode == "order_holm":
-            p_adj, rejected, empty_summary = multiplicity.order_budget_holm(
-                empty_contrasts.rung3_p,
-                empty_contrasts.order,
-                alpha=a,
             )
         elif multiplicity_mode == "bh":
             p_adj, rejected, empty_summary = multiplicity.bh_adjust(
@@ -1496,10 +1263,6 @@ def run_contrast_scan(
     if multiplicity_mode == "holm":
         p_adj, rejected, mult_summary = multiplicity.holm_adjust(
             contrasts_table.rung3_p, alpha=alpha_word_c1
-        )
-    elif multiplicity_mode == "order_holm":
-        p_adj, rejected, mult_summary = multiplicity.order_budget_holm(
-            contrasts_table.rung3_p, contrasts_table.order, alpha=alpha_word_c1
         )
     elif multiplicity_mode == "bh":
         p_adj, rejected, mult_summary = multiplicity.bh_adjust(

@@ -1,4 +1,4 @@
-"""Prior distributions for Damask I-projection tests (``E2``, ``E3``, and ``C2``).
+"""Prior distributions for Damask I-projection tests (``E2`` and ``E3``).
 
 Strict acyclic DAG invariant: this module MUST NOT import ``damask.counting``.
 Callers pass pre-counted contiguous ``k``-mer or mask count arrays directly.
@@ -326,45 +326,3 @@ def markov_mixture_prior_for_mask(
         raise RuntimeError(f"Degenerate mixture Markov prior total={total} for mask {mask.positions}")
     q_mix /= total
     return np.ascontiguousarray(q_mix.reshape(q_fwd.shape), dtype=np.float64)
-
-
-def reference_corpus_prior(
-    ref_counts: np.ndarray,
-    pseudocount: float = 0.5,
-    mask: Mask | None = None,
-    strand_mode: StrandMode = "single",
-) -> np.ndarray:
-    """Build a smoothed ``C2`` reference-corpus prior ``q`` normalized to sum 1.
-
-    Adds ``pseudocount`` (default ``0.5``) to every cell so ``supp(n) <= supp(q)``
-    holds cleanly. When ``strand_mode == "both"`` and ``mask`` is provided and
-    palindromic, symmetrises ``q = 0.5 * (q + tau(q))``.
-    """
-    if pseudocount < 0.0 or not math.isfinite(pseudocount):
-        raise ValueError(f"pseudocount must be >= 0 and finite, got {pseudocount}")
-    if strand_mode not in ("single", "both"):
-        raise ValueError(f"Invalid strand_mode: {strand_mode}")
-
-    arr = np.asarray(ref_counts, dtype=np.float64)
-    if arr.ndim < 1:
-        raise ValueError(f"ref_counts must have ndim >= 1, got shape {arr.shape}")
-    if not np.all(np.isfinite(arr)) or np.any(arr < 0.0):
-        raise ValueError("ref_counts must be finite and non-negative")
-
-    if mask is not None:
-        expected_shape = (ALPHABET_SIZE,) * mask.order
-        if arr.shape != expected_shape:
-            raise ValueError(
-                f"ref_counts shape {arr.shape} does not match mask order shape {expected_shape}"
-            )
-
-    q = arr + pseudocount
-    total = float(q.sum())
-    if total <= 0.0:
-        raise ValueError("reference_corpus_prior received all-zero counts with pseudocount=0")
-    q = q / total
-
-    if strand_mode == "both" and mask is not None and mask.is_palindromic:
-        q = _symmetrize_palindromic_prior(q, mask.order)
-
-    return np.ascontiguousarray(q, dtype=np.float64)

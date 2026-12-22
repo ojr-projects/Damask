@@ -13,6 +13,7 @@ from typing import Sequence
 import numpy as np
 
 from damask.masks import build_rc_word_perm, str_to_word_code, word_code_to_tuple
+from damask.priors import _stationary_distribution
 from damask.types import (
     ALPHABET_SIZE,
     BASE_A,
@@ -163,78 +164,11 @@ def _build_fixed_length_corpus(
 
 
 def _compute_stationary_markov(T_m: np.ndarray) -> np.ndarray:
-    """Compute exact stationary distribution pi_m of an order-m de Bruijn chain.
-
-    Parameters
-    ----------
-    T_m:
-        Row-stochastic transition tensor of shape ``(4,) * (m + 1)``, where
-        ``T_m[x_0, ..., x_{m-1}, x_m] = P(x_m | x_0, ..., x_{m-1})``.
-
-    Returns
-    -------
-    np.ndarray
-        Stationary distribution ``pi_m`` of shape ``(4,) * m`` satisfying
-        ``sum_{x_0} pi_m[x_0, x_1, ..., x_{m-1}] * T_m[x_0, ..., x_m] = pi_m[x_1, ..., x_m]``.
-    """
+    """Delegate stationary distribution computation to ``damask.priors``."""
     order = T_m.ndim - 1
     n_states = ALPHABET_SIZE ** order
-    tail_size = ALPHABET_SIZE ** (order - 1)
-    P_flat = np.ascontiguousarray(T_m, dtype=np.float64).reshape(ALPHABET_SIZE, tail_size, ALPHABET_SIZE)
-
-    # Lazy power iteration on the de Bruijn operator: pi <- 0.5 * (pi + P^T pi).
-    # Guaranteed aperiodic on every recurrent class and O(4^(m+1)) per step.
-    pi = np.full(n_states, 1.0 / n_states, dtype=np.float64)
-    converged = False
-    for it in range(1, 2001):
-        pi_2d = pi.reshape(ALPHABET_SIZE, tail_size)
-        p_pi = (pi_2d[:, :, None] * P_flat).sum(axis=0).ravel()
-        if it % 8 == 0:
-            err = float(np.max(np.abs(p_pi - pi)))
-            if err < 1e-14:
-                pi = p_pi
-                converged = True
-                break
-        pi = 0.5 * (pi + p_pi)
-
-    if not converged and n_states <= 1024:
-        # Direct linear solve fallback for slow-mixing irreducible chains.
-        M = np.zeros((n_states, n_states), dtype=np.float64)
-        mask_state = n_states - 1
-        T_2d = T_m.reshape(n_states, ALPHABET_SIZE)
-        rows = np.arange(n_states)
-        for b in range(ALPHABET_SIZE):
-            cols = ((rows << 2) | b) & mask_state
-            M[rows, cols] += T_2d[:, b]
-        A = np.eye(n_states, dtype=np.float64) - M.T
-        A[-1, :] = 1.0
-        rhs = np.zeros(n_states, dtype=np.float64)
-        rhs[-1] = 1.0
-        try:
-            sol = np.linalg.solve(A, rhs)
-            if np.all(np.isfinite(sol)) and float(np.min(sol)) >= -1e-12:
-                sol = np.maximum(sol, 0.0)
-                s_sum = float(sol.sum())
-                if s_sum > 0.0:
-                    sol /= s_sum
-                    if float(np.max(np.abs(M.T @ sol - sol))) < 1e-12:
-                        pi = sol
-                        converged = True
-        except np.linalg.LinAlgError:
-            pass
-
-    if not converged:
-        for it in range(1, 20001):
-            pi_2d = pi.reshape(ALPHABET_SIZE, tail_size)
-            p_pi = (pi_2d[:, :, None] * P_flat).sum(axis=0).ravel()
-            if it % 32 == 0 and float(np.max(np.abs(p_pi - pi))) < 1e-13:
-                pi = p_pi
-                break
-            pi = 0.5 * (pi + p_pi)
-
-    pi = np.maximum(pi, 0.0)
-    pi /= float(pi.sum())
-    return pi.reshape((ALPHABET_SIZE,) * order)
+    init_pi = np.full((ALPHABET_SIZE,) * order, 1.0 / n_states, dtype=np.float64)
+    return _stationary_distribution(np.asarray(T_m, dtype=np.float64), init_pi)
 
 
 def _prepare_transition_cdfs(T_m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -518,92 +452,6 @@ def generate_markov(
         bases, int(n_seqs), int(seq_len), prefix=f"markov{order}", strand_mode=strand_mode
     )
     return corpus, pi_m, T_m
-
-
-def shuffle_markov_empirical(
-    corpus: Corpus,
-    order: int,
-    *,
-    pseudocount: float = 0.5,
-    seed: int = 0,
-) -> Corpus:
-    """Draw a matched-length corpus from the empirical order-``order`` Markov chain.
-
-    Preserves exact per-sequence lengths, ``seq_ids``, ``labels``, ``covariates``,
-    ``strata``, and ``strand_mode``. Invalid/masked bases (``>= 4``) and windows
-    crossing sequence boundaries are excluded from the empirical count table.
-    """
-    if isinstance(order, bool) or not isinstance(order, (int, np.integer)) or order < 0:
-        raise ValueError(f"order must be an integer >= 0, got {order!r}")
-    order = int(order)
-    if order > 8:
-        raise ValueError(f"order {order} exceeds supported maximum (8)")
-    if not math.isfinite(pseudocount) or pseudocount < 0.0:
-        raise ValueError(f"pseudocount must be finite and >= 0, got {pseudocount}")
-
-    rng = np.random.default_rng(seed)
-    bases = corpus.concat_bases
-    total_bases = len(bases)
-    k = order + 1
-
-    labels = None if corpus.labels is None else corpus.labels.copy()
-    covariates = None if corpus.covariates is None else corpus.covariates.copy()
-    strata = None if corpus.strata is None else corpus.strata.copy()
-
-    if order == 0:
-        valid = bases < ALPHABET_SIZE
-        counts = np.bincount(bases[valid], minlength=ALPHABET_SIZE).astype(np.float64)
-        counts += float(pseudocount)
-        total_c = float(counts.sum())
-        p = counts / total_c if total_c > 0.0 else np.full(ALPHABET_SIZE, 0.25, dtype=np.float64)
-        new_bases = _sample_bases_iid(rng, total_bases, p)
-        return Corpus(
-            concat_bases=np.ascontiguousarray(new_bases, dtype=np.uint8),
-            offsets=corpus.offsets.copy(),
-            seq_ids=corpus.seq_ids,
-            strand_mode=corpus.strand_mode,
-            labels=labels,
-            covariates=covariates,
-            strata=strata,
-        )
-
-    n_cells = ALPHABET_SIZE ** k
-    if total_bases >= k:
-        n_win = total_bases - k + 1
-        is_ok = bases < ALPHABET_SIZE
-        valid_win = np.ones(n_win, dtype=bool)
-        for d in range(k):
-            valid_win &= is_ok[d : d + n_win]
-        internal_offs = corpus.offsets[1:-1]
-        for d in range(1, k):
-            bad = internal_offs - d
-            bad = bad[(bad >= 0) & (bad < n_win)]
-            valid_win[bad] = False
-        safe_bases = np.where(is_ok, bases, 0).astype(np.int64)
-        codes = safe_bases[:n_win].copy()
-        for d in range(1, k):
-            codes = (codes << 2) | safe_bases[d : d + n_win]
-        counts = np.bincount(codes[valid_win], minlength=n_cells).astype(np.float64)
-    else:
-        counts = np.zeros(n_cells, dtype=np.float64)
-
-    counts = counts.reshape((ALPHABET_SIZE,) * k) + float(pseudocount)
-    row_sums = counts.sum(axis=-1, keepdims=True)
-    T_m = np.where(row_sums > 0.0, counts / np.where(row_sums > 0.0, row_sums, 1.0), 0.25)
-    pi_m = _compute_stationary_markov(T_m)
-
-    new_bases = _sample_markov_variable_lengths(
-        rng, corpus.lengths, corpus.offsets, order, pi_m, T_m
-    )
-    return Corpus(
-        concat_bases=np.ascontiguousarray(new_bases, dtype=np.uint8),
-        offsets=corpus.offsets.copy(),
-        seq_ids=corpus.seq_ids,
-        strand_mode=corpus.strand_mode,
-        labels=labels,
-        covariates=covariates,
-        strata=strata,
-    )
 
 
 # ---------------------------------------------------------------------------

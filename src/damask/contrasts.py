@@ -36,6 +36,7 @@ from scipy import linalg as la
 from scipy import sparse, special, stats as sp_stats
 
 from damask import counting, fibre, ipf as ipf_mod, priors, stats as stats_mod
+from damask._utils import _g2_masked
 from damask.masks import build_rc_word_perm, palindromic_sym_df, word_code_to_tuple
 from damask.types import (
     ALPHABET_SIZE,
@@ -85,83 +86,9 @@ def _p_to_equiv_abs_z(p_val: float) -> float:
     return math.sqrt(2.0) * val if math.isfinite(val) else float(np.inf)
 
 
-def _g2_masked(
-    obs: np.ndarray,
-    exp: np.ndarray,
-    active_mask: np.ndarray | None = None,
-) -> float:
-    """Exact Poisson deviance G^2 summed over active cells."""
-    obs_arr = np.asarray(obs, dtype=np.float64)
-    exp_arr = np.asarray(exp, dtype=np.float64)
-    if active_mask is None:
-        o = obs_arr.ravel()
-        e = exp_arr.ravel()
-    else:
-        act = np.asarray(active_mask, dtype=bool).ravel()
-        if not np.any(act):
-            return 0.0
-        o = obs_arr.ravel()[act]
-        e = exp_arr.ravel()[act]
-
-    pos = o > 0.0
-    if np.any(e[pos] <= 0.0):
-        return float(np.inf)
-
-    safe_o = np.where(pos, o, 1.0)
-    safe_e = np.where(pos, e, 1.0)
-    terms = np.where(pos, safe_o * np.log(safe_o / safe_e), 0.0) - (o - e)
-    val = float(2.0 * np.sum(terms))
-    return max(0.0, val)
-
-
 def _subset_corpus(corpus: Corpus, seq_indices: np.ndarray) -> Corpus:
-    """Extract a contiguous CSR sub-Corpus for ``seq_indices``."""
-    idx = np.asarray(seq_indices, dtype=np.int64)
-    n_sub = int(idx.size)
-    if n_sub == 0:
-        return Corpus(
-            concat_bases=np.empty(0, dtype=np.uint8),
-            offsets=np.zeros(1, dtype=np.int64),
-            seq_ids=(),
-            strand_mode=corpus.strand_mode,
-        )
-
-    # Fast path when indices form a single contiguous range [start, end).
-    start = int(idx[0])
-    end = int(idx[-1]) + 1
-    if end - start == n_sub and np.array_equal(idx, np.arange(start, end, dtype=np.int64)):
-        b0 = int(corpus.offsets[start])
-        b1 = int(corpus.offsets[end])
-        sub_bases = np.ascontiguousarray(corpus.concat_bases[b0:b1], dtype=np.uint8)
-        sub_offsets = np.ascontiguousarray(corpus.offsets[start : end + 1] - b0, dtype=np.int64)
-        sub_ids = corpus.seq_ids[start:end]
-        return Corpus(
-            concat_bases=sub_bases,
-            offsets=sub_offsets,
-            seq_ids=sub_ids,
-            strand_mode=corpus.strand_mode,
-        )
-
-    lengths = corpus.lengths[idx]
-    sub_offsets = np.empty(n_sub + 1, dtype=np.int64)
-    sub_offsets[0] = 0
-    np.cumsum(lengths, out=sub_offsets[1:])
-    total_len = int(sub_offsets[-1])
-    sub_bases = np.empty(total_len, dtype=np.uint8)
-    for out_i, src_i in enumerate(idx.tolist()):
-        dst0 = int(sub_offsets[out_i])
-        dst1 = int(sub_offsets[out_i + 1])
-        if dst1 > dst0:
-            s0 = int(corpus.offsets[src_i])
-            s1 = int(corpus.offsets[src_i + 1])
-            sub_bases[dst0:dst1] = corpus.concat_bases[s0:s1]
-    sub_ids = tuple(corpus.seq_ids[i] for i in idx.tolist())
-    return Corpus(
-        concat_bases=sub_bases,
-        offsets=sub_offsets,
-        seq_ids=sub_ids,
-        strand_mode=corpus.strand_mode,
-    )
+    """Extract a contiguous CSR sub-Corpus for ``seq_indices`` (without strata)."""
+    return corpus.take(seq_indices, keep_strata=False)
 
 
 def _validate_nonneg_int_labels(labels: np.ndarray | None) -> np.ndarray:
@@ -1140,18 +1067,9 @@ def test_contrast_c1_mask(
         delta_fg = np.full(n_rows, np.nan, dtype=np.float64)
         quick_delta_diff = np.full(n_rows, np.nan, dtype=np.float64)
 
-    # 5. Nested Rung 1 and Rung 2 p-values.
+    # 5. Nested Rung 1 (window-level) and Rung 2 p-values (optional, Audit C #9).
     if compute_rungs:
-        use_seq_fisher = False
-        if k_levels == 2 and seq_presence_counts is not None:
-            pres_bg, pres_fg, n_seq_fg, n_seq_bg = _parse_seq_presence_counts(
-                seq_presence_counts, n_words, n_rows, sel
-            )
-            if min(n_seq_fg, n_seq_bg) >= 20:
-                use_seq_fisher = True
-                rung1_p = _compute_rung1_fisher_seq_p(pres_bg, pres_fg, n_seq_fg, n_seq_bg)
-        if not use_seq_fisher:
-            rung1_p = _compute_rung1_window_p(obs_2d, sel, is_pal_both, rc_w)
+        rung1_p = _compute_rung1_window_p(obs_2d, sel, is_pal_both, rc_w)
 
         if r == 2:
             # For r == 2, Rung 2 margins {(0,2),(1,2),(0,1)} coincide identically with Rung 3.
@@ -1171,11 +1089,13 @@ def test_contrast_c1_mask(
         rung1_p = np.full(n_rows, np.nan, dtype=np.float64)
         rung2_p = np.full(n_rows, np.nan, dtype=np.float64)
 
-    # 6. Irreducible rung assignment: highest rung still rejecting at alpha_rung.
+    # 6. Irreducible rung assignment: Bonferroni-adjusted within mask (P4-W7).
     irreducible_rung = np.zeros(n_rows, dtype=np.int8)
-    r3_rej = np.isfinite(rung3_p) & (rung3_p < alpha_rung)
-    r2_rej = np.isfinite(rung2_p) & (rung2_p < alpha_rung)
-    r1_rej = np.isfinite(rung1_p) & (rung1_p < alpha_rung)
+    n_test = max(1, int(np.count_nonzero(np.isfinite(rung3_p))))
+    a_adj = alpha_rung / n_test
+    r3_rej = np.isfinite(rung3_p) & (rung3_p <= a_adj)
+    r2_rej = np.isfinite(rung2_p) & (rung2_p <= a_adj)
+    r1_rej = np.isfinite(rung1_p) & (rung1_p <= a_adj)
     irreducible_rung[r1_rej] = 1
     irreducible_rung[r2_rej] = 2
     irreducible_rung[r3_rej] = 3
@@ -1245,59 +1165,6 @@ def test_contrast_c1_exact_fibre(
 
 
 test_contrast_c1_exact_fibre.__test__ = False  # type: ignore[attr-defined]
-
-
-def test_contrast_c2_prior(
-    fg_table: MaskCountTable,
-    bg_table: MaskCountTable,
-    *,
-    pseudocount: float = 0.5,
-    mask_idx: int = 0,
-    t2a_screen_z: float = 2.5,
-    peel_alpha: float = 1e-4,
-    max_peel: int = 8,
-    tol: float = 1e-10,
-    max_iter: int = 2000,
-) -> tuple[MaskTestResult, WordScanTable, NullSpaceFisher]:
-    """Run ``C2`` reference-corpus-prior contrast scan of ``fg_table`` against ``bg_table``.
-
-    Builds a Jeffreys/Dirichlet-smoothed background prior via
-    :func:`damask.priors.reference_corpus_prior` (symmetrised under reverse
-    complement on palindromic double-strand tables) and scans ``fg_table`` via
-    :func:`damask.stats.scan_mask_with_peeling`.
-    """
-    if fg_table.label_levels is not None or bg_table.label_levels is not None:
-        raise ValueError(
-            "test_contrast_c2_prior expects single-corpus MaskCountTable inputs (label_levels=None)"
-        )
-    if fg_table.mask != bg_table.mask:
-        raise ValueError(
-            f"fg_table.mask {fg_table.mask.positions} != bg_table.mask {bg_table.mask.positions}"
-        )
-    if fg_table.strand_mode != bg_table.strand_mode:
-        raise ValueError(
-            f"fg_table.strand_mode {fg_table.strand_mode!r} != bg_table.strand_mode {bg_table.strand_mode!r}"
-        )
-
-    q_bg = priors.reference_corpus_prior(
-        bg_table.counts,
-        pseudocount=pseudocount,
-        mask=bg_table.mask,
-        strand_mode=bg_table.strand_mode,
-    )
-    return stats_mod.scan_mask_with_peeling(
-        fg_table,
-        prior=q_bg,
-        mask_idx=mask_idx,
-        t2a_screen_z=t2a_screen_z,
-        peel_alpha=peel_alpha,
-        max_peel=max_peel,
-        tol=tol,
-        max_iter=max_iter,
-    )
-
-
-test_contrast_c2_prior.__test__ = False  # type: ignore[attr-defined]
 
 
 def wilson_hilferty_g2_z(
@@ -2073,86 +1940,13 @@ def e4_gap_stratified_contrast_c1(
     return MaskTestResult(mask=mask, g2=q_cmh, df=df_cmh, p_value=p_val, rs_scale=1.0, df_eff=float(df_cmh), ipf=None)
 
 
-def check_behrens_fisher_dispersion(
-    corpus: Corpus,
-    mask: Mask,
-    *,
-    max_blocks: int = 64,
-) -> dict[str, float | bool]:
-    """Compare per-class block-jackknife median design effects (DC-F7 Behrens-Fisher check)."""
-    labels = _validate_nonneg_int_labels(corpus.labels)
-    uniq = np.unique(labels)
-    if not np.array_equal(uniq, np.array([0, 1], dtype=uniq.dtype)):
-        raise ValueError("check_behrens_fisher_dispersion requires binary labels in {0, 1}")
-
-    def _class_deff(idx: np.ndarray) -> float:
-        parts = [corpus.concat_bases[int(corpus.offsets[i]):int(corpus.offsets[i + 1])] for i in idx.tolist()]
-        offs = np.zeros(len(parts) + 1, dtype=np.int64)
-        if parts:
-            offs[1:] = np.cumsum([int(p.size) for p in parts], dtype=np.int64)
-        concat = np.concatenate(parts) if parts else np.empty(0, dtype=np.uint8)
-        sub_c = Corpus(
-            concat_bases=concat,
-            offsets=offs,
-            seq_ids=tuple(corpus.seq_ids[i] for i in idx.tolist()),
-            strand_mode=corpus.strand_mode,
-        )
-        tbl = counting.count_mask(sub_c, mask)
-        blk = counting.count_mask_blocks(sub_c, mask, block_unit="sequence", max_blocks=max(2, int(max_blocks)))
-        if blk.n_blocks < 2:
-            return 1.0
-        m0 = ipf_mod.ipf(tbl.counts)
-        is_pb = bool(mask.is_palindromic and corpus.strand_mode == "both")
-        rc_w = build_rc_word_perm(mask.order).astype(np.intp)
-        fisher = stats_mod.build_null_space_fisher(m0.expected, is_palindromic_both_strand=is_pb, rc_word_perm=rc_w)
-        if fisher.effective_df <= 0:
-            return 1.0
-        # Inline lightweight block variance estimate without importing calibration (keeps DAG acyclic!)
-        n_cells = ALPHABET_SIZE ** mask.order
-        bw = np.asarray(blk.block_windows, dtype=np.float64)
-        bw_sum = float(bw.sum())
-        if bw_sum <= 0.0:
-            return 1.0
-        w = bw / bw_sum
-        denom = 1.0 - float(np.sum(w * w))
-        if denom <= 0.0:
-            return 1.0
-        c_w = 1.0 / denom
-        bc_2d = blk.block_counts.reshape(blk.n_blocks, n_cells).astype(np.float64)
-        exp_f = np.asarray(m0.expected, dtype=np.float64).ravel()
-        res_b = bc_2d[:, fisher.active_mask] - np.outer(w, exp_f[fisher.active_mask])
-        inv_exp_act = 1.0 / np.maximum(exp_f[fisher.active_mask], 1e-300)
-        u_tilde = fisher.eff_basis.T @ (res_b.T * inv_exp_act[:, None])
-        v_mat = la.cho_solve((fisher.chol_inv_fisher, True), u_tilde, check_finite=False)
-        r_mat = fisher.eff_basis @ v_mat
-        v_emp = c_w * np.einsum("ij,ij->i", r_mat, r_mat)
-        v_nom = fisher.diag_var[fisher.active_mask]
-        pos = v_nom > 0.0
-        if not np.any(pos):
-            return 1.0
-        return float(np.median(v_emp[pos] / v_nom[pos]))
-
-    deff_bg = _class_deff(np.flatnonzero(labels == 0))
-    deff_fg = _class_deff(np.flatnonzero(labels == 1))
-    ratio = deff_fg / max(deff_bg, 1e-12)
-    return {
-        "deff_fg": float(deff_fg),
-        "deff_bg": float(deff_bg),
-        "ratio": float(ratio),
-        "flag": bool(ratio > 2.0 or ratio < 0.5),
-    }
-
-
 __all__ = [
     "build_contrast_table",
-    "check_behrens_fisher_dispersion",
-    "compute_gc_and_var_strata",
     "count_seq_presence_by_label",
     "e4_gap_stratified_contrast_c1",
     "peel_contrast_mask_curve",
     "permutation_max_t_c1",
     "test_contrast_c1_exact_fibre",
     "test_contrast_c1_mask",
-    "test_contrast_c2_prior",
     "wilson_hilferty_g2_z",
 ]
