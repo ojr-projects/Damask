@@ -25,6 +25,9 @@
     },
     "max_selex_cacgtg": {
       "status": "PASS",
+      "bg_file": "ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz",
+      "fg_file": "MAX_TGACCT20NGA_Y_3_ERR195307.fastq.gz",
+      "max_selex_cycle": 3,
       "n_rejected": 43,
       "has_core_top10": true,
       "top_hits": [
@@ -85,15 +88,16 @@
     "CS4 genome ecoli: regime=diffuse, f1=0.196, rej=100 (expected diffuse at r=4)",
     "CS4 genome hinf: regime=diffuse, f1=0.207, rej=103 (expected diffuse at r=4)",
     "CS4 genome nmen: regime=diffuse, f1=0.216, rej=104 (expected diffuse at r=4)",
-    "CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']",
+    "CS4 MAX HT-SELEX focal contrast (cycle 3, fg=MAX_TGACCT20NGA_Y_3_ERR195307.fastq.gz, bg=ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz): regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']",
     "CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]"
   ],
-  "elapsed_sec": 1.8801428969964036,
+  "elapsed_sec": 2.8632892230016296,
   "omp_num_threads": "4",
-  "git_commit": "afa2448",
+  "git_commit": "0ebea7c",
   "git_dirty": false,
+  "kernel_sha256": "8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T17:09:48Z"
+  "timestamp_utc": "2026-12-23T20:02:22Z"
 }

@@ -4,11 +4,11 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 
 | Case | Status | Runtime | Description |
 |---|---|---:|---|
-| `CS1` | **COMPLETED** | 9.3 s | Human 5' UTR MPRA (GSM3130436) |
-| `CS2` | **COMPLETED** | 8.3 s | Vaishnav yeast random promoters |
-| `CS3` | **PASS** | 16.3 s | C10 E. coli CDS surrogates + e5/e6 null screens |
-| `CS4` | **PASS** | 1.9 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
-| `CS5` | **COMPLETED** | 1.6 s | Junction-cropped human 5'/3' splice sites |
+| `CS1` | **COMPLETED** | 10.3 s | Human 5' UTR MPRA (GSM3130436) |
+| `CS2` | **COMPLETED** | 11.4 s | Vaishnav yeast random promoters |
+| `CS3` | **PASS** | 26.8 s | C10 E. coli CDS surrogates + e5/e6 null screens |
+| `CS4` | **PASS** | 2.9 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
+| `CS5` | **COMPLETED** | 2.3 s | Junction-cropped human 5'/3' splice sites |
 
 ## Findings
 
@@ -38,7 +38,7 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 - CS4 genome ecoli: regime=diffuse, f1=0.196, rej=100 (expected diffuse at r=4)
 - CS4 genome hinf: regime=diffuse, f1=0.207, rej=103 (expected diffuse at r=4)
 - CS4 genome nmen: regime=diffuse, f1=0.216, rej=104 (expected diffuse at r=4)
-- CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']
+- CS4 MAX HT-SELEX focal contrast (cycle 3, fg=MAX_TGACCT20NGA_Y_3_ERR195307.fastq.gz, bg=ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz): regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']
 - CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]

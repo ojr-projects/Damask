@@ -231,10 +231,11 @@
       "diff_p_two_sided": 0.524485879318823
     }
   ],
-  "elapsed_sec": 11.548882440001762,
+  "elapsed_sec": 19.919289910998486,
   "omp_num_threads": "1",
-  "git_commit": "afa2448",
+  "git_commit": "0ebea7c",
   "git_dirty": false,
+  "kernel_sha256": "8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T17:08:07Z"
+  "timestamp_utc": "2026-12-23T19:59:49Z"
 }
