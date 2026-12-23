@@ -6,9 +6,9 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 
 | Suite | Status | Runtime | OMP Threads | Scope |
 |---|---|---:|---:|---|
-| `validate_nulls.json` | **PASS** | 26.7 s | 4 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
+| `validate_nulls.json` | **PASS** | 27.1 s | 4 | Null calibration, P4-B3/B4/B6/B9/B11/B12/B22, Beta(5,3) vs Beta(30,50) |
 | `validate_power_and_regimes.json` | **PASS** | 4.3 s | 4 | Joint max-T S9, P4-B1 focal recovery, X1 confusion, P4-B13 G8 |
-| `validate_real_data.json` | **FAIL** | 31.6 s | 4 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
+| `validate_real_data.json` | **FAIL** | 31.5 s | 4 | E. coli CTAG/alias + Markov-2 neg ctrl, USS, DUS, MAX, max_span=12 bench |
 
 ## 2. Detailed Checks & Key Findings
 
@@ -65,7 +65,7 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 ### `validate_real_data.json` (FAIL)
 - E. coli CTAG/CAAG alias group (T2a_alias_group)=True; CCAG unpeeled_z=+68.40
 - E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0
-- E. coli max_span=12 orders=(3,4) timed benchmark: 29.17 s, 125 masks, 2140 rejections
+- E. coli max_span=12 orders=(3,4) timed benchmark: 29.19 s, 125 masks, 2140 rejections
 - H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs=1545, mk2=19, ratio=81.3x, scan_rej=107, core_top10=True (top-10 chance pass rate ~27-42%)
 - N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs=1915, mk2=6, ratio=319.2x, scan_rej=106, core_top10=False (top-10 chance pass rate ~27-42%)
 - MAX HT-SELEX r=4 contrast (bg=ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz): 43 rejections (top: ['CACG', 'ACGT', 'CGCG', 'CGTA', 'CGCA', 'CGTC'])
@@ -74,7 +74,7 @@ Generated programmatically by `sandbox/summarize_validation.py` from the three c
 |---|---|---|
 | `ecoli_ctag_caag_alias` | PASS | caag_kind=T2a_alias_group, ctag_kind=T2a_alias_group, ccag_unpeeled_z=68.4001 |
 | `ecoli_markov2_neg_ctrl` | PASS | n_rejected=0 |
-| `ecoli_max_span12_bench` | PASS | elapsed_sec=29.1685, n_masks=125, n_words=23080, n_rejected=2140 |
+| `ecoli_max_span12_bench` | PASS | elapsed_sec=29.187, n_masks=125, n_words=23080, n_rejected=2140 |
 | `hinf_uss_enrichment` | PASS | obs=1545, mk2_exp=19, fold=81.3158, scan_n_rejected=107, top10_enriched=['CCGC', 'CGAG', 'AAGT', 'GCGA', 'GTAA', 'CTAA', 'CGCC', 'GATA', 'ACAT', 'GACC'], scan_has_uss_core=True, top10_chance_rate_note=DMK-D10: random top-10 of 136 canonical 4-mers hits a core motif with ~27-42% probability by chance. |
 | `max_selex_cacgtg` | PASS | bg_file=ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz, fg_file=MAX_TGACCT20NGA_Y_3_ERR195307.fastq.gz, n_rejected=43, has_cacg_or_acgt=True, top_hits=['CACG', 'ACGT', 'CGCG', 'CGTA', 'CGCA', 'CGTC'] |
 | `nmen_dus_enrichment` | FAIL | obs=1915, mk2_exp=6, fold=319.1667, scan_n_rejected=106, top10_enriched=['CAGG', 'CTTC', 'TCCA', 'CAGC', 'CTAC', 'GTAA', 'ACCT', 'AAAT', 'ATCC', 'CCCG'], scan_has_dus_core=False, top10_chance_rate_note=DMK-D10: random top-10 of 136 canonical 4-mers hits a core motif with ~27-42% probability by chance. |

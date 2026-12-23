@@ -90,9 +90,9 @@
     "CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]"
   ],
-  "elapsed_sec": 1.8890169670048635,
+  "elapsed_sec": 1.9165018680068897,
   "omp_num_threads": "4",
-  "git_commit": "b14c893",
+  "git_commit": "776e3e0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:43:33Z"
+  "timestamp_utc": "2026-12-23T15:10:29Z"
 }

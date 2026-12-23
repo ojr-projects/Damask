@@ -6,7 +6,7 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 |---|---|---:|---|
 | `CS1` | **COMPLETED** | 9.4 s | Human 5' UTR MPRA (GSM3130436) |
 | `CS2` | **COMPLETED** | 8.3 s | Vaishnav yeast random promoters |
-| `CS3` | **PASS** | 16.6 s | C10 E. coli CDS surrogates + e5/e6 null screens |
+| `CS3` | **PASS** | 16.5 s | C10 E. coli CDS surrogates + e5/e6 null screens |
 | `CS4` | **PASS** | 1.9 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
 | `CS5` | **COMPLETED** | 1.6 s | Junction-cropped human 5'/3' splice sites |
 

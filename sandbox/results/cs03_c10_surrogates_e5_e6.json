@@ -118,9 +118,9 @@
     "e5 null screen: 2/80 = 0.025",
     "e6 null screen (100 modules): 10/200 = 0.050"
   ],
-  "elapsed_sec": 16.609173905002535,
+  "elapsed_sec": 16.475859907004633,
   "omp_num_threads": "4",
-  "git_commit": "b14c893",
+  "git_commit": "776e3e0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:43:31Z"
+  "timestamp_utc": "2026-12-23T15:10:26Z"
 }

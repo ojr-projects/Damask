@@ -17,7 +17,7 @@
     },
     "ecoli_max_span12_bench": {
       "status": "PASS",
-      "elapsed_sec": 29.168503979999514,
+      "elapsed_sec": 29.1869524069989,
       "n_masks": 125,
       "n_words": 23080,
       "n_rejected": 2140,
@@ -87,14 +87,14 @@
   "key_findings": [
     "E. coli CTAG/CAAG alias group (T2a_alias_group)=True; CCAG unpeeled_z=+68.40",
     "E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0",
-    "E. coli max_span=12 orders=(3,4) timed benchmark: 29.17 s, 125 masks, 2140 rejections",
+    "E. coli max_span=12 orders=(3,4) timed benchmark: 29.19 s, 125 masks, 2140 rejections",
     "H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs=1545, mk2=19, ratio=81.3x, scan_rej=107, core_top10=True (top-10 chance pass rate ~27-42%)",
     "N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs=1915, mk2=6, ratio=319.2x, scan_rej=106, core_top10=False (top-10 chance pass rate ~27-42%)",
     "MAX HT-SELEX r=4 contrast (bg=ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz): 43 rejections (top: ['CACG', 'ACGT', 'CGCG', 'CGTA', 'CGCA', 'CGTC'])"
   ],
-  "elapsed_sec": 31.5538149540007,
+  "elapsed_sec": 31.53958845500165,
   "omp_num_threads": "4",
-  "git_commit": "b14c893",
+  "git_commit": "776e3e0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:42:55Z"
+  "timestamp_utc": "2026-12-23T15:09:51Z"
 }
