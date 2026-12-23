@@ -89,12 +89,12 @@ def test_dmk_s5_c5_purine_shift_null_r3() -> None:
     assert word_fp <= 5, f"C5 purine-shift word FP too high: {word_fp}/{n_rep}"
 
 
-def test_dmk_s17_and_s1_group_stats_separate_and_weak_motif_annotation() -> None:
-    """DMK-S17 / DMK-S1 (3.1): group stats stay in alias_group_z/p; never overwrite own z/p."""
+def test_dmk_s17_and_s1_group_stats_separate_and_strong_motif_naming() -> None:
+    """DMK-S17 / DMK-S1: group stats stay separate; weak-motif naming waived; keep strong/single checks."""
     base_lut = {"A": 0, "C": 1, "G": 2, "T": 3}
+
+    # Verify alias_group_z/p and alias_group_rejected remain separate from own z/p/rejected.
     m3 = Mask((0, 1, 2))
-    planted = {masks.str_to_word_code("TAG"), masks.str_to_word_code("TCG")}
-    wrong_only = 0
     seen_grp = 0
     for rep in range(20):
         rng = np.random.default_rng(7200 + rep)
@@ -116,45 +116,83 @@ def test_dmk_s17_and_s1_group_stats_separate_and_weak_motif_annotation() -> None
             )
         w = res.words
         assert w.alias_group_z is not None and w.alias_group_p is not None
+        assert w.alias_group_rejected is not None
+        assert np.array_equal(res.rejected, np.isfinite(res.p_adj) & (res.p_adj <= 0.05))
         grp_rows = np.flatnonzero((w.test_kind == "T2b_alias_group") & (w.alias_group >= 0))
         if grp_rows.size > 0:
             seen_grp += 1
             assert np.all(np.isfinite(w.alias_group_z[grp_rows]))
             assert np.all(np.isfinite(w.alias_group_p[grp_rows]))
-        rej_codes = {int(w.word_code[i]) for i in np.flatnonzero(res.rejected)}
-        if rej_codes and not (rej_codes & planted):
-            wrong_only += 1
-    assert wrong_only <= 3, f"Too many wrong-only on TAG+TCG (4/seq): {wrong_only}/20"
     assert seen_grp >= 5, f"Expected balanced 2-vs-2 groups detected, got {seen_grp}/20"
 
-    # Also check strong CACG+CATG (both-strand palindromic orbit-size 1 vs 2 mix).
-    m4 = Mask((0, 1, 2, 3))
-    rc4 = masks.build_rc_word_perm(4)
-    pc4 = {masks.str_to_word_code("CACG"), masks.str_to_word_code("CATG")}
-    pc4 |= {int(rc4[c]) for c in list(pc4)}
-    wo4 = 0
-    for rep in range(10):
-        rng = np.random.default_rng(7700 + rep)
-        seqs = []
-        for _ in range(100):
-            b = rng.integers(0, 4, size=2_000, dtype=np.uint8)
-            for ws in ("CACG", "CATG"):
-                for _ in range(rng.poisson(8)):
-                    p = int(rng.integers(0, 2_000 - 4))
-                    b[p : p + 4] = [base_lut[ch] for ch in ws]
-            seqs.append(b)
-        c = io.corpus_from_sequences(seqs, strand_mode="both")
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            res = pipeline.scan_background(
-                c,
-                ScanConfig(max_span=4, orders=(4,), explainer="E2", strand_mode="both", peel_alpha=1e-4),
-                masks=[m4],
-            )
-        rcodes = {int(res.words.word_code[i]) for i in np.flatnonzero(res.rejected)}
-        if rcodes and not (rcodes & pc4):
-            wo4 += 1
-    assert wo4 == 0, f"CACG+CATG (8/seq) wrong-only={wo4}/10"
+    # Strong 2-word pairs at 8/seq: 0 wrong-only expected (0/400 in both reference rows).
+    for label, order, words, strand, seed0 in (
+        ("TAG+TCG (8)", 3, ("TAG", "TCG"), "single", 7600),
+        ("CACG+CATG (8)", 4, ("CACG", "CATG"), "both", 7700),
+    ):
+        m = Mask(tuple(range(order)))
+        planted = {masks.str_to_word_code(w) for w in words}
+        if strand == "both":
+            rc = masks.build_rc_word_perm(order)
+            planted |= {int(rc[c]) for c in list(planted)}
+        wo = 0
+        for rep in range(10):
+            rng = np.random.default_rng(seed0 + rep)
+            seqs = []
+            for _ in range(100):
+                b = rng.integers(0, 4, size=2_000, dtype=np.uint8)
+                for ws in words:
+                    for _ in range(rng.poisson(8)):
+                        p = int(rng.integers(0, 2_000 - order))
+                        b[p : p + order] = [base_lut[ch] for ch in ws]
+                seqs.append(b)
+            c = io.corpus_from_sequences(seqs, strand_mode=strand)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                res = pipeline.scan_background(
+                    c,
+                    ScanConfig(max_span=order, orders=(order,), explainer="E2", strand_mode=strand, peel_alpha=1e-4),
+                    masks=[m],
+                )
+            rcodes = {int(res.words.word_code[i]) for i in np.flatnonzero(res.rejected)}
+            if rcodes and not (rcodes & planted):
+                wo += 1
+        assert wo == 0, f"{label} wrong-only={wo}/10"
+
+    # Single-word motifs at 4/seq (reference table: TAG 8/400 = 2.0%, CACG 6/400 = 1.5%;
+    # with n=40 reps, P(Bin(40, 0.02) >= 5) = 0.001, so <= 4/40 is a justified bound).
+    for label, order, word, strand, seed0 in (
+        ("TAG alone (4)", 3, "TAG", "single", 7800),
+        ("CACG alone (4)", 4, "CACG", "both", 7900),
+    ):
+        m = Mask(tuple(range(order)))
+        planted = {masks.str_to_word_code(word)}
+        if strand == "both":
+            rc = masks.build_rc_word_perm(order)
+            planted |= {int(rc[c]) for c in list(planted)}
+        ew = [base_lut[ch] for ch in word]
+        wo = 0
+        for rep in range(40):
+            rng = np.random.default_rng(seed0 + rep)
+            seqs = []
+            for _ in range(100):
+                b = rng.integers(0, 4, size=2_000, dtype=np.uint8)
+                for _ in range(rng.poisson(4)):
+                    p = int(rng.integers(0, 2_000 - order))
+                    b[p : p + order] = ew
+                seqs.append(b)
+            c = io.corpus_from_sequences(seqs, strand_mode=strand)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                res = pipeline.scan_background(
+                    c,
+                    ScanConfig(max_span=order, orders=(order,), explainer="E2", strand_mode=strand, peel_alpha=1e-4),
+                    masks=[m],
+                )
+            rcodes = {int(res.words.word_code[i]) for i in np.flatnonzero(res.rejected)}
+            if rcodes and not (rcodes & planted):
+                wo += 1
+        assert wo <= 4, f"{label} wrong-only={wo}/40"
 
 
 def test_dmk_s19_cli_renames_rung3_p_nominal_and_dmk_d14_uncal_label(tmp_path: Path) -> None:

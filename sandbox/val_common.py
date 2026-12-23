@@ -30,6 +30,55 @@ def current_git_commit() -> str:
         return "unknown"
 
 
+def current_git_dirty(repo_root: Path | None = None) -> bool | None:
+    """Return True if tracked/untracked source, build, or ``sandbox/*.py`` files differ from HEAD.
+
+    Excludes ``sandbox/results/`` and ``sandbox/*.md`` summaries so writing
+    results does not mark later drivers dirty. Returns ``None`` if git cannot
+    be read (never ``False``).
+    """
+    root = Path(__file__).resolve().parents[1] if repo_root is None else Path(repo_root)
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--",
+                "src",
+                "CMakeLists.txt",
+                "pyproject.toml",
+                "scripts",
+                "sandbox",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    for raw_line in proc.stdout.splitlines():
+        if len(raw_line) < 4:
+            continue
+        path_part = raw_line[3:].strip()
+        for rel in (p.strip().strip('"') for p in path_part.split(" -> ")):
+            rel_posix = rel.replace("\\", "/")
+            if rel_posix in ("CMakeLists.txt", "pyproject.toml"):
+                return True
+            if rel_posix.startswith("src/") or rel_posix.startswith("scripts/"):
+                return True
+            if rel_posix.startswith("sandbox/"):
+                if rel_posix.startswith("sandbox/results/"):
+                    continue
+                if rel_posix.endswith(".py"):
+                    return True
+    return False
+
+
 def wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
     """Exact-style Wilson score (1 - alpha) confidence interval for k / n."""
     if n <= 0:
@@ -91,6 +140,7 @@ def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> 
     out.setdefault("elapsed_sec", float(elapsed_sec))
     out.setdefault("omp_num_threads", os.environ.get("OMP_NUM_THREADS", "unset"))
     out.setdefault("git_commit", current_git_commit())
+    out.setdefault("git_dirty", current_git_dirty())
     out.setdefault("platform", platform.platform())
     out.setdefault("timestamp_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     path = RESULTS_DIR / name

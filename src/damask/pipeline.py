@@ -66,9 +66,18 @@ _INV_SQRT2: float = 1.0 / math.sqrt(2.0)
 class BackgroundScanResult:
     """Complete result of a Damask background scan.
 
-    For ``T2a_alias_group`` / ``T2b_alias_group`` rows, group rejection
-    propagation can mark all 4 members ``rejected=True`` while preserving
-    each member's individual ``p_value`` and ``p_adj``.
+    ``rejected`` strictly reflects each word's own multiplicity-adjusted
+    ``p_adj`` against the active word-level alpha (never propagated across
+    alias groups; ``DMK-S17``). For balanced 2-vs-2 groups
+    (``T2a_alias_group`` / ``T2b_alias_group``), ``alias_group_rejected`` is
+    ``True`` for every member of a group in which at least one member is
+    rejected on its own ``p_adj`` (``False`` outside 2-vs-2 groups).
+    ``alias_group_z`` and ``alias_group_p`` are descriptive only (no
+    family-wise adjustment).
+
+    At least one rejected word means this mask departs from its lower-order
+    expectation. Rejected words, and members of a rejected group, are leads,
+    not identified motifs.
     """
 
     config: ScanConfig
@@ -85,6 +94,7 @@ class BackgroundScanResult:
     geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
     bh_q: np.ndarray | None = None
     n_ipf_nonconverged: int = 0
+    alias_group_rejected: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +188,7 @@ def _empty_word_scan_table() -> WordScanTable:
         is_self_conjugate=np.empty(0, dtype=bool),
         test_kind=np.empty(0, dtype=object),
         alias_group=np.empty(0, dtype=np.int32),
+        alias_group_rejected=np.empty(0, dtype=bool),
     )
 
 
@@ -211,6 +222,7 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
                 unpeeled_z_score=t0.unpeeled_z_score,
                 alias_group_z=t0.alias_group_z,
                 alias_group_p=t0.alias_group_p,
+                alias_group_rejected=t0.alias_group_rejected,
             )
         return t0
     alias_parts: list[np.ndarray] = []
@@ -257,6 +269,7 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
     )
     has_ag_z = any(t.alias_group_z is not None for t in tables)
     has_ag_p = any(t.alias_group_p is not None for t in tables)
+    has_ag_rej = any(t.alias_group_rejected is not None for t in tables)
     ag_z = (
         np.concatenate(
             [
@@ -285,6 +298,20 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         if has_ag_p
         else None
     )
+    ag_rej = (
+        np.concatenate(
+            [
+                (
+                    np.asarray(t.alias_group_rejected, dtype=bool)
+                    if t.alias_group_rejected is not None
+                    else np.zeros(len(t), dtype=bool)
+                )
+                for t in tables
+            ]
+        )
+        if has_ag_rej
+        else None
+    )
     return WordScanTable(
         mask_idx=np.concatenate([t.mask_idx for t in tables]),
         order=np.concatenate([t.order for t in tables]),
@@ -309,6 +336,7 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         unpeeled_z_score=unp_z,
         alias_group_z=ag_z,
         alias_group_p=ag_p,
+        alias_group_rejected=ag_rej,
     )
 
 
@@ -1371,13 +1399,16 @@ def run_background_scan(
         alpha=alpha_word,
         tarone_exact=tarone_exact,
     )
-    # DMK-S1 (3.1) & DMK-S17: propagate rejection status across balanced 2-vs-2
-    # alias groups without mutating per-word z_score, p_value, or p_adj.
+    # DMK-S17: ``rejected`` strictly follows each word's own ``p_adj``.
+    # Record 2-vs-2 group-level rejection status separately in
+    # ``alias_group_rejected`` without mutating ``rejected``.
+    alias_group_rejected = np.zeros(len(words), dtype=bool)
     if words.alias_group is not None and len(words) > 0:
         is_grp_2v2 = np.isin(words.test_kind, ("T2b_alias_group", "T2a_alias_group")) & (words.alias_group >= 0)
         if np.any(is_grp_2v2 & rejected):
             rej_gids = np.unique(words.alias_group[is_grp_2v2 & rejected])
-            rejected = rejected | (is_grp_2v2 & np.isin(words.alias_group, rej_gids))
+            alias_group_rejected = is_grp_2v2 & np.isin(words.alias_group, rej_gids)
+    words.alias_group_rejected = alias_group_rejected
     bh_q_bg, _, _ = (
         multiplicity.bh_adjust(words.p_value, alpha=a)
         if len(words) > 0
@@ -1435,6 +1466,7 @@ def run_background_scan(
         geometry_summaries=geom_summaries_out,
         bh_q=bh_q_bg,
         n_ipf_nonconverged=n_ipf_nc_total,
+        alias_group_rejected=alias_group_rejected,
     )
 
 
@@ -1987,6 +2019,7 @@ def explore(
         geometry_summaries=res.geometry_summaries,
         bh_q=res.bh_q,
         n_ipf_nonconverged=res.n_ipf_nonconverged,
+        alias_group_rejected=res.alias_group_rejected,
     )
 
 
@@ -2002,7 +2035,18 @@ def scan_trend(
     min_expected_cell: float | None = None,
     allow_r2_inference: bool = False,
 ) -> contrasts.TrendContrastResult:
-    """Calibrated 1-df trend contrast scan for continuous covariates (``C5``) or rounds (``C9``)."""
+    """Calibrated 1-df trend contrast scan for continuous covariates (``C5``) or rounds (``C9``).
+
+    At ``r >= 3``, ``permutation_trend_c5`` subtracts each sequence's exact
+    analytic within-sequence base-shuffle expectation. Neighbouring-base
+    (dinucleotide) shifts still leak (``DMK-S20``): with CpG depletion
+    following the covariate at ``r = 3``, ``134/1600`` masks and ``140/1600``
+    words were called versus ``76/1600`` and ``78/1600`` for random sequence.
+    Pair every ``C5``/``C9`` scan with a control generated by
+    :func:`damask.surrogates.generate_dinucleotide_shuffle` (keeping each
+    sequence's covariate); a hit that also appears in the control is not
+    evidence of higher-order structure.
+    """
     cfg = (
         ScanConfig(strand_mode=corpus.strand_mode)
         if config is None

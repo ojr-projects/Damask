@@ -2059,22 +2059,14 @@ def main() -> None:
 
     tool_versions = _detect_tool_versions()
     any_fail = any(v.get("status") in ("FAIL", "ERROR") for v in tasks.values())
-    try:
-        import subprocess
-        git_sha = subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=Path(__file__).resolve().parents[1],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip() or "unknown"
-    except Exception:
-        git_sha = "unknown"
+    from val_common import current_git_commit, current_git_dirty
     payload: dict[str, Any] = {
         "experiment": "phase_5b_incumbent_benchmarks",
         "status": "FAIL" if any_fail else "PASS",
         "elapsed_sec": total_elapsed,
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
-        "git_commit": git_sha,
+        "git_commit": current_git_commit(),
+        "git_dirty": current_git_dirty(),
         "platform": platform.platform(),
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tool_versions": tool_versions,

@@ -488,6 +488,7 @@ class WordTestResult:
     is_self_conjugate: bool
     test_kind: str
     alias_group: int = -1
+    alias_group_rejected: bool = False
 
 
 @dataclass(frozen=True)
@@ -535,8 +536,9 @@ class WordScanTable:
     suppressed_diffuse_mask: np.ndarray | None = None  # bool (DC-F4 diffuse-mask word suppression)
     unpeeled_delta_hat: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive delta_hat)
     unpeeled_z_score: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive z/t score)
-    alias_group_z: np.ndarray | None = None  # float64 (signed 2-vs-2 / alias group z; separate from own z_score)
-    alias_group_p: np.ndarray | None = None  # float64 (2-vs-2 / alias group p; separate from own p_value)
+    alias_group_z: np.ndarray | None = None  # float64 (descriptive signed 2-vs-2 / alias group z; unadjusted)
+    alias_group_p: np.ndarray | None = None  # float64 (descriptive 2-vs-2 / alias group p; no family-wise adjustment)
+    alias_group_rejected: np.ndarray | None = None  # bool (True for all members of a 2-vs-2 group w/ >=1 rejected member)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
@@ -575,6 +577,8 @@ class WordScanTable:
             d["alias_group_z"] = self.alias_group_z
         if self.alias_group_p is not None:
             d["alias_group_p"] = self.alias_group_p
+        if self.alias_group_rejected is not None:
+            d["alias_group_rejected"] = self.alias_group_rejected
         return d
 
     def row(self, i: int, mask: Mask) -> WordTestResult:
@@ -604,6 +608,9 @@ class WordScanTable:
             is_self_conjugate=bool(self.is_self_conjugate[i]),
             test_kind=str(self.test_kind[i]),
             alias_group=-1 if self.alias_group is None else int(self.alias_group[i]),
+            alias_group_rejected=(
+                False if self.alias_group_rejected is None else bool(self.alias_group_rejected[i])
+            ),
         )
 
 

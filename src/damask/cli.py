@@ -370,6 +370,8 @@ def _cmd_background(args: argparse.Namespace) -> int:
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     w_dict = res.words.to_dict()
+    if "alias_group_rejected" not in w_dict and res.alias_group_rejected is not None:
+        w_dict["alias_group_rejected"] = res.alias_group_rejected
     w_cols: dict[str, Any] = {
         "mask": np.array([",".join(str(p) for p in res.masks[int(i)].positions) for i in w_dict["mask_idx"]], dtype=object),
         "word": _decode_words(w_dict["word_code"], w_dict["order"]),

@@ -23,11 +23,6 @@ def _holm_rej_codes(wt, alpha: float = 0.05) -> tuple[set[int], np.ndarray]:
             rej[idx] = True
         else:
             break
-    if wt.alias_group is not None and len(wt) > 0:
-        is_grp = np.isin(wt.test_kind, ("T2a_alias_group", "T2b_alias_group")) & (wt.alias_group >= 0)
-        if np.any(is_grp & rej):
-            rej_gids = np.unique(wt.alias_group[is_grp & rej])
-            rej = rej | (is_grp & np.isin(wt.alias_group, rej_gids))
     return {int(wt.word_code[i]) for i in np.flatnonzero(rej)}, rej
 
 
