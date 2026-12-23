@@ -223,3 +223,59 @@ def test_cli_signature_and_project_round_trip(tmp_path: Path) -> None:
     assert len(recs) == 1
     assert recs[0]["status"] == "tested"
     assert recs[0]["transfer_claim_supported"] is False
+
+
+def test_review_fixes_decoy_coords_symmetric_subspace_rfc8259_and_omnibus(tmp_path: Path) -> None:
+    """Pass 16 fixes: unrelated_decoys coords, V_r^+ random dirs, strict RFC-8259 load, WB scale."""
+    m3 = Mask((0, 1, 2))
+    c_both = _rand_corpus(30, 500, seed=701, strand_mode="both")
+    c_single = _rand_corpus(30, 500, seed=702, strand_mode="single")
+    sig_both = signature.build_signature(c_both, [m3], name="sb", kind="state", n_decoys=5, seed=1)
+    sig_single = signature.build_signature(c_single, [m3], name="ss", kind="state", n_decoys=5, seed=2)
+
+    # [IMPORTANT-1]: unrelated_decoys with mismatched strand_mode must raise ValueError.
+    with pytest.raises(ValueError, match="Strand-mode mismatch"):
+        signature.project_signature(sig_both, c_both, target_kind="state", unrelated_decoys=[sig_single], n_random_decoys=20)
+    with pytest.raises(ValueError, match="cannot project onto strand target"):
+        signature.project_signature(sig_single, c_single, target_kind="strand", unrelated_decoys=[sig_both], n_random_decoys=20)
+
+    # [IMPORTANT-2]: symmetric subspace V_r^+ random directions have unit norm in V_r^+ (rc-invariant).
+    rc_perm = build_rc_word_perm(3)
+    rd_sym = signature._draw_random_unit_directions(3, n_draws=200, seed=99, subspace="symmetric")
+    assert rd_sym.shape == (200, 64)
+    assert np.allclose(rd_sym[:, rc_perm], rd_sym, atol=1e-12)
+    assert np.allclose(np.linalg.norm(rd_sym, axis=1), 1.0, atol=1e-12)
+    assert signature._interaction_basis(3, subspace="symmetric").shape[1] == 12
+
+    # [MINOR-2]: load_signature rejects bare NaN (non-RFC-8259).
+    bad_nan = tmp_path / "bad_nan.json"
+    bad_nan.write_text('{"schema_version": "damask.signature.v1", "x": NaN}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Non-RFC-8259"):
+        signature.load_signature(bad_nan)
+
+    # [MINOR-3]: min_cell_count < 1 and strand-target strand_mode check fail fast.
+    with pytest.raises(ValueError, match="min_cell_count"):
+        signature.project_signature(sig_both, c_both, target_kind="state", min_cell_count=0)
+    with pytest.raises(ValueError, match="target_kind='strand' requires"):
+        signature.project_signature(sig_single, c_both, target_kind="strand")
+
+    # [IMPORTANT-3]: _target_omnibus_wb scales LOO diffs by (1 - w_g) so tr(K) matches Cov(u_hat).
+    rng = np.random.default_rng(703)
+    p0 = np.full(64, 1.0 / 64.0)
+    cx_chk = np.vstack([rng.multinomial(5000, p0) for _ in range(10)]).astype(np.float64)
+    tx_chk = cx_chk.sum(axis=0)
+    q3 = signature._interaction_basis(3, subspace="full")
+    w10 = np.full(10, 0.1, dtype=np.float64)
+    psi_chk = (np.log(tx_chk[None, :] - cx_chk) - np.log(tx_chk)[None, :]) @ q3
+    zr = -psi_chk * (1.0 - w10)[:, None]
+    zc = (zr - zr.mean(axis=0, keepdims=True)).T
+    tr_k = (1.0 / (1.0 - float(np.dot(w10, w10)))) * float(np.sum(zc * zc))
+    expected_tr = float(np.sum(1.0 / tx_chk)) * (q3.shape[1] / 64.0)
+    assert 0.5 < tr_k / expected_tr < 1.8, f"tr_k/expected_tr={tr_k / expected_tr:.3f}"
+    rej = 0
+    for r_i in range(200):
+        cx = np.vstack([rng.multinomial(2500, p0) for _ in range(10)]).astype(np.float64)
+        _, p_om = signature._target_omnibus_wb(cx, None, 3, "state", n_boot=199, seed=7000 + r_i)
+        if p_om <= 0.05:
+            rej += 1
+    assert rej <= 15, f"Omnibus WB at G=10 inflated: {rej}/200"

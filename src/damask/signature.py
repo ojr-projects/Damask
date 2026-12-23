@@ -209,18 +209,31 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(max(-1.0, min(1.0, val)))
 
 
-@functools.lru_cache(maxsize=8)
-def _interaction_basis(order: int, antisymmetric: bool) -> np.ndarray:
-    """Orthonormal basis Q of shape (4^r, d) for V_r (or V_r^- on palindromic masks)."""
+SubspaceKind = Literal["full", "antisymmetric", "symmetric"]
+
+
+@functools.lru_cache(maxsize=16)
+def _interaction_basis(
+    order: int,
+    antisymmetric: bool = False,
+    subspace: SubspaceKind | None = None,
+) -> np.ndarray:
+    """Orthonormal basis Q of shape (4^r, d) for V_r, V_r^-, or V_r^+."""
+    eff_sub: SubspaceKind = ("antisymmetric" if antisymmetric else "full") if subspace is None else subspace
+    if eff_sub not in ("full", "antisymmetric", "symmetric"):
+        raise ValueError(f"Invalid subspace: {eff_sub!r}")
     n_words = ALPHABET_SIZE ** order
     # Apply P_r to I_{4^r} via tensor-axis centering.
     eye = np.eye(n_words, dtype=np.float64).reshape((n_words,) + (ALPHABET_SIZE,) * order)
     for ax in range(1, order + 1):
         eye -= eye.mean(axis=ax, keepdims=True)
     proj = eye.reshape(n_words, n_words)
-    if antisymmetric:
+    if eff_sub == "antisymmetric":
         rc_perm = build_rc_word_perm(order)
         proj = 0.5 * (proj - proj[:, rc_perm])
+    elif eff_sub == "symmetric":
+        rc_perm = build_rc_word_perm(order)
+        proj = 0.5 * (proj + proj[:, rc_perm])
     # Eigendecompose symmetric projector (eigenvalues are strictly 0 or 1).
     sym = 0.5 * (proj + proj.T)
     vals, vecs = np.linalg.eigh(sym)
@@ -232,12 +245,14 @@ def _interaction_basis(order: int, antisymmetric: bool) -> np.ndarray:
 
 def _draw_random_unit_directions(
     order: int,
-    antisymmetric: bool,
-    n_draws: int,
-    seed: int,
+    antisymmetric: bool = False,
+    n_draws: int = 1000,
+    seed: int = 0,
+    *,
+    subspace: SubspaceKind | None = None,
 ) -> np.ndarray:
-    """Draw ``n_draws`` isotropic unit vectors in V_r (or V_r^-), shape (n_draws, 4^r)."""
-    q = _interaction_basis(order, antisymmetric)
+    """Draw ``n_draws`` isotropic unit vectors in V_r, V_r^-, or V_r^+, shape (n_draws, 4^r)."""
+    q = _interaction_basis(order, antisymmetric=antisymmetric, subspace=subspace)
     d = q.shape[1]
     if n_draws <= 0 or d == 0:
         return np.empty((0, ALPHABET_SIZE ** order), dtype=np.float64)
@@ -1183,9 +1198,13 @@ def save_signature(sig: FrozenSignature, path: str | Path) -> Path:
 
 
 def load_signature(path: str | Path) -> FrozenSignature:
-    """Load a frozen signature JSON and verify its SHA-256 content hash."""
+    """Load a frozen signature JSON (strict RFC-8259) and verify its SHA-256 content hash."""
     p = Path(path)
-    raw = json.loads(p.read_text(encoding="utf-8"))
+
+    def _reject_const(tok: str) -> None:
+        raise ValueError(f"Non-RFC-8259 constant {tok!r} in signature JSON {p}")
+
+    raw = json.loads(p.read_text(encoding="utf-8"), parse_constant=_reject_const)
     return FrozenSignature.from_payload(raw)
 
 
@@ -1256,46 +1275,62 @@ def _target_omnibus_wb(
     order: int,
     target_kind: SignatureKind,
     *,
-    antisymmetric: bool,
+    antisymmetric: bool = False,
+    subspace: SubspaceKind | None = None,
     n_boot: int = 999,
     seed: int = 0,
 ) -> tuple[float, float]:
-    """Cluster-aware top-order omnibus test on target units using studentized Rademacher WB."""
-    q = _interaction_basis(order, antisymmetric)
+    """Cluster-aware top-order omnibus test on target units using studentized Rademacher WB.
+
+    Each delete-one difference ``-(u_{(-g)} - mean)`` is scaled by ``(1 - w_g)``
+    (within class for unpaired contrasts) so ``z_c`` matches the centered
+    block-score contract ``b_g = w_g (X_g - u_hat)`` expected by
+    :func:`damask.calibration._studentized_rademacher_wb_p` without double-scaling
+    by ``c_w = G / (G - 1)``.
+    """
+    q = _interaction_basis(order, antisymmetric=antisymmetric, subspace=subspace)
+    eff_anti = (subspace == "antisymmetric") if subspace is not None else antisymmetric
     t_x = c_x.sum(axis=0)
     if target_kind == "state":
         u_hat = _center_vec(np.log(t_x), order)
-        psi_u = np.log(t_x[None, :] - c_x) - np.log(t_x)[None, :]
-        # Delete-one influence centered across units: z_g = -(u_{(-g)} - mean) projected onto Q.
-        z_raw = -(psi_u @ q)
-        z_c = (z_raw - z_raw.mean(axis=0, keepdims=True)).T  # (d, G)
-        weights = c_x.sum(axis=1)
+        weights = c_x.sum(axis=1).astype(np.float64)
+        keep = weights > 0.0
+        cx_k = c_x[keep]
+        weights = weights[keep]
         weights = weights / float(weights.sum())
+        psi_u = np.log(t_x[None, :] - cx_k) - np.log(t_x)[None, :]
+        z_raw = -(psi_u @ q) * (1.0 - weights)[:, None]
+        z_c = (z_raw - z_raw.mean(axis=0, keepdims=True)).T  # (d, G)
     elif target_kind == "strand":
         assert c_y is not None
         t_y = c_y.sum(axis=0)
         u_hat = _center_vec(np.log(t_x) - np.log(t_y), order)
-        if antisymmetric:
+        if eff_anti:
             u_hat = _antisymmetric_part(u_hat, order)
-        psi_u = (np.log(t_x[None, :] - c_x) - np.log(t_y[None, :] - c_y))
-        z_raw = -(psi_u @ q)
+        pair_w = (c_x.sum(axis=1) + c_y.sum(axis=1)).astype(np.float64)
+        keep = pair_w > 0.0
+        cx_k, cy_k = c_x[keep], c_y[keep]
+        weights = pair_w[keep]
+        weights = weights / float(weights.sum())
+        psi_u = np.log(t_x[None, :] - cx_k) - np.log(t_y[None, :] - cy_k)
+        z_raw = -(psi_u @ q) * (1.0 - weights)[:, None]
         z_c = (z_raw - z_raw.mean(axis=0, keepdims=True)).T  # (d, G)
-        pair_w = c_x.sum(axis=1) + c_y.sum(axis=1)
-        weights = pair_w / float(pair_w.sum())
     else:
         assert c_y is not None
         t_y = c_y.sum(axis=0)
         u_hat = _center_vec(np.log(t_x) - np.log(t_y), order)
-        zx = -(np.log(t_x[None, :] - c_x) @ q)
-        zx -= zx.mean(axis=0, keepdims=True)
-        zy = (np.log(t_y[None, :] - c_y) @ q)
-        zy -= zy.mean(axis=0, keepdims=True)
+        rx = c_x.sum(axis=1).astype(np.float64)
+        ry = c_y.sum(axis=1).astype(np.float64)
+        kx, ky = rx > 0.0, ry > 0.0
+        cx_k, cy_k = c_x[kx], c_y[ky]
+        wx_unit = rx[kx] / float(rx[kx].sum())
+        wy_unit = ry[ky] / float(ry[ky].sum())
+        zx = -(np.log(t_x[None, :] - cx_k) @ q)
+        zx = (zx - zx.mean(axis=0, keepdims=True)) * (1.0 - wx_unit)[:, None]
+        zy = (np.log(t_y[None, :] - cy_k) @ q)
+        zy = (zy - zy.mean(axis=0, keepdims=True)) * (1.0 - wy_unit)[:, None]
         z_c = np.hstack([zx.T, zy.T])
-        wx = c_x.sum(axis=1)
-        wx = 0.5 * wx / float(wx.sum())
-        wy = c_y.sum(axis=1)
-        wy = 0.5 * wy / float(wy.sum())
-        weights = np.concatenate([wx, wy])
+        weights = np.concatenate([0.5 * wx_unit, 0.5 * wy_unit])
 
     u_q = u_hat @ q
     q_obs = float(np.dot(u_q, u_q))
@@ -1345,7 +1380,15 @@ def _stat_for_direction(
     c_y: np.ndarray | None,
     target_kind: SignatureKind,
     rank_stat: RankStat,
+    *,
+    u_hat: np.ndarray | None = None,
+    target_norm: float | None = None,
 ) -> float:
+    if rank_stat != "abs_t" and u_hat is not None and target_norm is not None:
+        th = float(np.dot(w, u_hat))
+        if rank_stat == "abs_theta":
+            return abs(th)
+        return abs(th / target_norm) if target_norm > 0.0 else float("nan")
     th, se, _, t_norm = _jackknife_theta_and_se(w, c_x, c_y, target_kind)
     if rank_stat == "abs_theta":
         return abs(th)
@@ -1409,6 +1452,10 @@ def project_signatures(
         raise ValueError(f"alpha must be in (0, 1), got {alpha}")
     if not (0.0 < decoy_alpha < 1.0):
         raise ValueError(f"decoy_alpha must be in (0, 1), got {decoy_alpha}")
+    if min_cell_count < 1:
+        raise ValueError(f"min_cell_count must be >= 1, got {min_cell_count}")
+    if target_kind == "strand" and target.strand_mode != "single":
+        raise ValueError("target_kind='strand' requires target.strand_mode == 'single'")
 
     # Mandatory content-hash verification on every signature and decoy signature (B2 Rule 7).
     for sig in signatures:
@@ -1416,28 +1463,33 @@ def project_signatures(
     for dsig in unrelated_decoys:
         dsig.verify_integrity()
 
-    # Coordinate and convention checks (B2 Rule 5).
-    for sig in signatures:
-        if sig.alphabet != BASE_CHARS:
-            raise ValueError(f"Alphabet mismatch in signature {sig.name!r}: {sig.alphabet}")
-        if sig.axis_order != "msb_c_order":
-            raise ValueError(f"Axis-order mismatch in signature {sig.name!r}: {sig.axis_order!r}")
+    # Coordinate and convention checks (B2 Rule 5) on signatures AND unrelated_decoys.
+    def _validate_sig_coords(s: FrozenSignature, role: str) -> None:
+        if s.alphabet != BASE_CHARS:
+            raise ValueError(f"Alphabet mismatch in {role} {s.name!r}: {s.alphabet}")
+        if s.axis_order != "msb_c_order":
+            raise ValueError(f"Axis-order mismatch in {role} {s.name!r}: {s.axis_order!r}")
         if target_kind == "strand":
-            if sig.strand_mode != "single":
+            if s.strand_mode != "single":
                 raise ValueError(
-                    f"Signature {sig.name!r} has strand_mode={sig.strand_mode!r}; "
+                    f"{role} {s.name!r} has strand_mode={s.strand_mode!r}; "
                     "cannot project onto strand target."
                 )
-        elif sig.strand_mode != target.strand_mode:
+        elif s.strand_mode != target.strand_mode:
             raise ValueError(
-                f"Strand-mode mismatch between signature {sig.name!r} ({sig.strand_mode!r}) "
+                f"Strand-mode mismatch between {role} {s.name!r} ({s.strand_mode!r}) "
                 f"and target ({target.strand_mode!r})."
             )
 
+    for sig in signatures:
+        _validate_sig_coords(sig, "signature")
+    for dsig in unrelated_decoys:
+        _validate_sig_coords(dsig, "unrelated_decoy")
+
     lbl_arr = None if labels is None else np.asarray(labels, dtype=np.int32)
     mask_cache: dict[Mask, tuple[np.ndarray, np.ndarray | None]] = {}
-    omni_cache: dict[tuple[Mask, bool], tuple[float, float]] = {}
-    rand_cache: dict[tuple[int, bool], np.ndarray] = {}
+    omni_cache: dict[tuple[Mask, SubspaceKind], tuple[float, float]] = {}
+    rand_cache: dict[tuple[int, SubspaceKind], np.ndarray] = {}
 
     raw_results: list[dict[str, Any]] = []
     pair_idx = 0
@@ -1571,19 +1623,32 @@ def project_signatures(
                 ci_hi = float(theta + t_crit * se)
             align = float(theta / t_norm) if t_norm > 0.0 else float("nan")
 
-            # Separate omnibus test (cached per (mask, antisymmetric)).
-            okey = (m, use_anti)
+            # Subspace matching the target & mask symmetry (V_r^-, V_r^+, or full V_r).
+            eff_subspace: SubspaceKind = (
+                "antisymmetric"
+                if use_anti
+                else ("symmetric" if (target.strand_mode == "both" and m.is_palindromic) else "full")
+            )
+
+            # Separate omnibus test (cached per (mask, subspace)).
+            okey = (m, eff_subspace)
             if okey not in omni_cache:
                 omni_cache[okey] = _target_omnibus_wb(
                     c_x,
                     c_y,
                     order,
                     target_kind,
-                    antisymmetric=use_anti,
+                    subspace=eff_subspace,
                     n_boot=n_omnibus_boot,
                     seed=seed + 50_000 + pair_idx,
                 )
             omni_stat, omni_p = omni_cache[okey]
+
+            # Precompute target top-order vector once for fast decoy ranking.
+            u_hat_tgt = _center_vec(
+                np.log(t_x) if t_y is None else (np.log(t_x) - np.log(t_y)),
+                order,
+            )
 
             # Build unpooled decoy ranks (B3).
             obs_rstat = (
@@ -1600,7 +1665,9 @@ def project_signatures(
                     dv = _antisymmetric_part(row, order) if use_anti else row
                     du, dn = _normalize(dv)
                     if dn > 0.0:
-                        sv = _stat_for_direction(du, c_x, c_y, target_kind, rank_stat)
+                        sv = _stat_for_direction(
+                            du, c_x, c_y, target_kind, rank_stat, u_hat=u_hat_tgt, target_norm=t_norm
+                        )
                         if math.isfinite(sv):
                             ps_stats.append(sv)
             decoy_ranks["permuted_source"] = _rank_against_family(
@@ -1625,7 +1692,9 @@ def project_signatures(
                     continue
                 du, dn = _normalize(dv_raw)
                 if dn > 0.0:
-                    sv = _stat_for_direction(du, c_x, c_y, target_kind, rank_stat)
+                    sv = _stat_for_direction(
+                        du, c_x, c_y, target_kind, rank_stat, u_hat=u_hat_tgt, target_norm=t_norm
+                    )
                     if math.isfinite(sv):
                         ua_stats.append(sv)
             decoy_ranks["unrelated_assays"] = _rank_against_family(
@@ -1637,14 +1706,24 @@ def project_signatures(
             )
 
             # 3) random_directions (reference only, never pooled)
-            rkey = (order, use_anti)
+            rkey = (order, eff_subspace)
             if rkey not in rand_cache:
+                sub_code = {"full": 0, "antisymmetric": 1, "symmetric": 2}[eff_subspace]
                 rand_cache[rkey] = _draw_random_unit_directions(
-                    order, use_anti, n_random_decoys, seed + 90_000 + order * 10 + int(use_anti)
+                    order,
+                    False,
+                    n_random_decoys,
+                    seed + 90_000 + order * 10 + sub_code,
+                    subspace=eff_subspace,
                 )
             rand_vecs = rand_cache[rkey]
             rd_stats = np.array(
-                [_stat_for_direction(rv, c_x, c_y, target_kind, rank_stat) for rv in rand_vecs],
+                [
+                    _stat_for_direction(
+                        rv, c_x, c_y, target_kind, rank_stat, u_hat=u_hat_tgt, target_norm=t_norm
+                    )
+                    for rv in rand_vecs
+                ],
                 dtype=np.float64,
             )
             rd_stats = rd_stats[np.isfinite(rd_stats)]
