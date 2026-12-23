@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -79,6 +80,36 @@ def current_git_dirty(repo_root: Path | None = None) -> bool | None:
     return False
 
 
+def current_kernel_sha256(repo_root: Path | None = None) -> str | None:
+    """Return SHA-256 hex digest of the compiled ``damask._core`` extension, or ``None`` (DMK-D15)."""
+    target: Path | None = None
+    try:
+        import damask
+        core_mod = getattr(damask, "_core", None)
+        core_file = getattr(core_mod, "__file__", None) if core_mod is not None else None
+        if core_file:
+            p = Path(core_file)
+            if p.is_file():
+                target = p
+    except Exception:
+        target = None
+    if target is None:
+        root = Path(__file__).resolve().parents[1] if repo_root is None else Path(repo_root)
+        cands = sorted((root / "src" / "damask").glob("_core*.so"))
+        if len(cands) == 1 and cands[0].is_file():
+            target = cands[0]
+    if target is None:
+        return None
+    try:
+        h = hashlib.sha256()
+        with open(target, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
 def wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
     """Exact-style Wilson score (1 - alpha) confidence interval for k / n."""
     if n <= 0:
@@ -141,6 +172,7 @@ def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> 
     out.setdefault("omp_num_threads", os.environ.get("OMP_NUM_THREADS", "unset"))
     out.setdefault("git_commit", current_git_commit())
     out.setdefault("git_dirty", current_git_dirty())
+    out.setdefault("kernel_sha256", current_kernel_sha256())
     out.setdefault("platform", platform.platform())
     out.setdefault("timestamp_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     path = RESULTS_DIR / name

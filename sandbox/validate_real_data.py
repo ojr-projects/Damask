@@ -216,12 +216,13 @@ def main() -> None:
                 "status": "PASS" if max_ok else "FAIL",
                 "bg_file": bg_p.name,
                 "fg_file": fg_p.name,
+                "max_selex_cycle": 3 if "_3_" in fg_p.name else (4 if "_4_" in fg_p.name else None),
                 "n_rejected": len(hits),
                 "has_cacg_or_acgt": has_core,
                 "top_hits": hits[:6],
                 "passed": max_ok,
             }
-            findings.append(f"MAX HT-SELEX r=4 contrast (bg={bg_p.name}): {len(hits)} rejections (top: {hits[:6]})")
+            findings.append(f"MAX HT-SELEX r=4 contrast (cycle {checks['max_selex_cacgtg']['max_selex_cycle']}, fg={fg_p.name}, bg={bg_p.name}): {len(hits)} rejections (top: {hits[:6]})")
         except Exception as exc:
             checks["max_selex_cacgtg"] = {"status": "ERROR", "passed": False, "error": str(exc)}
     else:

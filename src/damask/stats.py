@@ -50,7 +50,7 @@ from damask.types import (
     WordScanTable,
 )
 
-_LEVERAGE_GUARD: float = 1e-10
+_LEVERAGE_GUARD: float = 1e-3
 _SVD_RANK_TOL: float = 1e-10
 _EXTRAP_ZERO_TOL: float = 1e-15
 
@@ -1274,6 +1274,44 @@ def scan_mask_with_peeling(
     unpeeled_delta_snap = np.asarray(scan_step0.delta_hat, dtype=np.float64).copy()
     unpeeled_z_snap = np.asarray(scan_step0.z_score, dtype=np.float64).copy()
 
+    # DMK-S21: if initial M_0 IPF failed to converge, warn naming the mask and fail closed (NaN).
+    if not m0_initial.converged:
+        import warnings
+        warnings.warn(
+            f"IPF failed to converge for mask {table.mask.positions}; "
+            "returning NaN mask and word tests (DMK-S21).",
+            UserWarning,
+            stacklevel=2,
+        )
+        mask_res = MaskTestResult(
+            mask=mask_res.mask,
+            g2=mask_res.g2,
+            df=mask_res.df,
+            p_value=float("nan"),
+            rs_scale=mask_res.rs_scale,
+            df_eff=mask_res.df_eff,
+            ipf=mask_res.ipf,
+        )
+        scan_step0.p_value[:] = np.nan
+        scan_step0.z_score[:] = np.nan
+        scan_step0.alias_group_z = np.full(len(scan_step0), np.nan, dtype=np.float64)
+        scan_step0.alias_group_p = np.full(len(scan_step0), np.nan, dtype=np.float64)
+        scan_step0.unpeeled_delta_hat = unpeeled_delta_snap
+        scan_step0.unpeeled_z_score = unpeeled_z_snap
+        if return_post_peel_state:
+            post_state = PostPeelState(
+                cur_m0=m0_initial,
+                cur_fisher=fisher_initial,
+                blank_mask=np.ones(obs.shape, dtype=bool),
+                g2_init=float(mask_res.g2),
+                g2_res_trace=np.empty(0, dtype=np.float64),
+                peel_g2_trace=np.empty(0, dtype=np.float64),
+                n_aliased_peels=0,
+                df_init=int(fisher_initial.effective_df),
+            )
+            return mask_res, scan_step0, fisher_initial, post_state
+        return mask_res, scan_step0, fisher_initial
+
     def _detect_2v2_tie_line_stats(
         cur_sc: WordScanTable,
         cur_f: NullSpaceFisher,
@@ -1571,8 +1609,13 @@ def scan_mask_with_peeling(
                     if is_pal_both:
                         blank_mask_flat[int(rc_perm[m_code])] = False
             else:
-                # DMK-S1: preserve finite pre-peel estimates and shared 1-df p-value on collinear aliases.
-                shared_p_col = float(best_p)
+                # DMK-S23: collinear pairs share the larger (more conservative) finite p-value.
+                fin_p_col = [
+                    float(cur_scan.p_value[m_row])
+                    for m_row in alias_members
+                    if math.isfinite(float(cur_scan.p_value[m_row]))
+                ]
+                shared_p_col = max(fin_p_col) if fin_p_col else float("nan")
                 for m_row in sorted(alias_members):
                     m_code = int(sel[m_row])
                     rec_z = float(cur_scan.z_score[m_row])
@@ -1607,6 +1650,20 @@ def scan_mask_with_peeling(
                 max_iter=max_iter,
                 fast=True,
             )
+            if not cur_m0.converged:
+                import warnings
+                warnings.warn(
+                    f"IPF failed to converge during peeling for mask {table.mask.positions}; "
+                    "returning NaN mask and word tests (DMK-S21).",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                mask_res = MaskTestResult(
+                    mask=mask_res.mask, g2=mask_res.g2, df=mask_res.df, p_value=float("nan"),
+                    rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=mask_res.ipf,
+                )
+                final_scan_cached = None
+                break
             active_total = float(np.sum(obs[blank_mask])) if np.any(blank_mask) else 0.0
             zero_tol_cur = (
                 1e-11 * active_total / max(1, int(np.count_nonzero(blank_mask)))
@@ -1733,7 +1790,7 @@ def scan_mask_with_peeling(
             if not unp_members:
                 continue
             fin_p = [float(final_scan.p_value[m_row]) for m_row in unp_members if math.isfinite(float(final_scan.p_value[m_row]))]
-            shared_p = min(fin_p) if fin_p else float("nan")
+            shared_p = max(fin_p) if fin_p else float("nan")
             for m_row in unp_members:
                 final_scan.alias_group[m_row] = aid
                 final_scan.p_value[m_row] = shared_p
@@ -1897,6 +1954,16 @@ def scan_mask_with_peeling(
     final_scan.alias_group_p = final_ag_p
     final_scan.unpeeled_delta_hat = unpeeled_delta_snap
     final_scan.unpeeled_z_score = unpeeled_z_snap
+
+    if not cur_m0.converged:
+        final_scan.p_value[:] = np.nan
+        final_scan.z_score[:] = np.nan
+        final_scan.alias_group_p[:] = np.nan
+        final_scan.alias_group_z[:] = np.nan
+        mask_res = MaskTestResult(
+            mask=mask_res.mask, g2=mask_res.g2, df=mask_res.df, p_value=float("nan"),
+            rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=mask_res.ipf,
+        )
 
     if return_post_peel_state:
         post_state = PostPeelState(

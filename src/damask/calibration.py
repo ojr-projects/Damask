@@ -45,7 +45,7 @@ from damask.types import (
     WordScanTable,
 )
 
-_LEVERAGE_GUARD: float = 1e-10
+_LEVERAGE_GUARD: float = 1e-3
 _BLOCK_WEIGHT_TOL: float = 1e-12
 
 
@@ -1004,6 +1004,8 @@ def stratified_cmh_core(
         n_used = 0
         n_dropped = 0
         n_ipf_nc = 0
+        tot_windows_all = 0.0
+        tot_windows_used = 0.0
 
         for c_idx, gc_tot_counts, q_gc, local_blks, uniq_blks in gc_entries:
             n_gap = gc_tot_counts.shape[0]
@@ -1012,11 +1014,14 @@ def stratified_cmh_core(
                     continue
                 n_s = gc_tot_counts[gamma]
                 tot_s = float(n_s.sum())
+                is_pair = bool(rc_gap_perm is not None and int(rc_gap_perm[gamma]) != gamma)
+                pair_mult = 2.0 if is_pair else 1.0
+                tot_windows_all += pair_mult * tot_s
                 if tot_s < min_tot_floor:
                     n_dropped += 1
                     continue
 
-                is_pair = bool(rc_gap_perm is not None and int(rc_gap_perm[gamma]) != gamma)
+                tot_windows_used += pair_mult * tot_s
                 m_s = ipf.ipf(
                     n_s.reshape((ALPHABET_SIZE,) * r),
                     prior=q_gc,
@@ -1114,10 +1119,14 @@ def stratified_cmh_core(
         evals, evecs = la.eigh(0.5 * (sigma_cmh + sigma_cmh.T))
         max_ev = float(np.max(evals)) if evals.size > 0 else 0.0
         if max_ev <= 0.0:
+            p_max0 = float("nan") if n_ipf_nc > 0 else 1.0
+            if n_ipf_nc > 0 and len(w_tbl) > 0:
+                w_tbl.p_value[:] = np.nan
+                w_tbl.z_score[:] = np.nan
             return {
                 "word_table": w_tbl,
                 "mask_result": MaskTestResult(
-                    mask=mask, g2=0.0, df=0, p_value=1.0, rs_scale=1.0, df_eff=0.0, ipf=None
+                    mask=mask, g2=0.0, df=0, p_value=p_max0, rs_scale=1.0, df_eff=0.0, ipf=None
                 ),
                 "word_z_jk": None,
                 "word_p_jk": None,
@@ -1127,6 +1136,9 @@ def stratified_cmh_core(
                 "z_blocks_centered": None,
                 "n_strata_used": n_used,
                 "n_strata_dropped_sparse": n_dropped,
+                "tot_windows_all": tot_windows_all,
+                "tot_windows_used": tot_windows_used,
+                "n_ipf_nonconverged": n_ipf_nc,
                 "obs_sum": obs_sum,
                 "exp_sum": exp_sum,
                 "u_cmh": u_cmh,
@@ -1197,6 +1209,9 @@ def stratified_cmh_core(
             v_emp_s = v_emp_all[sel]
             v_mod_s = np.maximum(v_model[sel], 0.0)
             exp_s = exp_sum[sel]
+            lev_s = np.zeros_like(v_mod_s)
+            pos_exp_s = exp_s > 0.0
+            lev_s[pos_exp_s] = v_mod_s[pos_exp_s] / exp_s[pos_exp_s]
             active_b = (
                 cur_blank.ravel()[sel]
                 if cur_blank is not None
@@ -1206,6 +1221,7 @@ def stratified_cmh_core(
                 active_b
                 & (v_emp_s > 0.0)
                 & (v_mod_s > 1e-10)
+                & (lev_s > _LEVERAGE_GUARD)
                 & (exp_s >= float(min_expected_cell))
             )
             word_z_jk = np.full(sel.size, np.nan, dtype=np.float64)
@@ -1229,6 +1245,17 @@ def stratified_cmh_core(
             and (active_exp.size == 0 or float(np.min(active_exp)) < float(min_expected_cell))
         ):
             p_mask = float("nan")
+        # DMK-S21: fail closed on non-converged IPF fits (NaN mask & word tests).
+        if n_ipf_nc > 0:
+            p_mask = float("nan")
+            w_tbl.p_value[:] = np.nan
+            w_tbl.z_score[:] = np.nan
+            if word_z_jk is not None:
+                word_z_jk[:] = np.nan
+            if word_p_jk is not None:
+                word_p_jk[:] = np.nan
+            if word_se_jk is not None:
+                word_se_jk[:] = np.nan
         # DMK-S3: fail closed (NaN + warning) instead of silently falling back to nominal.
         if insufficient_blks:
             p_mask = float("nan")
@@ -1256,6 +1283,8 @@ def stratified_cmh_core(
             "z_blocks_centered": z_blocks_c_out,
             "n_strata_used": n_used,
             "n_strata_dropped_sparse": n_dropped,
+            "tot_windows_all": tot_windows_all,
+            "tot_windows_used": tot_windows_used,
             "obs_sum": obs_sum,
             "exp_sum": exp_sum,
             "u_cmh": u_cmh,
@@ -1431,6 +1460,17 @@ def stratified_cmh_core(
     )
     w0_tbl.unpeeled_delta_hat = unpeeled_delta_snap.copy()
     w0_tbl.unpeeled_z_score = unpeeled_z_snap.copy()
+    if mode in ("gc_cmh", "e4_gc_cmh") and int(res0.get("n_strata_dropped_sparse", 0)) > 0:
+        n_dr = int(res0["n_strata_dropped_sparse"])  # type: ignore[arg-type]
+        tw_all = float(res0.get("tot_windows_all", 0.0))
+        tw_used = float(res0.get("tot_windows_used", 0.0))
+        used_pct = (100.0 * tw_used / tw_all) if tw_all > 0.0 else 0.0
+        warnings.warn(
+            f"Dropped {n_dr} sparse GC stratum/strata for mask {mask.positions} "
+            f"(retaining {used_pct:.1f}% of sequence windows; DMK-S26).",
+            UserWarning,
+            stacklevel=2,
+        )
     if insufficient_blks:
         warnings.warn(
             f"Too few effective jackknife blocks (n_blk={n_blk}, b_eff={b_eff_count:.2f} < 4) for mask {mask.positions} "
@@ -1439,11 +1479,12 @@ def stratified_cmh_core(
             UserWarning,
             stacklevel=2,
         )
-    if max_peel_i == 0:
-        if int(res0.get("n_ipf_nonconverged", 0)) > 0:
+    n_ipf_nc_res0 = int(res0.get("n_ipf_nonconverged", 0))
+    if max_peel_i == 0 or n_ipf_nc_res0 > 0:
+        if n_ipf_nc_res0 > 0:
             warnings.warn(
-                f"IPF failed to converge in {int(res0['n_ipf_nonconverged'])} stratum solve(s) "
-                f"for mask {mask.positions} (DMK-S16).",
+                f"IPF failed to converge in {n_ipf_nc_res0} stratum solve(s) "
+                f"for mask {mask.positions}; returning NaN mask and word tests (DMK-S21).",
                 UserWarning,
                 stacklevel=2,
             )
@@ -1584,11 +1625,21 @@ def stratified_cmh_core(
                 next_alias_id += 1
                 n_aliased_peels += 1
             # Snapshot pre-blank stats before blanking member orbit(s).
-            # DMK-S1: preserve finite pre-peel estimates and shared 1-df p-value on collinear aliases.
-            shared_p_mod = float(w_cur.p_value[best_row]) if is_alias else float("nan")
-            shared_p_jk = (
-                float(cur_p_jk[best_row]) if (is_alias and cur_p_jk is not None) else float("nan")
-            )
+            # DMK-S23: collinear pairs share the larger (more conservative) finite p-value.
+            fin_p_mod = [
+                float(w_cur.p_value[m_row])
+                for m_row in members
+                if math.isfinite(float(w_cur.p_value[m_row]))
+            ]
+            shared_p_mod = (max(fin_p_mod) if fin_p_mod else float("nan")) if is_alias else float("nan")
+            shared_p_jk = float("nan")
+            if is_alias and cur_p_jk is not None:
+                fin_p_jk = [
+                    float(cur_p_jk[m_row])
+                    for m_row in members
+                    if math.isfinite(float(cur_p_jk[m_row]))
+                ]
+                shared_p_jk = max(fin_p_jk) if fin_p_jk else float("nan")
             for m_row in members:
                 rec_z = float(w_cur.z_score[m_row])
                 rec_g2 = math.copysign(rec_z * rec_z, rec_z) if math.isfinite(rec_z) else float("nan")
@@ -1616,6 +1667,17 @@ def stratified_cmh_core(
                     blank_flat[x] = False
 
         next_res = _eval_pass(cur_blank, need_cov=True)
+        n_ipf_nc_step = int(next_res.get("n_ipf_nonconverged", 0))
+        if n_ipf_nc_step > 0:
+            warnings.warn(
+                f"IPF failed to converge in {n_ipf_nc_step} stratum solve(s) during peeling "
+                f"for mask {mask.positions}; returning NaN mask and word tests (DMK-S21).",
+                UserWarning,
+                stacklevel=2,
+            )
+            cur_res = next_res
+            res0["n_ipf_nonconverged"] = n_ipf_nc_res0 + n_ipf_nc_step
+            break
         next_mres: MaskTestResult = next_res["mask_result"]  # type: ignore[assignment]
         delta_g2 = max(0.0, float(cur_mres.g2) - float(next_mres.g2))
         if not is_alias:
@@ -1666,11 +1728,11 @@ def stratified_cmh_core(
             if not unp_members:
                 continue
             fin_p_mod = [float(final_w_tbl.p_value[m_row]) for m_row in unp_members if math.isfinite(float(final_w_tbl.p_value[m_row]))]
-            shared_p_mod = min(fin_p_mod) if fin_p_mod else float("nan")
+            shared_p_mod = max(fin_p_mod) if fin_p_mod else float("nan")
             shared_p_jk = float("nan")
             if final_p_jk is not None:
                 fin_p_jk = [float(final_p_jk[m_row]) for m_row in unp_members if math.isfinite(float(final_p_jk[m_row]))]
-                shared_p_jk = min(fin_p_jk) if fin_p_jk else float("nan")
+                shared_p_jk = max(fin_p_jk) if fin_p_jk else float("nan")
             for m_row in unp_members:
                 final_w_tbl.alias_group[m_row] = aid
                 final_w_tbl.p_value[m_row] = shared_p_mod
@@ -1746,9 +1808,39 @@ def stratified_cmh_core(
     final_w_tbl.unpeeled_delta_hat = unpeeled_delta_snap
     final_w_tbl.unpeeled_z_score = unpeeled_z_snap
 
+    # DMK-S21: if any peel step failed to converge, fail closed across mask and word outputs.
+    final_mres_res0: MaskTestResult = res0["mask_result"]  # type: ignore[assignment]
+    if int(res0.get("n_ipf_nonconverged", 0)) > 0:
+        final_w_tbl.p_value[:] = np.nan
+        final_w_tbl.z_score[:] = np.nan
+        if final_p_jk is not None:
+            final_p_jk[:] = np.nan
+        if final_z_jk is not None:
+            final_z_jk[:] = np.nan
+        if final_se_jk is not None:
+            final_se_jk[:] = np.nan
+        final_mres_res0 = MaskTestResult(
+            mask=final_mres_res0.mask,
+            g2=final_mres_res0.g2,
+            df=final_mres_res0.df,
+            p_value=float("nan"),
+            rs_scale=final_mres_res0.rs_scale,
+            df_eff=final_mres_res0.df_eff,
+            ipf=final_mres_res0.ipf,
+        )
+        final_mres = MaskTestResult(
+            mask=final_mres.mask,
+            g2=final_mres.g2,
+            df=final_mres.df,
+            p_value=float("nan"),
+            rs_scale=final_mres.rs_scale,
+            df_eff=final_mres.df_eff,
+            ipf=final_mres.ipf,
+        )
+
     return StratifiedCMHResult(
         word_table=final_w_tbl,
-        mask_result=res0["mask_result"],  # type: ignore[arg-type]
+        mask_result=final_mres_res0,
         word_z_jk=final_z_jk,
         word_p_jk=final_p_jk,
         df_t=res0["df_t"],  # type: ignore[arg-type]

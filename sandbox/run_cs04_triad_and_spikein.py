@@ -144,13 +144,16 @@ def main() -> None:
             max_ok = bool(len(hits) > 0 and has_core)
             triad["max_selex_cacgtg"] = {
                 "status": "PASS" if max_ok else "FAIL",
+                "bg_file": bg[0].name,
+                "fg_file": fg[0].name,
+                "max_selex_cycle": 3 if "_3_" in fg[0].name else (4 if "_4_" in fg[0].name else None),
                 "n_rejected": len(hits),
                 "has_core_top10": has_core,
                 "top_hits": hits[:6],
                 "regime": cm.regime if cm else "none",
                 "f1": float(cm.f_peel_star_1) if cm else 0.0,
             }
-            findings.append(f"CS4 MAX HT-SELEX focal contrast: regime={triad['max_selex_cacgtg']['regime']}, f1={triad['max_selex_cacgtg']['f1']:.3f}, rej={len(hits)}, top={hits[:4]}")
+            findings.append(f"CS4 MAX HT-SELEX focal contrast (cycle {triad['max_selex_cacgtg']['max_selex_cycle']}, fg={fg[0].name}, bg={bg[0].name}): regime={triad['max_selex_cacgtg']['regime']}, f1={triad['max_selex_cacgtg']['f1']:.3f}, rej={len(hits)}, top={hits[:4]}")
         else:
             triad["max_selex_cacgtg"] = {"status": "SKIPPED"}
     else:

@@ -2288,6 +2288,7 @@ def _within_sequence_rademacher_core(
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
     alpha: float = 0.05,
+    allow_r2_inference: bool = False,
 ) -> WithinSequenceResult:
     """Exact Rung-3 influence-score studentized Rademacher wild bootstrap core."""
     if isinstance(n_boot, bool) or not isinstance(n_boot, (int, np.integer)) or int(n_boot) < 1:
@@ -2339,6 +2340,8 @@ def _within_sequence_rademacher_core(
     mask_z_obs = np.full(n_masks, np.nan, dtype=np.float64)
     mask_excl = np.zeros(n_masks, dtype=bool)
     mask_max_null = np.full(n_boot_i, -np.inf, dtype=np.float64)
+    r2_warned = False
+    dom_warned = False
 
     for m_i, (mask, bc) in enumerate(zip(mask_list, bin_counts_by_mask)):
         r = mask.order
@@ -2353,6 +2356,43 @@ def _within_sequence_rademacher_core(
             sel = codes_all
             is_self_conj = np.zeros(sel.size, dtype=bool)
         word_codes_l.append(sel.astype(np.int32))
+
+        # DMK-S22: exclude r=2 by default (matches contrasts.py:1438 / DMK-S5).
+        if r == 2 and not allow_r2_inference:
+            if not r2_warned:
+                import warnings
+                warnings.warn(
+                    f"r=2 {mode} masks are excluded from calibrated FWER inference (p=NaN, descriptive only) "
+                    "because between-sequence base-composition variation causes inflation at r=2 "
+                    "(DMK-S22). Pass allow_r2_inference=True / --allow-r2 only alongside a "
+                    "within-sequence base-shuffled control.",
+                    UserWarning,
+                    stacklevel=3,
+                )
+                r2_warned = True
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
+
+        # DMK-S25: warn once when 1-2 dominant sequences drive window mass.
+        if not dom_warned:
+            unit_tot = bc.sum(axis=(1, 2)).astype(np.float64)
+            ut_sum = float(unit_tot.sum())
+            if ut_sum > 0.0:
+                u_shares = unit_tot / ut_sum
+                u_eff = 1.0 / float(np.dot(u_shares, u_shares))
+                max_share = float(np.max(u_shares))
+                if u_eff < 4.0 or max_share > 0.50:
+                    import warnings
+                    warnings.warn(
+                        f"Within-sequence {mode} is dominated by 1-2 sequences "
+                        f"(effective_n_units={u_eff:.2f}, max_unit_share={max_share:.2f}); "
+                        "power is reduced and a long repeat in a dominant sequence can inflate "
+                        "mask calls (124/1000-222/1000; DMK-S25).",
+                        UserWarning,
+                        stacklevel=3,
+                    )
+                    dom_warned = True
 
         n_obs = bc.sum(axis=0).T  # (n_words, M)
         tot_w = float(n_obs.sum())
@@ -2495,20 +2535,24 @@ def within_sequence_strand_c7(
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
     alpha: float = 0.05,
+    allow_r2_inference: bool = False,
 ) -> WithinSequenceResult:
     """Within-sequence forward vs reverse-complement strand contrast (``C7``).
 
-    Requires ``corpus.strand_mode == 'single'``. Uses sequence/block Rademacher
-    sign flips so within-sequence tandem repeats and strong single-strand G-skew
-    cannot inflate the null. Returned ``word_obs_t`` values are signed:
-    ``+t`` indicates forward-strand enrichment and ``-t`` indicates
+    Requires ``corpus.strand_mode == 'single'``. ``r = 2`` masks are excluded
+    by default (``NaN`` + warning; ``DMK-S22``) because between-sequence G/C
+    variation inflates the ``r = 2`` null; pass ``allow_r2_inference=True``
+    only alongside a within-sequence base-shuffled control. At ``r >= 3``,
+    sequence/block Rademacher sign flips protect against within-sequence tandem
+    repeats and strong single-strand G-skew. Returned ``word_obs_t`` values
+    are signed: ``+t`` indicates forward-strand enrichment and ``-t`` indicates
     reverse-complement-strand enrichment.
     """
     if corpus.strand_mode != "single":
         raise ValueError(f"within_sequence_strand_c7 requires strand_mode='single', got {corpus.strand_mode!r}")
     mask_list = list(masks)
     if not mask_list:
-        return _within_sequence_rademacher_core((), np.array([1.0, -1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed, alpha=alpha)
+        return _within_sequence_rademacher_core((), np.array([1.0, -1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed, alpha=alpha, allow_r2_inference=allow_r2_inference)
 
     work_c = corpus
     if block_size is not None and int(block_size) >= 1 and corpus.n_seqs < 10 and int(np.max(corpus.lengths)) > int(block_size):
@@ -2556,6 +2600,7 @@ def within_sequence_strand_c7(
         use_cpp=use_cpp,
         min_expected_cell=min_expected_cell,
         alpha=alpha,
+        allow_r2_inference=allow_r2_inference,
     )
 
 
@@ -2572,6 +2617,7 @@ def within_sequence_bins_c6(
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
     alpha: float = 0.05,
+    allow_r2_inference: bool = False,
 ) -> WithinSequenceResult:
     """Within-sequence ordered position-bin trend contrast (``C6``).
 
@@ -2602,7 +2648,7 @@ def within_sequence_bins_c6(
 
     mask_list = list(masks)
     if not mask_list:
-        return _within_sequence_rademacher_core((), scores, (), corpus.strand_mode, mode="C6_bins", n_boot=n_boot, seed=seed)
+        return _within_sequence_rademacher_core((), scores, (), corpus.strand_mode, mode="C6_bins", n_boot=n_boot, seed=seed, alpha=alpha, allow_r2_inference=allow_r2_inference)
 
     bc_list: list[np.ndarray] = []
     for mask in mask_list:
@@ -2641,6 +2687,7 @@ def within_sequence_bins_c6(
         use_cpp=use_cpp,
         min_expected_cell=min_expected_cell,
         alpha=alpha,
+        allow_r2_inference=allow_r2_inference,
     )
 
 

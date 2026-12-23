@@ -621,6 +621,7 @@ def _cmd_within(args: argparse.Namespace) -> int:
         n_bins=args.n_bins,
         n_boot=args.n_boot,
         alpha=args.alpha,
+        allow_r2_inference=args.allow_r2,
     )
 
     out_dir: Path = args.out_dir
@@ -819,6 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wi.add_argument("--n-bins", type=int, default=4, help="Number of relative position bins for C6_bins (default: 4).")
     p_wi.add_argument("--n-boot", type=int, default=500, help="Rademacher wild-bootstrap draws (default: 500).")
     p_wi.add_argument("--block-size", type=int, default=50_000, help="Block size in bp for long C7 contigs (default: 50000).")
+    p_wi.add_argument("--allow-r2", action="store_true", help="Opt in to inferential p-values on r=2 within-sequence masks (use with shuffled-base control).")
     _add_common_scan_args(p_wi, allow_both_strand=False)
     p_wi.set_defaults(handler=_cmd_within)
 

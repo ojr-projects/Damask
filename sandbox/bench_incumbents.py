@@ -1341,6 +1341,7 @@ def run_b3_focal_motifs() -> dict[str, Any]:
             "MAX_HT_SELEX_CACGTG", corp_max, core_4mers=MAX_CORE_4MERS, homer_len=6, seed=301, is_ctcf=False
         )
         results["max_selex"]["source_files"] = [MAX_BG_FASTQ.name, MAX_FG_FASTQ.name]
+        results["max_selex"]["max_selex_cycle"] = 4
     else:
         results["max_selex"] = {"status": "SKIPPED", "reason": f"Missing {MAX_BG_FASTQ} or {MAX_FG_FASTQ}"}
 
@@ -1910,7 +1911,8 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
         if ds["status"] == "SKIPPED":
             lines.append(f"### `{dkey}` (`SKIPPED`): {ds.get('reason')}")
             continue
-        lines.append(f"### {ds['dataset']} (`{ds['status']}`, `{ds['n_fg']}/{ds['n_bg']}` seqs, len `{ds['seq_len_min']}-{ds['seq_len_max']}` bp)")
+        cyc_note = f", cycle {ds['max_selex_cycle']}" if ds.get("max_selex_cycle") is not None else ""
+        lines.append(f"### {ds['dataset']} (`{ds['status']}`, `{ds['n_fg']}/{ds['n_bg']}` seqs, len `{ds['seq_len_min']}-{ds['seq_len_max']}` bp{cyc_note})")
         lines.append("")
         lines.append("| Tool | Status | Core Recovered | Top Hit / Summary | Runtime (s) |")
         lines.append("|---|---|---|---|---:|")
@@ -2059,7 +2061,7 @@ def main() -> None:
 
     tool_versions = _detect_tool_versions()
     any_fail = any(v.get("status") in ("FAIL", "ERROR") for v in tasks.values())
-    from val_common import current_git_commit, current_git_dirty
+    from val_common import current_git_commit, current_git_dirty, current_kernel_sha256
     payload: dict[str, Any] = {
         "experiment": "phase_5b_incumbent_benchmarks",
         "status": "FAIL" if any_fail else "PASS",
@@ -2067,6 +2069,7 @@ def main() -> None:
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
         "git_commit": current_git_commit(),
         "git_dirty": current_git_dirty(),
+        "kernel_sha256": current_kernel_sha256(),
         "platform": platform.platform(),
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tool_versions": tool_versions,
