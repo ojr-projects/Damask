@@ -1,16 +1,21 @@
 {
   "experiment": "CS2_vaishnav_mpra",
-  "status": "PASS",
+  "status": "COMPLETED",
   "n_unique": 71103,
   "n_decile_per_group": 5000,
-  "disc_n_rejected_words": 33,
-  "conf_n_rejected_words": 35,
+  "disc_n_rejected_words": 200,
+  "conf_n_rejected_words": 190,
+  "disc_base_shuffled_n_rejected_words": 0,
+  "disc_base_shuffled_sig_masks": 0,
+  "n_families_pure": 3289,
+  "frac_reads_in_multi_seq_families": 0.7558,
+  "one_per_family_n_rejected_words": 79,
   "disc_rung_counts": {
     "1": 0,
     "2": 0,
-    "3": 33
+    "3": 200
   },
-  "c5_n_sig_masks": 7,
+  "c5_n_sig_masks": 3,
   "lsgkm": {
     "auc": 0.9953463234248329,
     "p_value": 7.497823947412262e-136,
@@ -19,6 +24,8 @@
     "n_clusters_train": 839,
     "n_clusters_test": 840,
     "n_dedup_dropped": 287,
+    "frac_dedup_dropped": 0.09566666666666666,
+    "clustering_mode": "kmer_jaccard",
     "available": true,
     "backend": "lsgkm"
   },
@@ -29,16 +36,18 @@
         1
       ],
       "order": 2,
-      "disc_regime": "hybrid",
-      "disc_subtype": "isotropic_cloud",
-      "disc_p_mask_adj": 0.005,
+      "disc_regime": "untested",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": NaN,
+      "disc_eps_rms": 0.28265169624875214,
+      "disc_f1": 0.5299135503742354,
       "disc_amari_kl": [
         0.003296007697364465,
         0.009997890079100399
       ],
-      "conf_regime": "hybrid",
-      "conf_subtype": "isotropic_cloud",
-      "conf_p_mask_adj": 0.005,
+      "conf_regime": "untested",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": NaN,
       "conf_top_axis": "ID_pair",
       "disc_bf_flag": false
     },
@@ -48,16 +57,18 @@
         2
       ],
       "order": 2,
-      "disc_regime": "diffuse",
-      "disc_subtype": "structured_low_rank",
-      "disc_p_mask_adj": 0.005,
+      "disc_regime": "untested",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": NaN,
+      "disc_eps_rms": 0.20698187016287092,
+      "disc_f1": 0.47434794237094097,
       "disc_amari_kl": [
         0.003177581663682898,
         0.005366725283553404
       ],
-      "conf_regime": "diffuse",
-      "conf_subtype": "structured_low_rank",
-      "conf_p_mask_adj": 0.005,
+      "conf_regime": "untested",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": NaN,
       "conf_top_axis": "ID_pair",
       "disc_bf_flag": false
     },
@@ -67,16 +78,18 @@
         3
       ],
       "order": 2,
-      "disc_regime": "hybrid",
-      "disc_subtype": "degenerate_iupac",
-      "disc_p_mask_adj": 0.005,
+      "disc_regime": "untested",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": NaN,
+      "disc_eps_rms": 0.09658298317358768,
+      "disc_f1": 0.6617899648047241,
       "disc_amari_kl": [
         0.003132871440616627,
         0.001177722391527007
       ],
-      "conf_regime": "hybrid",
-      "conf_subtype": "degenerate_iupac",
-      "conf_p_mask_adj": 0.005,
+      "conf_regime": "untested",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": NaN,
       "conf_top_axis": "SW_all",
       "disc_bf_flag": false
     },
@@ -86,16 +99,18 @@
         5
       ],
       "order": 2,
-      "disc_regime": "diffuse",
-      "disc_subtype": "degenerate_iupac",
-      "disc_p_mask_adj": 0.005,
+      "disc_regime": "untested",
+      "disc_subtype": "none",
+      "disc_p_mask_adj": NaN,
+      "disc_eps_rms": 0.0551651514895419,
+      "disc_f1": 0.3987975530750917,
       "disc_amari_kl": [
         0.003275591975786958,
         0.00039239924235802295
       ],
-      "conf_regime": "diffuse",
-      "conf_subtype": "degenerate_iupac",
-      "conf_p_mask_adj": 0.005,
+      "conf_regime": "untested",
+      "conf_subtype": "none",
+      "conf_p_mask_adj": NaN,
       "conf_top_axis": "RY_all",
       "disc_bf_flag": false
     },
@@ -109,6 +124,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.13176873700524183,
+      "disc_f1": 0.3002742176660562,
       "disc_amari_kl": [
         0.004610541483170591,
         0.024207383124020498,
@@ -130,6 +147,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.10356419906585687,
+      "disc_f1": 0.224333027611941,
       "disc_amari_kl": [
         0.004566992179572773,
         0.016019620663196264,
@@ -151,6 +170,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.06231287393609382,
+      "disc_f1": 0.46064614090057426,
       "disc_amari_kl": [
         0.0046045520181518555,
         0.011145093437758399,
@@ -173,6 +194,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.13701834255126621,
+      "disc_f1": 0.1966928201236185,
       "disc_amari_kl": [
         0.00583451844055804,
         0.03771808603814126,
@@ -196,6 +219,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.13209758273956404,
+      "disc_f1": 0.11972383571900155,
       "disc_amari_kl": [
         0.005904552806739714,
         0.026285606264370175,
@@ -219,6 +244,8 @@
       "disc_regime": "diffuse",
       "disc_subtype": "isotropic_cloud",
       "disc_p_mask_adj": 0.005,
+      "disc_eps_rms": 0.08912516540633697,
+      "disc_f1": 0.27431872569469146,
       "disc_amari_kl": [
         0.006013478856564206,
         0.022308170072809788,
@@ -233,13 +260,13 @@
     }
   ],
   "key_findings": [
-    "CS2 unique 80-bp promoters: 71103; decile C1 disc rej=33, conf rej=35",
-    "C5 continuous expression trend: 7/7 sig masks",
-    "Confirmed regimes: [([0, 1], 'hybrid', 'hybrid'), ([0, 2], 'diffuse', 'diffuse'), ([0, 3], 'hybrid', 'hybrid'), ([0, 5], 'diffuse', 'diffuse'), ([0, 1, 2], 'diffuse', 'diffuse'), ([0, 1, 3], 'diffuse', 'diffuse'), ([0, 2, 4], 'diffuse', 'diffuse'), ([0, 1, 2, 3], 'diffuse', 'diffuse')]",
+    "CS2 unique 80-bp promoters: 71103; decile C1 (r>=3) disc rej=200, conf rej=190, base-shuffled ctrl rej=0",
+    "CS2 family structure (DMK-D11): 75.6% reads in multi-seq clusters; one-per-family (n=3289) rej=79",
+    "C5 continuous expression trend (r>=3): 3/3 testable masks",
     "lsgkm (cluster-split): available=True, auc=0.9953463234248329, p=7.497823947412262e-136"
   ],
-  "elapsed_sec": 6.389841991000139,
+  "elapsed_sec": 7.994068587002403,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:39:55Z"
+  "timestamp_utc": "2026-12-23T11:44:39Z"
 }

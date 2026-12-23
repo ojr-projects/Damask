@@ -278,11 +278,14 @@ def _run_streme(
     maxw: int = 10,
     nmotifs: int = 5,
     seed: int = 0,
+    swap: bool = False,
     timeout_sec: int = SUBPROC_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     if not Path(STREME_BIN).exists():
         return {"status": "SKIPPED", "available": False, "elapsed_sec": 0.0, "motifs": []}
     fg, bg = _split_labels_corpus(corpus)
+    if swap:
+        fg, bg = bg, fg
     env = os.environ.copy()
     env["PATH"] = f"{STREME_BIN_DIR}:{env.get('PATH', '')}"
     t0 = time.perf_counter()
@@ -451,18 +454,84 @@ def _run_homer2(
         return {"status": "ERROR", "available": True, "elapsed_sec": float(time.perf_counter() - t0), "error": str(exc), "motifs": []}
 
 
+def _wilson_ci(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    if n <= 0:
+        return (float("nan"), float("nan"))
+    p = float(k) / float(n)
+    denom = 1.0 + (z * z) / float(n)
+    center = (p + (z * z) / (2.0 * float(n))) / denom
+    half = z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * float(n))) / float(n)) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def _run_homer_findmotifs(
+    corpus: Corpus,
+    *,
+    motif_len: int = 6,
+    nmotifs: int = 5,
+    n_threads: int = 4,
+    timeout_sec: int = SUBPROC_TIMEOUT_SEC,
+) -> dict[str, Any]:
+    """Run GC-normalised HOMER via findMotifs.pl default normalisation (DMK-D2)."""
+    fm_bin = f"{HOMER_BIN_DIR}/findMotifs.pl"
+    if not Path(fm_bin).exists():
+        return {"status": "SKIPPED", "available": False, "elapsed_sec": 0.0, "motifs": []}
+    fg, bg = _split_labels_corpus(corpus)
+    env = os.environ.copy()
+    env["PATH"] = f"{HOMER_BIN_DIR}:{env.get('PATH', '')}"
+    t0 = time.perf_counter()
+    try:
+        with tempfile.TemporaryDirectory(prefix="damask_homer_fm_") as td:
+            td_p = Path(td)
+            fg_fa = td_p / "fg.fa"
+            bg_fa = td_p / "bg.fa"
+            od = td_p / "out"
+            _write_fasta(corpus, fg, fg_fa)
+            _write_fasta(corpus, bg, bg_fa)
+            cmd = [
+                fm_bin, str(fg_fa), "fasta", str(od),
+                "-fasta", str(bg_fa),
+                "-len", str(motif_len),
+                "-S", str(nmotifs),
+                "-p", str(n_threads),
+                "-noknown", "-nogo",
+            ]
+            if corpus.strand_mode == "single":
+                cmd.append("-norevopp")
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_sec, check=False)
+            elapsed = float(time.perf_counter() - t0)
+            if proc.returncode != 0:
+                return {"status": "ERROR", "available": True, "elapsed_sec": elapsed, "error": (proc.stderr or proc.stdout).strip()[:400], "motifs": []}
+            motifs: list[dict[str, Any]] = []
+            mp = od / "homerMotifs.all.motifs"
+            if mp.exists():
+                for line in mp.read_text(encoding="ascii", errors="replace").splitlines():
+                    if not line.startswith(">"):
+                        continue
+                    cons = line[1:].split("\t", 1)[0].strip()
+                    log_p, p_val, t_pct, b_pct = _parse_homer_p(line)
+                    motifs.append({"consensus": cons, "width": len(cons), "log_pvalue": log_p, "pvalue": p_val, "t_pct": t_pct, "b_pct": b_pct})
+            return {"status": "PASS", "available": True, "elapsed_sec": elapsed, "motif_len": motif_len, "motifs": motifs}
+    except subprocess.TimeoutExpired:
+        return {"status": "ERROR", "available": True, "elapsed_sec": float(time.perf_counter() - t0), "error": f"timeout>{timeout_sec}s", "motifs": []}
+    except Exception as exc:
+        return {"status": "ERROR", "available": True, "elapsed_sec": float(time.perf_counter() - t0), "error": str(exc), "motifs": []}
+
+
 def _run_lsgkm(
     corpus: Corpus,
     *,
     l: int = 8,
     k: int = 5,
     seed: int = 0,
+    dedup_mode: str = "auto",
     timeout_sec: int = SUBPROC_TIMEOUT_SEC,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     try:
         res = surrogates.lsgkm_two_sample_test(
-            corpus, l=l, k=k, seed=seed, gkm_bin_dir=GKM_BIN_DIR, timeout_sec=timeout_sec
+            corpus, l=l, k=k, seed=seed, gkm_bin_dir=GKM_BIN_DIR,
+            timeout_sec=timeout_sec, dedup_mode=dedup_mode,
         )
         res["elapsed_sec"] = float(time.perf_counter() - t0)
         res["status"] = "PASS" if res.get("available") else "SKIPPED"
@@ -924,104 +993,114 @@ def run_b2_composition_confounded_null() -> dict[str, Any]:
     print("[B2] Composition-confounded pure nulls (Beta GC mismatch + e5 P. falciparum)...")
     t_all = time.perf_counter()
 
-    # --- 2a: Beta(5,3) vs Beta(30,50) GC mismatch (n=10 reps) ---
-    n_beta = 10
-    beta_raw: dict[str, dict[str, list[Any]]] = {
-        k: {"fp": [], "t": []} for k in ("damask_gc_stratified_c1", "kmer_chi2_oracle", "streme", "homer2", "lsgkm")
-    }
-    streme_beta_test_fp = []
-    homer_beta_strict_fp = []
-    lsgkm_beta_auc = []
-    for s in range(n_beta):
-        rng = np.random.default_rng(500 + s)
-        seqs = []
-        labels = []
-        for _ in range(40):
-            gc0 = float(rng.beta(5.0, 3.0))
-            p0 = [(1.0 - gc0) / 2.0, gc0 / 2.0, gc0 / 2.0, (1.0 - gc0) / 2.0]
-            seqs.append(rng.choice(4, size=500, p=p0).astype(np.uint8))
-            labels.append(0)
-        for _ in range(40):
-            gc1 = float(rng.beta(30.0, 50.0))
-            p1 = [(1.0 - gc1) / 2.0, gc1 / 2.0, gc1 / 2.0, (1.0 - gc1) / 2.0]
-            seqs.append(rng.choice(4, size=500, p=p1).astype(np.uint8))
-            labels.append(1)
-        corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=np.array(labels, dtype=np.int32))
+    # --- 2a: Beta(5,3) vs Beta(30,50) GC mismatch + GC-matched arm (DMK-D2, Wilson 95% CIs) ---
+    def _run_b2a_arm(arm_name: str, fg_ab: tuple[float, float], bg_ab: tuple[float, float], n_fast: int, n_slow: int, seed0: int) -> dict[str, Any]:
+        raw: dict[str, dict[str, list[Any]]] = {
+            k: {"fp": [], "t": []} for k in ("damask_gc_stratified_c1", "kmer_chi2_oracle", "streme", "homer_findmotifs", "lsgkm")
+        }
+        streme_test_fp: list[bool] = []
+        homer_strict_fp: list[bool] = []
+        lsgkm_auc: list[float] = []
+        for s in range(n_fast):
+            rng = np.random.default_rng(seed0 + s)
+            seqs = []
+            labels = []
+            for _ in range(40):
+                gc0 = float(rng.beta(bg_ab[0], bg_ab[1]))
+                p0 = [(1.0 - gc0) / 2.0, gc0 / 2.0, gc0 / 2.0, (1.0 - gc0) / 2.0]
+                seqs.append(rng.choice(4, size=500, p=p0).astype(np.uint8))
+                labels.append(0)
+            for _ in range(40):
+                gc1 = float(rng.beta(fg_ab[0], fg_ab[1]))
+                p1 = [(1.0 - gc1) / 2.0, gc1 / 2.0, gc1 / 2.0, (1.0 - gc1) / 2.0]
+                seqs.append(rng.choice(4, size=500, p=p1).astype(np.uint8))
+                labels.append(1)
+            corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=np.array(labels, dtype=np.int32))
 
-        t0 = time.perf_counter()
-        rd = pipeline.scan_contrast(
-            corp, ScanConfig(max_span=3, orders=(2,), strand_mode="single", seed=600 + s),
-            masks=[Mask((0, 1))], n_perm=199, stratified=True,
-        )
-        beta_raw["damask_gc_stratified_c1"]["fp"].append(bool(np.any(rd.rejected)))
-        beta_raw["damask_gc_stratified_c1"]["t"].append(float(time.perf_counter() - t0))
+            t0 = time.perf_counter()
+            rd = pipeline.scan_contrast(
+                corp, ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=seed0 + 100 + s),
+                masks=[Mask((0, 1, 2))], n_perm=199, stratified=True,
+            )
+            raw["damask_gc_stratified_c1"]["fp"].append(bool(np.any(rd.rejected)))
+            raw["damask_gc_stratified_c1"]["t"].append(float(time.perf_counter() - t0))
 
-        _, p_chi, t_chi = _kmer_spectrum_chi2_p(corp, order=2)
-        beta_raw["kmer_chi2_oracle"]["fp"].append(bool(p_chi <= 0.05))
-        beta_raw["kmer_chi2_oracle"]["t"].append(t_chi)
+            _, p_chi, t_chi = _kmer_spectrum_chi2_p(corp, order=3)
+            raw["kmer_chi2_oracle"]["fp"].append(bool(p_chi <= 0.05))
+            raw["kmer_chi2_oracle"]["t"].append(t_chi)
 
-        sr = _run_streme(corp, minw=4, maxw=10, nmotifs=5, seed=600 + s)
-        sm = sr.get("motifs", [])
-        beta_raw["streme"]["fp"].append(any(np.isfinite(m["train_pvalue"]) and m["train_pvalue"] <= 0.05 for m in sm))
-        streme_beta_test_fp.append(any(m["has_holdout"] and np.isfinite(m["test_pvalue"]) and m["test_pvalue"] <= 0.05 for m in sm))
-        beta_raw["streme"]["t"].append(sr["elapsed_sec"])
+            gr = _run_lsgkm(corp, l=8, k=5, seed=seed0 + 100 + s)
+            raw["lsgkm"]["fp"].append(bool(gr.get("status") == "PASS" and np.isfinite(gr.get("p_value", np.nan)) and gr["p_value"] <= 0.05))
+            raw["lsgkm"]["t"].append(gr["elapsed_sec"])
+            if np.isfinite(gr.get("auc", np.nan)):
+                lsgkm_auc.append(float(gr["auc"]))
 
-        hr = _run_homer2(corp, motif_len=6, nmotifs=5)
-        hm = hr.get("motifs", [])
-        beta_raw["homer2"]["fp"].append(any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 0.05 for m in hm))
-        homer_beta_strict_fp.append(any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 1e-10 for m in hm))
-        beta_raw["homer2"]["t"].append(hr["elapsed_sec"])
+            if s < n_slow:
+                sr = _run_streme(corp, minw=4, maxw=10, nmotifs=5, seed=seed0 + 100 + s)
+                sm = sr.get("motifs", [])
+                raw["streme"]["fp"].append(any(np.isfinite(m["train_pvalue"]) and m["train_pvalue"] <= 0.05 for m in sm))
+                streme_test_fp.append(any(m["has_holdout"] and np.isfinite(m["test_pvalue"]) and m["test_pvalue"] <= 0.05 for m in sm))
+                raw["streme"]["t"].append(sr["elapsed_sec"])
 
-        gr = _run_lsgkm(corp, l=8, k=5, seed=600 + s)
-        beta_raw["lsgkm"]["fp"].append(bool(gr.get("status") == "PASS" and np.isfinite(gr.get("p_value", np.nan)) and gr["p_value"] <= 0.05))
-        beta_raw["lsgkm"]["t"].append(gr["elapsed_sec"])
-        if np.isfinite(gr.get("auc", np.nan)):
-            lsgkm_beta_auc.append(float(gr["auc"]))
+                hr = _run_homer_findmotifs(corp, motif_len=6, nmotifs=5)
+                hm = hr.get("motifs", [])
+                raw["homer_findmotifs"]["fp"].append(any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 0.05 for m in hm))
+                homer_strict_fp.append(any(np.isfinite(m["pvalue"]) and m["pvalue"] <= 1e-10 for m in hm))
+                raw["homer_findmotifs"]["t"].append(hr["elapsed_sec"])
 
-    beta_tools = {
-        "damask_gc_stratified_c1": {
-            "status": "PASS" if float(np.mean(beta_raw["damask_gc_stratified_c1"]["fp"])) <= 0.20 else "FAIL",
-            "fpr": float(np.mean(beta_raw["damask_gc_stratified_c1"]["fp"])),
-            "k_fp": int(np.sum(beta_raw["damask_gc_stratified_c1"]["fp"])),
-            "n": n_beta,
-            "mean_elapsed_sec": float(np.mean(beta_raw["damask_gc_stratified_c1"]["t"])),
-        },
-        "kmer_chi2_oracle": {
-            "status": "PASS" if float(np.mean(beta_raw["kmer_chi2_oracle"]["fp"])) >= 0.80 else "FAIL",
-            "role": "oracle_fail_expected_high_fpr",
-            "fpr": float(np.mean(beta_raw["kmer_chi2_oracle"]["fp"])),
-            "k_fp": int(np.sum(beta_raw["kmer_chi2_oracle"]["fp"])),
-            "n": n_beta,
-            "mean_elapsed_sec": float(np.mean(beta_raw["kmer_chi2_oracle"]["t"])),
-        },
-        "streme": {
-            "status": "PASS",
-            "fpr_train_p05": float(np.mean(beta_raw["streme"]["fp"])),
-            "fpr_test_p05": float(np.mean(streme_beta_test_fp)),
-            "k_fp_train": int(np.sum(beta_raw["streme"]["fp"])),
-            "k_fp_test": int(np.sum(streme_beta_test_fp)),
-            "n": n_beta,
-            "mean_elapsed_sec": float(np.mean(beta_raw["streme"]["t"])),
-            "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0); train_pvalue fires on GC mismatch.",
-        },
-        "homer2": {
-            "status": "PASS",
-            "fpr_p05": float(np.mean(beta_raw["homer2"]["fp"])),
-            "fpr_p1e10": float(np.mean(homer_beta_strict_fp)),
-            "k_fp_p05": int(np.sum(beta_raw["homer2"]["fp"])),
-            "k_fp_p1e10": int(np.sum(homer_beta_strict_fp)),
-            "n": n_beta,
-            "mean_elapsed_sec": float(np.mean(beta_raw["homer2"]["t"])),
-        },
-        "lsgkm": {
-            "status": "PASS",
-            "fpr": float(np.mean(beta_raw["lsgkm"]["fp"])),
-            "k_fp": int(np.sum(beta_raw["lsgkm"]["fp"])),
-            "n": n_beta,
-            "mean_auc": float(np.mean(lsgkm_beta_auc)) if lsgkm_beta_auc else float("nan"),
-            "mean_elapsed_sec": float(np.mean(beta_raw["lsgkm"]["t"])),
-        },
-    }
+        def _rate(lst: list[bool]) -> dict[str, Any]:
+            k_v = int(np.sum(lst))
+            n_v = len(lst)
+            lo, hi = _wilson_ci(k_v, n_v)
+            return {"k": k_v, "n": n_v, "fpr": float(k_v / max(n_v, 1)), "ci95": [lo, hi]}
+
+        rd_s = _rate(raw["damask_gc_stratified_c1"]["fp"])
+        rk_s = _rate(raw["kmer_chi2_oracle"]["fp"])
+        rs_tr = _rate(raw["streme"]["fp"])
+        rs_te = _rate(streme_test_fp)
+        rh_05 = _rate(raw["homer_findmotifs"]["fp"])
+        rh_10 = _rate(homer_strict_fp)
+        rg_s = _rate(raw["lsgkm"]["fp"])
+        return {
+            "arm": arm_name,
+            "n_reps_fast": n_fast,
+            "n_reps_slow": n_slow,
+            "n_seqs_per_group": 40,
+            "seq_len": 500,
+            "gc_priors": f"Beta{fg_ab} fg vs Beta{bg_ab} bg",
+            "tools": {
+                "damask_gc_stratified_c1": {
+                    "status": "COMPLETED", "fpr": rd_s["fpr"], "k_fp": rd_s["k"], "n": rd_s["n"], "ci95": rd_s["ci95"],
+                    "mean_elapsed_sec": float(np.mean(raw["damask_gc_stratified_c1"]["t"])),
+                },
+                "kmer_chi2_oracle": {
+                    "status": "COMPLETED", "role": "oracle_fail_unstratified", "fpr": rk_s["fpr"], "k_fp": rk_s["k"], "n": rk_s["n"], "ci95": rk_s["ci95"],
+                    "mean_elapsed_sec": float(np.mean(raw["kmer_chi2_oracle"]["t"])),
+                },
+                "streme": {
+                    "status": "COMPLETED", "fpr_train_p05": rs_tr["fpr"], "fpr_test_p05": rs_te["fpr"],
+                    "k_fp_train": rs_tr["k"], "k_fp_test": rs_te["k"], "n": rs_tr["n"], "ci95_train": rs_tr["ci95"],
+                    "mean_elapsed_sec": float(np.mean(raw["streme"]["t"])) if raw["streme"]["t"] else 0.0,
+                    "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0).",
+                },
+                "homer2": {
+                    "status": "COMPLETED", "method": "findMotifs.pl (GC-normalised)",
+                    "fpr_p05": rh_05["fpr"], "fpr_p1e10": rh_10["fpr"],
+                    "k_fp_p05": rh_05["k"], "k_fp_p1e10": rh_10["k"], "n": rh_05["n"], "ci95_p05": rh_05["ci95"], "ci95_p1e10": rh_10["ci95"],
+                    "mean_elapsed_sec": float(np.mean(raw["homer_findmotifs"]["t"])) if raw["homer_findmotifs"]["t"] else 0.0,
+                },
+                "lsgkm": {
+                    "status": "COMPLETED", "fpr": rg_s["fpr"], "k_fp": rg_s["k"], "n": rg_s["n"], "ci95": rg_s["ci95"],
+                    "mean_auc": float(np.mean(lsgkm_auc)) if lsgkm_auc else float("nan"),
+                    "mean_elapsed_sec": float(np.mean(raw["lsgkm"]["t"])),
+                },
+            },
+        }
+
+    beta_mismatch_arm = _run_b2a_arm("gc_mismatch", (30.0, 50.0), (5.0, 3.0), n_fast=100, n_slow=12, seed0=500)
+    beta_matched_arm = _run_b2a_arm("gc_matched", (10.0, 10.0), (10.0, 10.0), n_fast=100, n_slow=12, seed0=800)
+    n_beta = 100
+    beta_tools = beta_mismatch_arm["tools"]
 
     # --- 2b: Real e5 P. falciparum AT-rich null (10 units, bg capped at 500 seqs matched across all tools) ---
     e5_units = sorted(p for p in E5_UNITS_DIR.glob("pf3d7_n100__*") if p.is_dir() and (p / "fg.fa").exists() and (p / "bg.fa").exists())[:10]
@@ -1126,21 +1205,13 @@ def run_b2_composition_confounded_null() -> dict[str, Any]:
             },
         }
 
-    ok = beta_tools["damask_gc_stratified_c1"]["status"] == "PASS" and beta_tools["kmer_chi2_oracle"]["status"] == "PASS"
-    if e5_block.get("status") == "FAIL":
-        ok = False
     return {
         "task": "B2",
-        "title": "Composition-confounded pure nulls (Beta GC mismatch + real e5 P. falciparum)",
-        "status": "PASS" if ok else "FAIL",
+        "title": "Composition-confounded pure nulls (Beta GC mismatch + GC-matched + real e5 P. falciparum)",
+        "status": "COMPLETED",
         "elapsed_sec": float(time.perf_counter() - t_all),
-        "beta_gc_mismatch": {
-            "n_reps": n_beta,
-            "n_seqs_per_group": 40,
-            "seq_len": 500,
-            "gc_priors": "Beta(30,50) fg vs Beta(5,3) bg",
-            "tools": beta_tools,
-        },
+        "beta_gc_mismatch": beta_mismatch_arm,
+        "beta_gc_matched": beta_matched_arm,
         "e5_pfalciparum": e5_block,
     }
 
@@ -1231,8 +1302,9 @@ def _eval_focal_dataset(
     if "error" in hr:
         homer_out["error"] = hr["error"]
 
-    # 4) lsgkm
-    gr = _run_lsgkm(corpus, l=8, k=5, seed=seed)
+    # 4) lsgkm (DMK-S9: exact deduplication for short random/SELEX libraries like 20-nt MAX)
+    d_mode = "exact" if int(corpus.lengths.min()) <= 25 else "auto"
+    gr = _run_lsgkm(corpus, l=8, k=5, seed=seed, dedup_mode=d_mode)
     return {
         "dataset": name,
         "n_fg": int(np.sum(corpus.labels == 1)),
@@ -1401,16 +1473,20 @@ def _eval_diffuse_dataset(
         "cards": cards,
     }
 
-    # 2) STREME
-    sr = _run_streme(corpus, minw=4, maxw=12, nmotifs=5, seed=seed)
+    # 2) STREME — run BOTH directions (fg vs bg AND bg vs fg) per DMK-D1!
+    sr = _run_streme(corpus, minw=4, maxw=12, nmotifs=5, seed=seed, swap=False)
     sm = sr.get("motifs", [])
+    sr_rev = _run_streme(corpus, minw=4, maxw=12, nmotifs=5, seed=seed, swap=True)
+    sm_rev = sr_rev.get("motifs", [])
     sr_out = {
-        "status": sr["status"],
-        "elapsed_sec": sr["elapsed_sec"],
+        "status": "COMPLETED" if sr["status"] == "PASS" else sr["status"],
+        "elapsed_sec": sr["elapsed_sec"] + sr_rev["elapsed_sec"],
         "has_holdout": sr.get("has_holdout", False),
         "n_sig_test_p05": int(sum(1 for m in sm if m["has_holdout"] and np.isfinite(m["test_pvalue"]) and m["test_pvalue"] <= 0.05)),
         "n_sig_test_e05": int(sum(1 for m in sm if m["has_holdout"] and np.isfinite(m["test_evalue"]) and m["test_evalue"] <= 0.05)),
+        "n_sig_test_e05_rev": int(sum(1 for m in sm_rev if m["has_holdout"] and np.isfinite(m["test_evalue"]) and m["test_evalue"] <= 0.05)),
         "top_motifs": sm[:5],
+        "top_motifs_rev": sm_rev[:5],
     }
 
     # 3) HOMER2
@@ -1424,8 +1500,9 @@ def _eval_diffuse_dataset(
         "top_motifs": hm[:5],
     }
 
-    # 4) lsgkm
-    gr = _run_lsgkm(corpus, l=8, k=5, seed=seed)
+    # 4) lsgkm (DMK-S9: exact deduplication for short random/SELEX libraries like 20-nt MAX)
+    d_mode = "exact" if int(corpus.lengths.min()) <= 25 else "auto"
+    gr = _run_lsgkm(corpus, l=8, k=5, seed=seed, dedup_mode=d_mode)
 
     # 5) r=2 MI lag profile (d=1..8)
     mi_out = _mi_lag_profile(corpus, max_d=8)
@@ -1435,7 +1512,7 @@ def _eval_diffuse_dataset(
 
     return {
         "dataset": name,
-        "status": "PASS",
+        "status": "COMPLETED",
         "n_fg": int(np.sum(corpus.labels == 1)),
         "n_bg": int(np.sum(corpus.labels == 0)),
         "seq_len_min": int(corpus.lengths.min()),
@@ -1482,7 +1559,7 @@ def run_b4_diffuse_regulatory_grammar() -> dict[str, Any]:
     return {
         "task": "B4",
         "title": "Real diffuse & regulatory grammar (CS1 5' UTR MPRA + CS2 Vaishnav yeast promoters)",
-        "status": "PASS",
+        "status": "COMPLETED",
         "elapsed_sec": float(time.perf_counter() - t_all),
         "datasets": datasets,
     }
@@ -1567,12 +1644,15 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
             d_code_to_row.setdefault(int(rc_perm4[int(wc)]), ri)
         r_caag = d_code_to_row[masks_mod.str_to_word_code("CAAG")]
         r_ctag = d_code_to_row[masks_mod.str_to_word_code("CTAG")]
+        # DMK-S1 / DMK-D5: honest post-DMK-S1 E. coli behavior (no default-scan advantage claim).
+        r_ccag = d_code_to_row[masks_mod.str_to_word_code("CCAG")]
         alias_detected = bool(
-            w.test_kind[r_caag] == "T2a_aliased"
-            and w.test_kind[r_ctag] == "T2a_aliased"
+            w.test_kind[r_caag] in ("T2a_aliased", "T2a_alias_group")
+            and w.test_kind[r_ctag] in ("T2a_aliased", "T2a_alias_group")
             and w.alias_group is not None
             and w.alias_group[r_caag] >= 0
             and w.alias_group[r_caag] == w.alias_group[r_ctag]
+            and np.isfinite(w.p_value[r_caag])
         )
         rm_ec = _rmes_mk2_4mer(ecoli)
         code_ctag = masks_mod.str_to_word_code("CTAG")
@@ -1598,8 +1678,10 @@ def run_b5_background_genome_scan() -> dict[str, Any]:
                 "caag_kind": str(w.test_kind[r_caag]),
                 "ctag_z": float(w.z_score[r_ctag]),
                 "caag_z": float(w.z_score[r_caag]),
+                "ccag_unpeeled_z": float(w.unpeeled_z_score[r_ccag]) if w.unpeeled_z_score is not None else float("nan"),
                 "n_rejected_total": int(res_ec.rejected.sum()),
                 "ctag_hamming1_rejected_non_aliased": d_ctag_h1_unaliased,
+                "note": "DMK-D5: default-scan CTAG/CAAG advantage claim withdrawn; reported post-DMK-S1 honestly.",
             },
             "rmes_style_mk2_analytical": {
                 "status": "PASS",
@@ -1771,17 +1853,29 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     lines.append(f"## B2 — {b2['title']} (`{b2['status']}`, {_fmt(b2['elapsed_sec'], 2)} s)")
     lines.append("")
     bm = b2["beta_gc_mismatch"]
-    lines.append(f"### B2a: Synthetic GC mismatch ({bm['gc_priors']}, `n={bm['n_reps']}` reps)")
+    lines.append(f"### B2a: Synthetic GC mismatch ({bm['gc_priors']}, `n_fast={bm.get('n_reps_fast', bm.get('n_reps'))}`, `n_slow={bm.get('n_reps_slow', bm.get('n_reps'))}`)")
     lines.append("")
     lines.append("| Tool | Status | Null FPR (primary) | Secondary FPR | Mean Runtime (s) |")
     lines.append("|---|---|---:|---:|---:|")
     bt = bm["tools"]
-    lines.append(f"| `damask_gc_stratified_c1` | `{bt['damask_gc_stratified_c1']['status']}` | {_fmt(bt['damask_gc_stratified_c1']['fpr'])} ({bt['damask_gc_stratified_c1']['k_fp']}/{bt['damask_gc_stratified_c1']['n']}) | — | {_fmt(bt['damask_gc_stratified_c1']['mean_elapsed_sec'], 3)} |")
-    lines.append(f"| `kmer_chi2_oracle` | `{bt['kmer_chi2_oracle']['status']}` | {_fmt(bt['kmer_chi2_oracle']['fpr'])} ({bt['kmer_chi2_oracle']['k_fp']}/{bt['kmer_chi2_oracle']['n']}) | — | {_fmt(bt['kmer_chi2_oracle']['mean_elapsed_sec'], 4)} |")
+    lines.append(f"| `damask_gc_stratified_c1` (r=3) | `{bt['damask_gc_stratified_c1']['status']}` | {_fmt(bt['damask_gc_stratified_c1']['fpr'])} ({bt['damask_gc_stratified_c1']['k_fp']}/{bt['damask_gc_stratified_c1']['n']}) | — | {_fmt(bt['damask_gc_stratified_c1']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `kmer_chi2_oracle` (r=3) | `{bt['kmer_chi2_oracle']['status']}` | {_fmt(bt['kmer_chi2_oracle']['fpr'])} ({bt['kmer_chi2_oracle']['k_fp']}/{bt['kmer_chi2_oracle']['n']}) | — | {_fmt(bt['kmer_chi2_oracle']['mean_elapsed_sec'], 4)} |")
     lines.append(f"| `streme` | `{bt['streme']['status']}` | train `p<=0.05`: {_fmt(bt['streme']['fpr_train_p05'])} ({bt['streme']['k_fp_train']}/{bt['streme']['n']}) | test `p<=0.05`: {_fmt(bt['streme']['fpr_test_p05'])} ({bt['streme']['k_fp_test']}/{bt['streme']['n']}) | {_fmt(bt['streme']['mean_elapsed_sec'], 3)} |")
-    lines.append(f"| `homer2` | `{bt['homer2']['status']}` | `p<=0.05`: {_fmt(bt['homer2']['fpr_p05'])} ({bt['homer2']['k_fp_p05']}/{bt['homer2']['n']}) | `p<=1e-10`: {_fmt(bt['homer2']['fpr_p1e10'])} ({bt['homer2']['k_fp_p1e10']}/{bt['homer2']['n']}) | {_fmt(bt['homer2']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `homer_findmotifs` (GC-norm) | `{bt['homer2']['status']}` | `p<=0.05`: {_fmt(bt['homer2']['fpr_p05'])} ({bt['homer2']['k_fp_p05']}/{bt['homer2']['n']}) | `p<=1e-10`: {_fmt(bt['homer2']['fpr_p1e10'])} ({bt['homer2']['k_fp_p1e10']}/{bt['homer2']['n']}) | {_fmt(bt['homer2']['mean_elapsed_sec'], 3)} |")
     lines.append(f"| `lsgkm` | `{bt['lsgkm']['status']}` | {_fmt(bt['lsgkm']['fpr'])} ({bt['lsgkm']['k_fp']}/{bt['lsgkm']['n']}) | mean AUC={_fmt(bt['lsgkm']['mean_auc'])} | {_fmt(bt['lsgkm']['mean_elapsed_sec'], 3)} |")
     lines.append("")
+    if b2.get("beta_gc_matched"):
+        bmt = b2["beta_gc_matched"]["tools"]
+        lines.append(f"### B2a-matched: Synthetic GC-matched null ({b2['beta_gc_matched']['gc_priors']})")
+        lines.append("")
+        lines.append("| Tool | Null FPR (primary) | Secondary FPR |")
+        lines.append("|---|---:|---:|")
+        lines.append(f"| `damask_gc_stratified_c1` (r=3) | {_fmt(bmt['damask_gc_stratified_c1']['fpr'])} ({bmt['damask_gc_stratified_c1']['k_fp']}/{bmt['damask_gc_stratified_c1']['n']}) | — |")
+        lines.append(f"| `kmer_chi2_oracle` (r=3) | {_fmt(bmt['kmer_chi2_oracle']['fpr'])} ({bmt['kmer_chi2_oracle']['k_fp']}/{bmt['kmer_chi2_oracle']['n']}) | — |")
+        lines.append(f"| `streme` | train `p<=0.05`: {_fmt(bmt['streme']['fpr_train_p05'])} ({bmt['streme']['k_fp_train']}/{bmt['streme']['n']}) | test `p<=0.05`: {_fmt(bmt['streme']['fpr_test_p05'])} ({bmt['streme']['k_fp_test']}/{bmt['streme']['n']}) |")
+        lines.append(f"| `homer_findmotifs` (GC-norm) | `p<=0.05`: {_fmt(bmt['homer2']['fpr_p05'])} ({bmt['homer2']['k_fp_p05']}/{bmt['homer2']['n']}) | `p<=1e-10`: {_fmt(bmt['homer2']['fpr_p1e10'])} ({bmt['homer2']['k_fp_p1e10']}/{bmt['homer2']['n']}) |")
+        lines.append(f"| `lsgkm` | {_fmt(bmt['lsgkm']['fpr'])} ({bmt['lsgkm']['k_fp']}/{bmt['lsgkm']['n']}) | mean AUC={_fmt(bmt['lsgkm']['mean_auc'])} |")
+        lines.append("")
     if bt["streme"].get("note"):
         lines.append(f"- **STREME hold-out caveat:** {bt['streme']['note']}")
         lines.append("")
@@ -1845,7 +1939,8 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
         lines.append(f"| `damask_c1` | `{td['status']}` | rej={td['n_rejected_words']}, regimes=`{td['regime_counts']}` | {_fmt(td['elapsed_sec'], 2)} |")
         ts = ds["tools"]["streme"]
         tm_s = ts["top_motifs"][0] if ts.get("top_motifs") else {}
-        lines.append(f"| `streme` | `{ts['status']}` | sig(test_p/test_E)={ts['n_sig_test_p05']}/{ts['n_sig_test_e05']}, top=`{tm_s.get('consensus','—')}` (test_E={_fmt(tm_s.get('test_evalue'))}) | {_fmt(ts['elapsed_sec'], 2)} |")
+        tm_sr = ts["top_motifs_rev"][0] if ts.get("top_motifs_rev") else {}
+        lines.append(f"| `streme` (bidir) | `{ts['status']}` | fg>bg sig={ts['n_sig_test_e05']} top=`{tm_s.get('consensus','—')}` (E={_fmt(tm_s.get('test_evalue'))}); bg>fg sig={ts.get('n_sig_test_e05_rev','—')} top=`{tm_sr.get('consensus','—')}` (E={_fmt(tm_sr.get('test_evalue'))}) | {_fmt(ts['elapsed_sec'], 2)} |")
         th = ds["tools"]["homer2"]
         tm_h = th["top_motifs"][0] if th.get("top_motifs") else {}
         lines.append(f"| `homer2` | `{th['status']}` | sig(0.05/1e-10)={th['n_sig_p05']}/{th['n_sig_p1e10']}, top=`{tm_h.get('consensus','—')}` (P={_fmt_homer_p(tm_h)}) | {_fmt(th['elapsed_sec'], 2)} |")

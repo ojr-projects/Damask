@@ -108,8 +108,8 @@ def main() -> None:
             labels.append(1)
         corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=np.array(labels, dtype=np.int32))
         cfg_b = ScanConfig(max_span=3, orders=(2,), strand_mode="single", seed=600 + s)
-        k_beta_un += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=False).rejected))
-        k_beta_st += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=True).rejected))
+        k_beta_un += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=False, allow_r2_inference=True).rejected))
+        k_beta_st += int(np.any(pipeline.scan_contrast(corp, cfg_b, masks=[Mask((0, 1))], n_perm=99, stratified=True, allow_r2_inference=True).rejected))
     checks["beta_gc_mismatch_unstratified"] = rate_record(k_beta_un, n_beta)
     checks["beta_gc_mismatch_unstratified"]["passed"] = bool(k_beta_un >= int(0.70 * n_beta))
     checks["beta_gc_mismatch_unstratified"]["status"] = "PASS" if checks["beta_gc_mismatch_unstratified"]["passed"] else "FAIL"

@@ -1,8 +1,8 @@
 {
   "experiment": "CS5_splice_sites",
-  "status": "PASS",
+  "status": "COMPLETED",
   "ss5": {
-    "status": "PASS",
+    "status": "COMPLETED",
     "crop": [
       17,
       26
@@ -13,39 +13,46 @@
     "n_genes_disc": 228,
     "n_genes_conf": 229,
     "n_shared_genes": 0,
-    "disc_n_rejected": 20,
-    "conf_n_rejected": 25,
-    "c5_n_sig_masks": 5,
+    "disc_n_rejected": 8,
+    "conf_n_rejected": 3,
+    "base_shuffled_n_rejected": 0,
+    "col_permuted_n_rejected": 5,
+    "obs_r3_g2_sum": 137.4927446099099,
+    "col_permuted_r3_g2_sum": 132.6539805384432,
+    "c5_n_sig_masks": 2,
     "cards": [
       {
         "mask": [
           0,
           1
         ],
-        "disc_regime": "multi_motif",
-        "conf_regime": "hybrid",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
           0,
           2
         ],
-        "disc_regime": "diffuse",
-        "conf_regime": "diffuse",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
           0,
           3
         ],
-        "disc_regime": "multi_motif",
-        "conf_regime": "multi_motif",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
@@ -53,10 +60,11 @@
           1,
           2
         ],
-        "disc_regime": "multi_motif",
-        "conf_regime": "hybrid",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
@@ -64,10 +72,11 @@
           1,
           3
         ],
-        "disc_regime": "null",
-        "conf_regime": "null",
-        "disc_p": 0.28,
-        "conf_p": 0.095
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       }
     ],
     "lsgkm": {
@@ -78,13 +87,14 @@
       "n_clusters_train": 337,
       "n_clusters_test": 337,
       "n_dedup_dropped": 0,
+      "frac_dedup_dropped": 0.0,
       "clustering_mode": "exact_short_seq",
       "available": true,
       "backend": "lsgkm"
     }
   },
   "ss3": {
-    "status": "PASS",
+    "status": "COMPLETED",
     "crop": [
       8,
       23
@@ -95,39 +105,46 @@
     "n_genes_disc": 713,
     "n_genes_conf": 714,
     "n_shared_genes": 0,
-    "disc_n_rejected": 11,
-    "conf_n_rejected": 12,
-    "c5_n_sig_masks": 4,
+    "disc_n_rejected": 7,
+    "conf_n_rejected": 6,
+    "base_shuffled_n_rejected": 0,
+    "col_permuted_n_rejected": 0,
+    "obs_r3_g2_sum": 161.1389549602782,
+    "col_permuted_r3_g2_sum": 60.95488140646755,
+    "c5_n_sig_masks": 1,
     "cards": [
       {
         "mask": [
           0,
           1
         ],
-        "disc_regime": "multi_motif",
-        "conf_regime": "hybrid",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
           0,
           2
         ],
-        "disc_regime": "multi_motif",
-        "conf_regime": "diffuse",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
           0,
           3
         ],
-        "disc_regime": "diffuse",
-        "conf_regime": "diffuse",
-        "disc_p": 0.005,
-        "conf_p": 0.005
+        "disc_regime": "untested",
+        "conf_regime": "untested",
+        "disc_p": NaN,
+        "conf_p": NaN,
+        "colperm_p": NaN
       },
       {
         "mask": [
@@ -138,7 +155,8 @@
         "disc_regime": "diffuse",
         "conf_regime": "diffuse",
         "disc_p": 0.005,
-        "conf_p": 0.005
+        "conf_p": 0.005,
+        "colperm_p": 0.905
       },
       {
         "mask": [
@@ -149,28 +167,31 @@
         "disc_regime": "diffuse",
         "conf_regime": "diffuse",
         "disc_p": 0.01,
-        "conf_p": 0.005
+        "conf_p": 0.005,
+        "colperm_p": 0.18
       }
     ],
     "lsgkm": {
-      "auc": 0.7726242011956298,
-      "p_value": 1.1661455284881675e-24,
-      "n_train": 562,
-      "n_test": 541,
-      "n_clusters_train": 493,
-      "n_clusters_test": 493,
-      "n_dedup_dropped": 897,
-      "clustering_mode": "kmer_jaccard",
+      "auc": 0.771192,
+      "p_value": 7.355217366481157e-50,
+      "n_train": 1000,
+      "n_test": 1000,
+      "n_clusters_train": 1000,
+      "n_clusters_test": 1000,
+      "n_dedup_dropped": 0,
+      "frac_dedup_dropped": 0.0,
+      "clustering_mode": "exact_short_seq",
       "available": true,
       "backend": "lsgkm"
     }
   },
+  "interpretation_note": "DMK-D4: 5'SS unpermuted claim retracted; compare observed vs column-permuted PWM control.",
   "key_findings": [
-    "5'SS cropped [17:26]: disc rej=20, conf rej=25, lsgkm auc=0.9759791490560721",
-    "3'SS cropped [8:23]: disc rej=11, conf rej=12, lsgkm auc=0.7726242011956298"
+    "5'SS cropped [17:26]: disc rej=8, conf rej=3, col-permuted rej=5 (r3 G2 obs=137.5 vs colperm=132.7), base-shuf rej=0, lsgkm auc=0.9759791490560721",
+    "3'SS cropped [8:23]: disc rej=7, conf rej=6, col-permuted rej=0 (r3 G2 obs=161.1 vs colperm=61.0), base-shuf rej=0, lsgkm auc=0.771192"
   ],
-  "elapsed_sec": 1.1829522569996698,
+  "elapsed_sec": 1.3935064729994338,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:43:32Z"
+  "timestamp_utc": "2026-12-23T11:44:43Z"
 }

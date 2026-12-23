@@ -38,8 +38,10 @@ def _find_max_selex_pair() -> tuple[Path, Path] | None:
         return None
     cands = sorted(SELEX_DIR.rglob("*"))
     fg = [p for p in cands if p.is_file() and "MAX" in p.name.upper() and ("4" in p.name or "3" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
-    bg = [p for p in cands if p.is_file() and ("ZERO" in p.name.upper() or "0" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
+    # DMK-S10: match ZeroCycle explicitly (never match "0" inside "20NGCT" CTCF reads).
+    bg = [p for p in cands if p.is_file() and "ZEROCYCLE" in p.name.upper() and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
     if fg and bg:
+        assert "CTCF" not in bg[0].name.upper(), f"Refusing CTCF file as cycle-0 control: {bg[0]}"
         return bg[0], fg[0]
     return None
 
@@ -64,15 +66,29 @@ def main() -> None:
         w = res_ec.words
         r_caag = int(np.flatnonzero(w.word_code == masks_mod.str_to_word_code("CAAG"))[0])
         r_ctag = int(np.flatnonzero(w.word_code == masks_mod.str_to_word_code("CTAG"))[0])
+        # DMK-S1 / DMK-D5: report exact post-DMK-S1 E. coli behavior honestly (no default-scan advantage claim).
+        r_ccag = int(np.flatnonzero(w.word_code == masks_mod.str_to_word_code("CCAG"))[0])
         alias_ok = bool(
-            w.test_kind[r_caag] == "T2a_aliased"
-            and w.test_kind[r_ctag] == "T2a_aliased"
+            w.test_kind[r_caag] in ("T2a_aliased", "T2a_alias_group")
+            and w.test_kind[r_ctag] in ("T2a_aliased", "T2a_alias_group")
             and w.alias_group is not None
             and w.alias_group[r_caag] >= 0
             and w.alias_group[r_caag] == w.alias_group[r_ctag]
+            and np.isfinite(w.p_value[r_caag])
+            and w.unpeeled_z_score is not None
+            and np.isfinite(w.unpeeled_z_score[r_ccag])
         )
-        checks["ecoli_ctag_caag_alias"] = {"status": "PASS" if alias_ok else "FAIL", "passed": alias_ok, "caag_kind": str(w.test_kind[r_caag]), "ctag_kind": str(w.test_kind[r_ctag])}
-        findings.append(f"E. coli CTAG/CAAG aliased={alias_ok}")
+        checks["ecoli_ctag_caag_alias"] = {
+            "status": "PASS" if alias_ok else "FAIL",
+            "passed": alias_ok,
+            "caag_kind": str(w.test_kind[r_caag]),
+            "ctag_kind": str(w.test_kind[r_ctag]),
+            "ccag_unpeeled_z": float(w.unpeeled_z_score[r_ccag]) if w.unpeeled_z_score is not None else float("nan"),
+        }
+        findings.append(
+            f"E. coli CTAG/CAAG alias group ({w.test_kind[r_caag]})={alias_ok}; "
+            f"CCAG unpeeled_z={float(w.unpeeled_z_score[r_ccag]):+.2f}"
+        )
 
         # Matched pooled Markov-2 negative control on E3-matched masks (0,1,3) & (0,1,2,3)
         mk2_neg = surrogates.generate_local_block_markov_surrogate(ecoli, order=2, block_bp=None, seed=42)
@@ -134,7 +150,7 @@ def main() -> None:
             "scan_has_uss_core": has_uss_core,
             "passed": uss_ok,
         }
-        findings.append(f"H. influenzae USS AAGTGCGGT: obs={uss_obs}, mk2={uss_exp}, fold={fold_uss:.1f}x, scan_rej={int(h_rej.size)}, core_top10={has_uss_core}")
+        findings.append(f"H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs={uss_obs}, mk2={uss_exp}, ratio={fold_uss:.1f}x, scan_rej={int(h_rej.size)}, core_top10={has_uss_core}")
     else:
         checks["hinf_uss_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
@@ -167,7 +183,7 @@ def main() -> None:
             "scan_has_dus_core": has_dus_core,
             "passed": dus_ok,
         }
-        findings.append(f"N. meningitidis DUS GCCGTCTGAA: obs={dus_obs}, mk2={dus_exp}, fold={fold_dus:.1f}x, scan_rej={int(n_rej.size)}, core_top10={has_dus_core}")
+        findings.append(f"N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs={dus_obs}, mk2={dus_exp}, ratio={fold_dus:.1f}x, scan_rej={int(n_rej.size)}, core_top10={has_dus_core}")
     else:
         checks["nmen_dus_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
@@ -196,12 +212,14 @@ def main() -> None:
             max_ok = bool(len(hits) > 0 and has_core)
             checks["max_selex_cacgtg"] = {
                 "status": "PASS" if max_ok else "FAIL",
+                "bg_file": bg_p.name,
+                "fg_file": fg_p.name,
                 "n_rejected": len(hits),
                 "has_cacg_or_acgt": has_core,
                 "top_hits": hits[:6],
                 "passed": max_ok,
             }
-            findings.append(f"MAX HT-SELEX r=4 contrast: {len(hits)} rejections (top: {hits[:6]})")
+            findings.append(f"MAX HT-SELEX r=4 contrast (bg={bg_p.name}): {len(hits)} rejections (top: {hits[:6]})")
         except Exception as exc:
             checks["max_selex_cacgtg"] = {"status": "ERROR", "passed": False, "error": str(exc)}
     else:

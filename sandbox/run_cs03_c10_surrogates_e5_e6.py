@@ -123,6 +123,7 @@ def main() -> None:
 
         c10_results = {}
         surr_map = {
+            "within_seq_base_shuffle": surrogates.generate_within_seq_base_shuffle_surrogate(c_cds, seed=302),
             "markov2_5kb": surrogates.generate_local_block_markov_surrogate(c_cds, order=2, block_bp=5_000, seed=303),
             "markov3_5kb": surrogates.generate_local_block_markov_surrogate(c_cds, order=3, block_bp=5_000, seed=304),
             "dinuc_shuffle": surrogates.generate_dinucleotide_shuffle(c_cds, seed=305),

@@ -1,10 +1,10 @@
 {
   "experiment": "phase_5b_incumbent_benchmarks",
   "status": "PASS",
-  "elapsed_sec": 294.6643289269996,
+  "elapsed_sec": 613.2440161919985,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T17:18:56Z",
+  "timestamp_utc": "2026-12-23T11:54:45Z",
   "tool_versions": {
     "streme": {
       "path": "/home/oliver/micromamba/envs/meme/bin/streme",
@@ -127,56 +127,160 @@
     },
     "B2": {
       "task": "B2",
-      "title": "Composition-confounded pure nulls (Beta GC mismatch + real e5 P. falciparum)",
-      "status": "PASS",
-      "elapsed_sec": 189.47583430399936,
+      "title": "Composition-confounded pure nulls (Beta GC mismatch + GC-matched + real e5 P. falciparum)",
+      "status": "COMPLETED",
+      "elapsed_sec": 493.01734921099705,
       "beta_gc_mismatch": {
-        "n_reps": 10,
+        "arm": "gc_mismatch",
+        "n_reps_fast": 100,
+        "n_reps_slow": 12,
         "n_seqs_per_group": 40,
         "seq_len": 500,
         "gc_priors": "Beta(30,50) fg vs Beta(5,3) bg",
         "tools": {
           "damask_gc_stratified_c1": {
-            "status": "PASS",
-            "fpr": 0.0,
-            "k_fp": 0,
-            "n": 10,
-            "mean_elapsed_sec": 0.01120804699967266
+            "status": "COMPLETED",
+            "fpr": 0.05,
+            "k_fp": 5,
+            "n": 100,
+            "ci95": [
+              0.02154367915436796,
+              0.11175046923191913
+            ],
+            "mean_elapsed_sec": 0.014391543380079384
           },
           "kmer_chi2_oracle": {
-            "status": "PASS",
-            "role": "oracle_fail_expected_high_fpr",
+            "status": "COMPLETED",
+            "role": "oracle_fail_unstratified",
             "fpr": 1.0,
-            "k_fp": 10,
-            "n": 10,
-            "mean_elapsed_sec": 0.0003696185000080732
+            "k_fp": 100,
+            "n": 100,
+            "ci95": [
+              0.9630065017930143,
+              1.0
+            ],
+            "mean_elapsed_sec": 0.00045080993982992367
           },
           "streme": {
-            "status": "PASS",
+            "status": "COMPLETED",
             "fpr_train_p05": 1.0,
             "fpr_test_p05": 0.0,
-            "k_fp_train": 10,
+            "k_fp_train": 12,
             "k_fp_test": 0,
-            "n": 10,
-            "mean_elapsed_sec": 0.8841955501999109,
-            "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0); train_pvalue fires on GC mismatch."
+            "n": 12,
+            "ci95_train": [
+              0.7575059933447592,
+              1.0
+            ],
+            "mean_elapsed_sec": 0.9371434525831622,
+            "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0)."
           },
           "homer2": {
-            "status": "PASS",
+            "status": "COMPLETED",
+            "method": "findMotifs.pl (GC-normalised)",
             "fpr_p05": 1.0,
-            "fpr_p1e10": 1.0,
-            "k_fp_p05": 10,
-            "k_fp_p1e10": 10,
-            "n": 10,
-            "mean_elapsed_sec": 0.04054758139973273
+            "fpr_p1e10": 0.0,
+            "k_fp_p05": 12,
+            "k_fp_p1e10": 0,
+            "n": 12,
+            "ci95_p05": [
+              0.7575059933447592,
+              1.0
+            ],
+            "ci95_p1e10": [
+              2.7755575615628914e-17,
+              0.24249400665524085
+            ],
+            "mean_elapsed_sec": 5.346547424082625
           },
           "lsgkm": {
-            "status": "PASS",
+            "status": "COMPLETED",
             "fpr": 1.0,
-            "k_fp": 10,
-            "n": 10,
-            "mean_auc": 0.8860000000000001,
-            "mean_elapsed_sec": 0.7127671723003004
+            "k_fp": 100,
+            "n": 100,
+            "ci95": [
+              0.9630065017930143,
+              1.0
+            ],
+            "mean_auc": 0.9172499999999999,
+            "mean_elapsed_sec": 0.719216981969912
+          }
+        }
+      },
+      "beta_gc_matched": {
+        "arm": "gc_matched",
+        "n_reps_fast": 100,
+        "n_reps_slow": 12,
+        "n_seqs_per_group": 40,
+        "seq_len": 500,
+        "gc_priors": "Beta(10.0, 10.0) fg vs Beta(10.0, 10.0) bg",
+        "tools": {
+          "damask_gc_stratified_c1": {
+            "status": "COMPLETED",
+            "fpr": 0.09,
+            "k_fp": 9,
+            "n": 100,
+            "ci95": [
+              0.04807254000256515,
+              0.1622621285271631
+            ],
+            "mean_elapsed_sec": 0.014045195160178992
+          },
+          "kmer_chi2_oracle": {
+            "status": "COMPLETED",
+            "role": "oracle_fail_unstratified",
+            "fpr": 0.62,
+            "k_fp": 62,
+            "n": 100,
+            "ci95": [
+              0.5220975529551107,
+              0.7090240074752127
+            ],
+            "mean_elapsed_sec": 0.0004551027199704549
+          },
+          "streme": {
+            "status": "COMPLETED",
+            "fpr_train_p05": 1.0,
+            "fpr_test_p05": 0.0,
+            "k_fp_train": 12,
+            "k_fp_test": 0,
+            "n": 12,
+            "ci95_train": [
+              0.7575059933447592,
+              1.0
+            ],
+            "mean_elapsed_sec": 0.8916689729170079,
+            "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0)."
+          },
+          "homer2": {
+            "status": "COMPLETED",
+            "method": "findMotifs.pl (GC-normalised)",
+            "fpr_p05": 1.0,
+            "fpr_p1e10": 0.0,
+            "k_fp_p05": 12,
+            "k_fp_p1e10": 0,
+            "n": 12,
+            "ci95_p05": [
+              0.7575059933447592,
+              1.0
+            ],
+            "ci95_p1e10": [
+              2.7755575615628914e-17,
+              0.24249400665524085
+            ],
+            "mean_elapsed_sec": 6.312340510916329
+          },
+          "lsgkm": {
+            "status": "COMPLETED",
+            "fpr": 0.05,
+            "k_fp": 5,
+            "n": 100,
+            "ci95": [
+              0.02154367915436796,
+              0.11175046923191913
+            ],
+            "mean_auc": 0.49427499999999996,
+            "mean_elapsed_sec": 0.7753221944001416
           }
         }
       },
@@ -199,10 +303,10 @@
         "tools": {
           "damask_gc_stratified_c1": {
             "status": "PASS",
-            "fpr": 0.1,
-            "k_fp": 1,
+            "fpr": 0.0,
+            "k_fp": 0,
             "n": 10,
-            "mean_elapsed_sec": 0.04883436049967713
+            "mean_elapsed_sec": 0.041984784899977964
           },
           "kmer_chi2_oracle": {
             "status": "PASS",
@@ -210,7 +314,7 @@
             "fpr": 0.6,
             "k_fp": 6,
             "n": 10,
-            "mean_elapsed_sec": 0.0009397204003107618
+            "mean_elapsed_sec": 0.00104076259995054
           },
           "streme": {
             "status": "PASS",
@@ -219,7 +323,7 @@
             "k_fp_test_p05": 1,
             "k_fp_test_e05": 0,
             "n": 10,
-            "mean_elapsed_sec": 2.342739174200324
+            "mean_elapsed_sec": 2.533302753499811
           },
           "homer2": {
             "status": "PASS",
@@ -228,7 +332,7 @@
             "k_fp_p05": 10,
             "k_fp_p1e10": 0,
             "n": 10,
-            "mean_elapsed_sec": 0.17138480539979356
+            "mean_elapsed_sec": 0.1766688478004653
           },
           "lsgkm": {
             "status": "PASS",
@@ -236,7 +340,7 @@
             "k_fp": 1,
             "n": 10,
             "mean_auc": 0.49569017491813494,
-            "mean_elapsed_sec": 14.714069060400288
+            "mean_elapsed_sec": 15.076949159100696
           }
         }
       }
@@ -245,7 +349,7 @@
       "task": "B3",
       "title": "Real focal motif contrasts (MAX HT-SELEX CACGTG + CTCF ChIP-seq)",
       "status": "PASS",
-      "elapsed_sec": 64.80964516800123,
+      "elapsed_sec": 72.13661850599965,
       "datasets": {
         "max_selex": {
           "dataset": "MAX_HT_SELEX_CACGTG",
@@ -257,7 +361,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.1914869619995443,
+              "elapsed_sec": 1.1939978019981936,
               "n_masks": 7,
               "n_rejected_words": 277,
               "core_recovered": true,
@@ -490,7 +594,7 @@
                 }
               ],
               "ranking_criterion": "joint_delta_diff > 0 (fg-enriched), ranked by g2_contrast",
-              "contig_mask_regime": "hybrid",
+              "contig_mask_regime": "concentrated",
               "contig_mask_f1": 0.632377376317007,
               "cards": [
                 {
@@ -501,8 +605,8 @@
                     3
                   ],
                   "order": 4,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
+                  "regime": "concentrated",
+                  "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.632377376317007,
                   "k_peeled": 7,
@@ -552,8 +656,8 @@
                     4
                   ],
                   "order": 4,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
+                  "regime": "concentrated",
+                  "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.6942973921873198,
                   "k_peeled": 5,
@@ -569,8 +673,8 @@
                     5
                   ],
                   "order": 4,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
+                  "regime": "concentrated",
+                  "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.6528979259117033,
                   "k_peeled": 8,
@@ -586,7 +690,7 @@
                     5
                   ],
                   "order": 4,
-                  "regime": "multi_motif",
+                  "regime": "concentrated",
                   "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.6449226962057827,
@@ -603,7 +707,7 @@
                     5
                   ],
                   "order": 4,
-                  "regime": "multi_motif",
+                  "regime": "concentrated",
                   "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.650071214598621,
@@ -616,7 +720,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 3.491437759999826,
+              "elapsed_sec": 3.7352599289988575,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -681,7 +785,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.14644439900075668,
+              "elapsed_sec": 0.14683813699957682,
               "motif_len": 6,
               "core_recovered": true,
               "top_motif": {
@@ -721,17 +825,18 @@
               ]
             },
             "lsgkm": {
-              "auc": 0.5780543312303748,
-              "p_value": 0.0422521111671267,
-              "n_train": 772,
-              "n_test": 737,
-              "n_clusters_train": 613,
-              "n_clusters_test": 614,
-              "n_dedup_dropped": 6491,
-              "clustering_mode": "kmer_jaccard",
+              "auc": 0.9215052036758236,
+              "p_value": 0.0,
+              "n_train": 3959,
+              "n_test": 4041,
+              "n_clusters_train": 3674,
+              "n_clusters_test": 3675,
+              "n_dedup_dropped": 0,
+              "frac_dedup_dropped": 0.0,
+              "clustering_mode": "exact",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 2.1493567430006806,
+              "elapsed_sec": 2.3646517009983654,
               "status": "PASS"
             }
           },
@@ -750,7 +855,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.069704671999716,
+              "elapsed_sec": 1.1099300850000873,
               "n_masks": 7,
               "n_rejected_words": 303,
               "core_recovered": true,
@@ -1107,7 +1212,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 19.821962424000958,
+              "elapsed_sec": 21.881427335996705,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -1177,7 +1282,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 14.852068955000505,
+              "elapsed_sec": 17.047160360998532,
               "motif_len": 12,
               "core_recovered": true,
               "top_motif": {
@@ -1229,10 +1334,11 @@
               "n_clusters_train": 1938,
               "n_clusters_test": 1939,
               "n_dedup_dropped": 0,
+              "frac_dedup_dropped": 0.0,
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 21.703856439000447,
+              "elapsed_sec": 24.256316696002614,
               "status": "PASS"
             }
           },
@@ -1243,12 +1349,12 @@
     "B4": {
       "task": "B4",
       "title": "Real diffuse & regulatory grammar (CS1 5' UTR MPRA + CS2 Vaishnav yeast promoters)",
-      "status": "PASS",
-      "elapsed_sec": 19.5471369579991,
+      "status": "COMPLETED",
+      "elapsed_sec": 26.935929581999517,
       "datasets": {
         "cs1_utr5_mpra": {
           "dataset": "CS1_human_5utr_mpra_deciles",
-          "status": "PASS",
+          "status": "COMPLETED",
           "n_fg": 1500,
           "n_bg": 1500,
           "seq_len_min": 50,
@@ -1256,96 +1362,14 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 0.6247161549999873,
+              "elapsed_sec": 0.5237626980015193,
               "n_masks": 14,
-              "n_rejected_words": 17,
+              "n_rejected_words": 0,
               "regime_counts": {
-                "hybrid": 4,
-                "diffuse": 1,
-                "null": 9
+                "untested": 8,
+                "null": 6
               },
-              "top_words": [
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "AT",
-                  "delta_diff": -0.5700292631725226,
-                  "g2_contrast": 420.6890926817748,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "TG",
-                  "delta_diff": -0.5494675999392927,
-                  "g2_contrast": 350.319314595139,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    2
-                  ],
-                  "word": "AG",
-                  "delta_diff": -0.4382113398589296,
-                  "g2_contrast": 278.810236259622,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "AG",
-                  "delta_diff": 0.3601584725943515,
-                  "g2_contrast": 186.9603103177409,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "TT",
-                  "delta_diff": 0.3995020503768957,
-                  "g2_contrast": 159.86142583130516,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    2
-                  ],
-                  "word": "CG",
-                  "delta_diff": 0.23307310415681895,
-                  "g2_contrast": 68.01030601477785,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    2
-                  ],
-                  "word": "GG",
-                  "delta_diff": 0.2035442356437466,
-                  "g2_contrast": 54.95272076762848,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    2
-                  ],
-                  "word": "AC",
-                  "delta_diff": 0.20497952380969292,
-                  "g2_contrast": 54.51721524821005,
-                  "p_adj": 0.005
-                }
-              ],
+              "top_words": [],
               "cards": [
                 {
                   "mask": [
@@ -1353,10 +1377,10 @@
                     1
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.5698276081699318,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.5699860268999661,
                   "k_peeled": 3,
                   "top_phys_axis": "RY_all",
                   "top_phys_share": 0.20521454489589885,
@@ -1368,10 +1392,10 @@
                     2
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.9210322920544178,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.9211811863048965,
                   "k_peeled": 1,
                   "top_phys_axis": "SW_all",
                   "top_phys_share": 0.1084897361236198,
@@ -1383,10 +1407,10 @@
                     3
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.6368797505271838,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.6372538644738921,
                   "k_peeled": 1,
                   "top_phys_axis": "SW_all",
                   "top_phys_share": 0.36076999570162227,
@@ -1398,9 +1422,9 @@
                     4
                   ],
                   "order": 2,
-                  "regime": "diffuse",
-                  "diffuse_subtype": "degenerate_iupac",
-                  "p_mask_adj": 0.005,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "RY_all",
@@ -1413,10 +1437,10 @@
                     5
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "structured_low_rank",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.562233136354306,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.56249033310273,
                   "k_peeled": 1,
                   "top_phys_axis": "GU_wobble_orth",
                   "top_phys_share": 0.5060878281763289,
@@ -1428,9 +1452,9 @@
                     6
                   ],
                   "order": 2,
-                  "regime": "null",
+                  "regime": "untested",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.86,
+                  "p_mask_adj": null,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "GU_wobble_orth",
@@ -1443,9 +1467,9 @@
                     7
                   ],
                   "order": 2,
-                  "regime": "null",
+                  "regime": "untested",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.945,
+                  "p_mask_adj": null,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "KM_all",
@@ -1458,9 +1482,9 @@
                     8
                   ],
                   "order": 2,
-                  "regime": "null",
+                  "regime": "untested",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.09,
+                  "p_mask_adj": null,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "GU_wobble_orth",
@@ -1477,7 +1501,7 @@
                   "order": 4,
                   "regime": "null",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.855,
+                  "p_mask_adj": 0.64,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "CpG_coupling",
@@ -1494,7 +1518,7 @@
                   "order": 4,
                   "regime": "null",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 1.0,
+                  "p_mask_adj": 0.965,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "SW_all",
@@ -1528,7 +1552,7 @@
                   "order": 4,
                   "regime": "null",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.96,
+                  "p_mask_adj": 0.79,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "SW_all",
@@ -1545,7 +1569,7 @@
                   "order": 4,
                   "regime": "null",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 1.0,
+                  "p_mask_adj": 0.965,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "KM_all",
@@ -1562,7 +1586,7 @@
                   "order": 4,
                   "regime": "null",
                   "diffuse_subtype": "none",
-                  "p_mask_adj": 0.9,
+                  "p_mask_adj": 0.69,
                   "f1": 0.0,
                   "k_peeled": 0,
                   "top_phys_axis": "SW_all",
@@ -1572,11 +1596,12 @@
               ]
             },
             "streme": {
-              "status": "PASS",
-              "elapsed_sec": 3.47501062900119,
+              "status": "COMPLETED",
+              "elapsed_sec": 6.974443650000467,
               "has_holdout": true,
               "n_sig_test_p05": 0,
               "n_sig_test_e05": 0,
+              "n_sig_test_e05_rev": 1,
               "top_motifs": [
                 {
                   "id": "1-TTAAAAGAS",
@@ -1648,11 +1673,83 @@
                   "test_pos_count": 0,
                   "test_neg_count": 1
                 }
+              ],
+              "top_motifs_rev": [
+                {
+                  "id": "1-CCATBNYB",
+                  "consensus": "CCATBNYB",
+                  "seed": "CCATGACG",
+                  "width": 8,
+                  "train_pvalue": 3.5e-247,
+                  "test_pvalue": 5.3e-36,
+                  "test_evalue": 2.7e-35,
+                  "has_holdout": true,
+                  "train_pos_count": 1241,
+                  "train_neg_count": 435,
+                  "test_pos_count": 138,
+                  "test_neg_count": 36
+                },
+                {
+                  "id": "2-ATGGCA",
+                  "consensus": "ATGGCA",
+                  "seed": "ATGGCA",
+                  "width": 6,
+                  "train_pvalue": 6.8e-09,
+                  "test_pvalue": 0.013,
+                  "test_evalue": 0.065,
+                  "has_holdout": true,
+                  "train_pos_count": 113,
+                  "train_neg_count": 44,
+                  "test_pos_count": 14,
+                  "test_neg_count": 4
+                },
+                {
+                  "id": "3-CCGCCC",
+                  "consensus": "CCGCCC",
+                  "seed": "CCGCCC",
+                  "width": 6,
+                  "train_pvalue": 1.5e-13,
+                  "test_pvalue": 0.65,
+                  "test_evalue": 3.2,
+                  "has_holdout": true,
+                  "train_pos_count": 459,
+                  "train_neg_count": 289,
+                  "test_pos_count": 45,
+                  "test_neg_count": 47
+                },
+                {
+                  "id": "4-CATGCGACGT",
+                  "consensus": "CATGCGACGT",
+                  "seed": "CATGCGACGT",
+                  "width": 10,
+                  "train_pvalue": 1.9e-05,
+                  "test_pvalue": 0.88,
+                  "test_evalue": 4.4,
+                  "has_holdout": true,
+                  "train_pos_count": 19,
+                  "train_neg_count": 1,
+                  "test_pos_count": 1,
+                  "test_neg_count": 2
+                },
+                {
+                  "id": "5-ATGCACAAGGT",
+                  "consensus": "ATGCACAAGGT",
+                  "seed": "ATGCACAAGGT",
+                  "width": 11,
+                  "train_pvalue": 8.9e-07,
+                  "test_pvalue": 1.0,
+                  "test_evalue": 5.0,
+                  "has_holdout": true,
+                  "train_pos_count": 20,
+                  "train_neg_count": 0,
+                  "test_pos_count": 0,
+                  "test_neg_count": 0
+                }
               ]
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.4703111799990438,
+              "elapsed_sec": 0.47935950200189836,
               "n_sig_p05": 5,
               "n_sig_p1e10": 5,
               "top_motifs": [
@@ -1706,15 +1803,16 @@
               "n_clusters_train": 1500,
               "n_clusters_test": 1500,
               "n_dedup_dropped": 0,
+              "frac_dedup_dropped": 0.0,
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 3.43847423599982,
+              "elapsed_sec": 3.4734666050026135,
               "status": "PASS"
             },
             "mi_lag_profile": {
               "status": "PASS",
-              "elapsed_sec": 0.0022081289989728248,
+              "elapsed_sec": 0.0021087489985802677,
               "lags": [
                 {
                   "d": 1,
@@ -1770,7 +1868,7 @@
             },
             "kmer_jsd": {
               "status": "PASS",
-              "elapsed_sec": 0.09942940200016892,
+              "elapsed_sec": 0.09384008999768412,
               "order": 4,
               "jsd_bits": 0.030648073399074896,
               "perm_p": 0.005,
@@ -1780,7 +1878,7 @@
         },
         "cs2_vaishnav_mpra": {
           "dataset": "CS2_vaishnav_yeast_mpra_deciles",
-          "status": "PASS",
+          "status": "COMPLETED",
           "n_fg": 1500,
           "n_bg": 1500,
           "seq_len_min": 80,
@@ -1788,92 +1886,103 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 0.6735328970007686,
+              "elapsed_sec": 0.6313627900017309,
               "n_masks": 10,
-              "n_rejected_words": 36,
+              "n_rejected_words": 148,
               "regime_counts": {
-                "hybrid": 3,
-                "diffuse": 7
+                "untested": 4,
+                "diffuse": 5,
+                "concentrated": 1
               },
               "top_words": [
                 {
                   "mask": [
                     0,
-                    1
-                  ],
-                  "word": "CG",
-                  "delta_diff": 1.20893508702689,
-                  "g2_contrast": 2435.5337320349054,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "AA",
-                  "delta_diff": 0.7912488610098505,
-                  "g2_contrast": 1503.9951562387841,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
-                    1
-                  ],
-                  "word": "TT",
-                  "delta_diff": 0.7714403148751978,
-                  "g2_contrast": 1403.972644100476,
-                  "p_adj": 0.005
-                },
-                {
-                  "mask": [
-                    0,
+                    1,
                     2
                   ],
-                  "word": "AA",
-                  "delta_diff": 0.6951378626072299,
-                  "g2_contrast": 1137.5378408806473,
+                  "word": "TTA",
+                  "delta_diff": -0.7869624048901749,
+                  "g2_contrast": 265.5687400515184,
                   "p_adj": 0.005
                 },
                 {
                   "mask": [
                     0,
-                    1
+                    1,
+                    2,
+                    3
                   ],
-                  "word": "CA",
-                  "delta_diff": -0.6297281793467019,
-                  "g2_contrast": 765.6923280903661,
+                  "word": "TATA",
+                  "delta_diff": 1.6035619442691056,
+                  "g2_contrast": 224.46426024947664,
                   "p_adj": 0.005
                 },
                 {
                   "mask": [
                     0,
+                    1,
                     2
                   ],
-                  "word": "CA",
-                  "delta_diff": -0.6156768582875122,
-                  "g2_contrast": 731.9468547464735,
+                  "word": "AGA",
+                  "delta_diff": -0.7676392286948313,
+                  "g2_contrast": 222.89863591136725,
                   "p_adj": 0.005
                 },
                 {
                   "mask": [
                     0,
+                    1,
+                    3
+                  ],
+                  "word": "TAA",
+                  "delta_diff": 0.5797584372647431,
+                  "g2_contrast": 150.48932564936086,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
                     2
                   ],
-                  "word": "TT",
-                  "delta_diff": 0.5208379757967115,
-                  "g2_contrast": 640.8570742807756,
+                  "word": "TGA",
+                  "delta_diff": 0.592272118884863,
+                  "g2_contrast": 142.3474070171933,
                   "p_adj": 0.005
                 },
                 {
                   "mask": [
                     0,
-                    1
+                    1,
+                    2,
+                    3
                   ],
-                  "word": "TG",
-                  "delta_diff": -0.524339326774915,
-                  "g2_contrast": 576.120506024864,
+                  "word": "TATT",
+                  "delta_diff": -1.3003699673504598,
+                  "g2_contrast": 141.7113393995055,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    2
+                  ],
+                  "word": "AAA",
+                  "delta_diff": 0.5499663264397284,
+                  "g2_contrast": 138.7363097743912,
+                  "p_adj": 0.005
+                },
+                {
+                  "mask": [
+                    0,
+                    1,
+                    3
+                  ],
+                  "word": "TAT",
+                  "delta_diff": -0.5650929462374765,
+                  "g2_contrast": 137.011878386322,
                   "p_adj": 0.005
                 }
               ],
@@ -1884,10 +1993,10 @@
                     1
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.518952905561194,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.5187884953010284,
                   "k_peeled": 3,
                   "top_phys_axis": "ID_pair",
                   "top_phys_share": 0.2822914090456246,
@@ -1899,10 +2008,10 @@
                     2
                   ],
                   "order": 2,
-                  "regime": "diffuse",
-                  "diffuse_subtype": "structured_low_rank",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.4792648448025005,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.47907451680902674,
                   "k_peeled": 3,
                   "top_phys_axis": "ID_pair",
                   "top_phys_share": 0.7250935248015726,
@@ -1914,10 +2023,10 @@
                     3
                   ],
                   "order": 2,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "degenerate_iupac",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.586670547599871,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.5856006861751996,
                   "k_peeled": 3,
                   "top_phys_axis": "SW_all",
                   "top_phys_share": 0.27001770842755446,
@@ -1929,10 +2038,10 @@
                     5
                   ],
                   "order": 2,
-                  "regime": "diffuse",
-                  "diffuse_subtype": "degenerate_iupac",
-                  "p_mask_adj": 0.005,
-                  "f1": 0.37977566051060524,
+                  "regime": "untested",
+                  "diffuse_subtype": "none",
+                  "p_mask_adj": null,
+                  "f1": 0.3788350522727341,
                   "k_peeled": 3,
                   "top_phys_axis": "RY_all",
                   "top_phys_share": 0.5555803981197744,
@@ -1977,8 +2086,8 @@
                     4
                   ],
                   "order": 3,
-                  "regime": "hybrid",
-                  "diffuse_subtype": "isotropic_cloud",
+                  "regime": "concentrated",
+                  "diffuse_subtype": "none",
                   "p_mask_adj": 0.005,
                   "f1": 0.5142942782261453,
                   "k_peeled": 2,
@@ -2040,11 +2149,12 @@
               ]
             },
             "streme": {
-              "status": "PASS",
-              "elapsed_sec": 3.7653990990002058,
+              "status": "COMPLETED",
+              "elapsed_sec": 7.5959395749996474,
               "has_holdout": true,
               "n_sig_test_p05": 5,
               "n_sig_test_e05": 5,
+              "n_sig_test_e05_rev": 5,
               "top_motifs": [
                 {
                   "id": "1-ACCCGGM",
@@ -2116,11 +2226,83 @@
                   "test_pos_count": 72,
                   "test_neg_count": 26
                 }
+              ],
+              "top_motifs_rev": [
+                {
+                  "id": "1-CWATWG",
+                  "consensus": "CWATWG",
+                  "seed": "CAATAG",
+                  "width": 6,
+                  "train_pvalue": 5.2e-112,
+                  "test_pvalue": 1.6e-13,
+                  "test_evalue": 7.8e-13,
+                  "has_holdout": true,
+                  "train_pos_count": 981,
+                  "train_neg_count": 406,
+                  "test_pos_count": 112,
+                  "test_neg_count": 49
+                },
+                {
+                  "id": "2-TACTR",
+                  "consensus": "TACTR",
+                  "seed": "TACTA",
+                  "width": 5,
+                  "train_pvalue": 1.9e-63,
+                  "test_pvalue": 1.5e-07,
+                  "test_evalue": 7.7e-07,
+                  "has_holdout": true,
+                  "train_pos_count": 895,
+                  "train_neg_count": 462,
+                  "test_pos_count": 99,
+                  "test_neg_count": 54
+                },
+                {
+                  "id": "3-TATGCATA",
+                  "consensus": "TATGCATA",
+                  "seed": "ATGCATAT",
+                  "width": 8,
+                  "train_pvalue": 6.9e-81,
+                  "test_pvalue": 2.5e-06,
+                  "test_evalue": 1.3e-05,
+                  "has_holdout": true,
+                  "train_pos_count": 822,
+                  "train_neg_count": 338,
+                  "test_pos_count": 86,
+                  "test_neg_count": 46
+                },
+                {
+                  "id": "4-ATGAG",
+                  "consensus": "ATGAG",
+                  "seed": "ATGAG",
+                  "width": 5,
+                  "train_pvalue": 1.3e-39,
+                  "test_pvalue": 8.4e-05,
+                  "test_evalue": 0.00042,
+                  "has_holdout": true,
+                  "train_pos_count": 486,
+                  "train_neg_count": 193,
+                  "test_pos_count": 48,
+                  "test_neg_count": 20
+                },
+                {
+                  "id": "5-CCTACA",
+                  "consensus": "CCTACA",
+                  "seed": "CCTACA",
+                  "width": 6,
+                  "train_pvalue": 1.2e-29,
+                  "test_pvalue": 0.0086,
+                  "test_evalue": 0.043,
+                  "has_holdout": true,
+                  "train_pos_count": 533,
+                  "train_neg_count": 267,
+                  "test_pos_count": 56,
+                  "test_neg_count": 36
+                }
               ]
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.550123289000112,
+              "elapsed_sec": 0.5774007059990254,
               "n_sig_p05": 5,
               "n_sig_p1e10": 5,
               "top_motifs": [
@@ -2174,15 +2356,16 @@
               "n_clusters_train": 821,
               "n_clusters_test": 822,
               "n_dedup_dropped": 306,
+              "frac_dedup_dropped": 0.102,
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 3.7238213180007733,
+              "elapsed_sec": 3.770916702997056,
               "status": "PASS"
             },
             "mi_lag_profile": {
               "status": "PASS",
-              "elapsed_sec": 0.0023384249998343876,
+              "elapsed_sec": 0.0023908799994387664,
               "lags": [
                 {
                   "d": 1,
@@ -2238,7 +2421,7 @@
             },
             "kmer_jsd": {
               "status": "PASS",
-              "elapsed_sec": 0.08904562699899543,
+              "elapsed_sec": 0.09079134399871691,
               "order": 4,
               "jsd_bits": 0.07249891479582023,
               "perm_p": 0.005,
@@ -2252,7 +2435,7 @@
       "task": "B5",
       "title": "Background genome scan & gapped Markov shadow (R'MES-style baseline)",
       "status": "PASS",
-      "elapsed_sec": 1.157217658999798,
+      "elapsed_sec": 1.4796240550022048,
       "unavailable_incumbents": [
         "R'MES",
         "RSAT dyad-analysis",
@@ -2270,10 +2453,10 @@
           "tools": {
             "damask_e3": {
               "status": "PASS",
-              "fwer": 0.05,
-              "k_fp": 1,
+              "fwer": 0.0,
+              "k_fp": 0,
               "n": 20,
-              "mean_elapsed_sec": 0.004309730650038546
+              "mean_elapsed_sec": 0.0070920625992584975
             },
             "damask_e2_oracle": {
               "status": "PASS",
@@ -2281,14 +2464,14 @@
               "fwer": 1.0,
               "k_fp": 20,
               "n": 20,
-              "mean_elapsed_sec": 0.027612207349829988
+              "mean_elapsed_sec": 0.03551893164985813
             },
             "rmes_style_mk2_analytical": {
               "status": "PASS",
               "fwer": 0.0,
               "k_fp": 0,
               "n": 20,
-              "mean_elapsed_sec": 0.0003246300999308005,
+              "mean_elapsed_sec": 0.0003358566498718574,
               "note": "Uses unadjusted plug-in binomial variance mu*(1-q) with in-sample M2 MLEs, which overestimates variance ~2.3x (median Var(z) \u2248 0.43) and is therefore conservative on S2 (no peeling; uncalibrated for block autocorrelation)."
             }
           }
@@ -2298,18 +2481,20 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.12248459399961575,
+            "elapsed_sec": 0.12308252900038497,
             "alias_detected": true,
-            "ctag_kind": "T2a_aliased",
-            "caag_kind": "T2a_aliased",
-            "ctag_z": null,
-            "caag_z": null,
-            "n_rejected_total": 89,
-            "ctag_hamming1_rejected_non_aliased": 4
+            "ctag_kind": "T2a_alias_group",
+            "caag_kind": "T2a_alias_group",
+            "ctag_z": -78.56427538656098,
+            "caag_z": -78.56427538656098,
+            "ccag_unpeeled_z": 68.4001207108165,
+            "n_rejected_total": 76,
+            "ctag_hamming1_rejected_non_aliased": 4,
+            "note": "DMK-D5: default-scan CTAG/CAAG advantage claim withdrawn; reported post-DMK-S1 honestly."
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0014567760008503683,
+            "elapsed_sec": 0.0014299059985205531,
             "n_tests": 136,
             "alias_masked": false,
             "ctag_z": -49.939097710161356,
@@ -2327,26 +2512,26 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.09303614500095136,
-            "n_rejected_total": 100,
+            "elapsed_sec": 0.13389269199979026,
+            "n_rejected_total": 119,
             "has_core_top10": true,
             "top10_enriched": [
               "CCGC",
+              "AACA",
+              "AATA",
+              "CGAC",
+              "CGCC",
               "CGAG",
               "GCGA",
-              "GTAA",
+              "GATA",
               "CTAA",
-              "CGCC",
-              "AAGT",
-              "TCCA",
-              "TAGA",
-              "GATA"
+              "AAGT"
             ],
-            "hamming1_non_core_rejected": 40
+            "hamming1_non_core_rejected": 52
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0008457690000795992,
+            "elapsed_sec": 0.0009766490002220962,
             "n_tests": 136,
             "n_rejected_total": 107,
             "has_core_top10": true,
@@ -2371,26 +2556,26 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.08157838700026332,
-            "n_rejected_total": 96,
+            "elapsed_sec": 0.14652125100110425,
+            "n_rejected_total": 88,
             "has_core_top10": true,
             "top10_enriched": [
               "CAGG",
-              "ATCC",
-              "CTGA",
               "CAAG",
-              "ACGG",
-              "AACC",
-              "GACA",
+              "CTGA",
+              "CTCA",
+              "ATCC",
               "ATCG",
+              "GACA",
+              "ACGG",
               "ACCT",
-              "CGCC"
+              "AACC"
             ],
-            "hamming1_non_core_rejected": 42
+            "hamming1_non_core_rejected": 41
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0008818099995551165,
+            "elapsed_sec": 0.0010239719995297492,
             "n_tests": 136,
             "n_rejected_total": 118,
             "has_core_top10": true,

@@ -38,15 +38,15 @@
     },
     "x1_four_label_accuracy": {
       "status": "PASS",
-      "correct": 102,
+      "correct": 94,
       "total": 105,
-      "accuracy": 0.9714285714285714,
+      "accuracy": 0.8952380952380953,
       "passed": true
     },
     "x1_pre_peel_subtype_accuracy": {
       "status": "PASS",
-      "correct": 43,
-      "total": 43,
+      "correct": 34,
+      "total": 34,
       "accuracy": 1.0,
       "passed": true
     },
@@ -63,21 +63,21 @@
   },
   "confusion_matrix": {
     "word": {
-      "focal": 14,
-      "hybrid": 1
+      "concentrated": 15
     },
     "two": {
-      "multi_motif": 15
+      "concentrated": 15
     },
     "mix": {
-      "hybrid": 15
+      "concentrated": 15
     },
     "SW": {
-      "diffuse": 15
+      "concentrated": 9,
+      "diffuse": 6
     },
     "WC": {
       "diffuse": 13,
-      "multi_motif": 2
+      "concentrated": 2
     },
     "iso": {
       "diffuse": 15
@@ -89,11 +89,11 @@
   "key_findings": [
     "S9 joint max-T: null=0/25, power=25/25",
     "P4-B1 focal recovery: gc_cmh=8/8, E4=8/8",
-    "X1 accuracy=0.971 (102/105), subtype=1.000 (43/43)",
+    "X1 accuracy=0.895 (94/105), subtype=1.000 (34/34)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 4.853508110999883,
+  "elapsed_sec": 4.287284629001078,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:43:37Z"
+  "timestamp_utc": "2026-12-23T11:55:15Z"
 }

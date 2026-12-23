@@ -4,25 +4,25 @@
   "seed": "100..2026",
   "checks": {
     "iid_r3_scan_background": {
-      "k": 20,
+      "k": 19,
       "n": 400,
-      "fwer": 0.05,
-      "wilson_ci95_low": 0.03259742983714725,
-      "wilson_ci95_high": 0.07596363506371961,
-      "cp_ci95_low": 0.030805241143265938,
-      "cp_ci95_high": 0.07616697275514255,
+      "fwer": 0.0475,
+      "wilson_ci95_low": 0.030617076962711872,
+      "wilson_ci95_high": 0.07299154940982647,
+      "cp_ci95_low": 0.028836930380423283,
+      "cp_ci95_high": 0.07318536540137065,
       "nominal": 0.05,
       "status": "PASS",
       "passed": true
     },
     "markov2_gapped_r3_e3": {
-      "k": 13,
+      "k": 9,
       "n": 400,
-      "fwer": 0.0325,
-      "wilson_ci95_low": 0.019089842378800445,
-      "wilson_ci95_high": 0.0548041528237668,
-      "cp_ci95_low": 0.017416146084212134,
-      "cp_ci95_high": 0.05493481675069276,
+      "fwer": 0.0225,
+      "wilson_ci95_low": 0.011881583530495031,
+      "wilson_ci95_high": 0.042202657558758135,
+      "cp_ci95_low": 0.010338850958683777,
+      "cp_ci95_high": 0.04228103003667281,
       "nominal": 0.05,
       "status": "PASS",
       "passed": true
@@ -40,13 +40,13 @@
       "passed": true
     },
     "unaligned_isochores_r3_gc_bj": {
-      "k": 4,
+      "k": 3,
       "n": 80,
-      "fwer": 0.05,
-      "wilson_ci95_low": 0.019613554535544267,
-      "wilson_ci95_high": 0.12162276204643012,
-      "cp_ci95_low": 0.013789393976461804,
-      "cp_ci95_high": 0.12309873644315295,
+      "fwer": 0.0375,
+      "wilson_ci95_low": 0.012834568919911409,
+      "wilson_ci95_high": 0.10454720090045116,
+      "cp_ci95_low": 0.0078011872657166945,
+      "cp_ci95_high": 0.1057019850165086,
       "nominal": 0.05,
       "status": "PASS",
       "passed": true
@@ -280,10 +280,10 @@
     "Total checks: 24, passed: 24/24",
     "gcrep oracle explore=119/120 vs default scan_background=7/120",
     "Beta(5,3) vs Beta(30,50) unstratified=78/100 vs stratified=6/100",
-    "Unaligned isochores r=2 descriptive=0/80, r=3 calibrated=4/80"
+    "Unaligned isochores r=2 descriptive=0/80, r=3 calibrated=3/80"
   ],
-  "elapsed_sec": 24.60796003800033,
+  "elapsed_sec": 26.422837680001976,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:44:21Z"
+  "timestamp_utc": "2026-12-23T11:55:41Z"
 }

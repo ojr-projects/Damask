@@ -116,8 +116,10 @@ def main() -> None:
     if SELEX_DIR.exists():
         cands = sorted(SELEX_DIR.rglob("*"))
         fg = [p for p in cands if p.is_file() and "MAX" in p.name.upper() and ("4" in p.name or "3" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
-        bg = [p for p in cands if p.is_file() and ("ZERO" in p.name.upper() or "0" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
+        # DMK-S10: match ZeroCycle explicitly (never match "0" inside "20NGCT" CTCF reads).
+        bg = [p for p in cands if p.is_file() and "ZEROCYCLE" in p.name.upper() and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
         if fg and bg:
+            assert "CTCF" not in bg[0].name.upper(), f"Refusing CTCF file as cycle-0 control: {bg[0]}"
             c_bg = io.load_corpus(bg[0], strand_mode="both")
             c_fg = io.load_corpus(fg[0], strand_mode="both")
             if c_bg.n_seqs > 4_000:

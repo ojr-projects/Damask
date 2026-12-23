@@ -6,8 +6,9 @@
     "ecoli_ctag_caag_alias": {
       "status": "PASS",
       "passed": true,
-      "caag_kind": "T2a_aliased",
-      "ctag_kind": "T2a_aliased"
+      "caag_kind": "T2a_alias_group",
+      "ctag_kind": "T2a_alias_group",
+      "ccag_unpeeled_z": 68.4001207108165
     },
     "ecoli_markov2_neg_ctrl": {
       "status": "PASS",
@@ -16,10 +17,10 @@
     },
     "ecoli_max_span12_bench": {
       "status": "PASS",
-      "elapsed_sec": 15.30932114999996,
+      "elapsed_sec": 28.660552573997848,
       "n_masks": 125,
       "n_words": 23080,
-      "n_rejected": 1731,
+      "n_rejected": 2216,
       "passed": true
     },
     "hinf_uss_enrichment": {
@@ -27,18 +28,18 @@
       "obs": 1545,
       "mk2_exp": 19,
       "fold": 81.3157894736842,
-      "scan_n_rejected": 100,
+      "scan_n_rejected": 119,
       "top10_enriched": [
         "CCGC",
+        "AACA",
+        "AATA",
+        "CGAC",
+        "CGCC",
         "CGAG",
         "GCGA",
-        "GTAA",
+        "GATA",
         "CTAA",
-        "CGCC",
-        "AAGT",
-        "TCCA",
-        "TAGA",
-        "GATA"
+        "AAGT"
       ],
       "scan_has_uss_core": true,
       "passed": true
@@ -48,47 +49,49 @@
       "obs": 1915,
       "mk2_exp": 6,
       "fold": 319.1666666666667,
-      "scan_n_rejected": 96,
+      "scan_n_rejected": 88,
       "top10_enriched": [
         "CAGG",
-        "ATCC",
-        "CTGA",
         "CAAG",
-        "ACGG",
-        "AACC",
-        "GACA",
+        "CTGA",
+        "CTCA",
+        "ATCC",
         "ATCG",
+        "GACA",
+        "ACGG",
         "ACCT",
-        "CGCC"
+        "AACC"
       ],
       "scan_has_dus_core": true,
       "passed": true
     },
     "max_selex_cacgtg": {
       "status": "PASS",
-      "n_rejected": 47,
+      "bg_file": "ZeroCycle_TAGCGA20NCG_0_0_ERR195858.fastq.gz",
+      "fg_file": "MAX_TGACCT20NGA_Y_3_ERR195307.fastq.gz",
+      "n_rejected": 49,
       "has_cacg_or_acgt": true,
       "top_hits": [
         "CACG",
-        "CGCG",
         "ACGT",
-        "CGTC",
+        "CGCG",
         "CGCA",
+        "CGTC",
         "CACC"
       ],
       "passed": true
     }
   },
   "key_findings": [
-    "E. coli CTAG/CAAG aliased=True",
+    "E. coli CTAG/CAAG alias group (T2a_alias_group)=True; CCAG unpeeled_z=+68.40",
     "E. coli pooled Markov-2 neg ctrl [(0,1,3),(0,1,2,3)] rejected=0",
-    "E. coli max_span=12 orders=(3,4) timed benchmark: 15.31 s, 125 masks, 1731 rejections",
-    "H. influenzae USS AAGTGCGGT: obs=1545, mk2=19, fold=81.3x, scan_rej=100, core_top10=True",
-    "N. meningitidis DUS GCCGTCTGAA: obs=1915, mk2=6, fold=319.2x, scan_rej=96, core_top10=True",
-    "MAX HT-SELEX r=4 contrast: 47 rejections (top: ['CACG', 'CGCG', 'ACGT', 'CGTC', 'CGCA', 'CACC'])"
+    "E. coli max_span=12 orders=(3,4) timed benchmark: 28.66 s, 125 masks, 2216 rejections",
+    "H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs=1545, mk2=19, ratio=81.3x, scan_rej=119, core_top10=True",
+    "N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs=1915, mk2=6, ratio=319.2x, scan_rej=88, core_top10=True",
+    "MAX HT-SELEX r=4 contrast (bg=ZeroCycle_TAGCGA20NCG_0_0_ERR195858.fastq.gz): 49 rejections (top: ['CACG', 'ACGT', 'CGCG', 'CGCA', 'CGTC', 'CACC'])"
   ],
-  "elapsed_sec": 18.001904142000058,
+  "elapsed_sec": 31.065228362000198,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-22T15:43:56Z"
+  "timestamp_utc": "2026-12-23T11:44:21Z"
 }

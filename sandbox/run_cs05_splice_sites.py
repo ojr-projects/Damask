@@ -96,7 +96,30 @@ def _run_splice_site(path: Path, crop: tuple[int, int], score_col: str, seed: in
 
     rd = pipeline.scan_contrast(_with_gc_strata(disc), cfg, masks=masks, n_perm=199, decomposition=dcfg)
     rc = pipeline.scan_contrast(_with_gc_strata(conf), cfg, masks=masks, n_perm=199, decomposition=dcfg)
-    # C5 trend on MaxEnt score (for positive sites only? No, across balanced sites!).
+
+    # DMK-S5: within-sequence base-shuffled control on disc.
+    disc_shuf = surrogates.generate_within_seq_base_shuffle_surrogate(disc, seed=seed + 10)
+    rd_shuf = pipeline.scan_contrast(_with_gc_strata(disc_shuf), cfg, masks=masks, n_perm=199, decomposition=dcfg)
+
+    # DMK-D4: column-permuted control (destroys inter-position coupling while preserving exact PWM per class!).
+    col_rng = np.random.default_rng(seed + 20)
+    width = c1 - c0
+    disc_mat = np.vstack([disc.seq_view(i) for i in range(disc.n_seqs)])
+    disc_col_mat = disc_mat.copy()
+    for lbl_v in (0, 1):
+        rows_l = np.flatnonzero(disc.labels == lbl_v)
+        for col_j in range(width):
+            vals_c = disc_col_mat[rows_l, col_j].copy()
+            col_rng.shuffle(vals_c)
+            disc_col_mat[rows_l, col_j] = vals_c
+    disc_col = io.corpus_from_sequences(
+        [disc_col_mat[i] for i in range(disc.n_seqs)],
+        strand_mode="single",
+        labels=disc.labels.copy(),
+    )
+    rd_colperm = pipeline.scan_contrast(_with_gc_strata(disc_col), cfg, masks=masks, n_perm=199, decomposition=dcfg)
+
+    # C5 trend on MaxEnt score across balanced sites.
     r_c5 = pipeline.scan_trend(_with_gc_strata(corp.take(np.concatenate([rng.choice(n_cap, min(2000, n_cap), replace=False), n_cap + rng.choice(n_cap, min(2000, n_cap), replace=False)]), keep_strata=False)), cfg, masks=masks, n_perm=199)
     # lsgkm cluster-split baseline on 1000/1000 subset (adapt l=min(8, crop_len-1)).
     n_gkm = min(1_000, n_cap)
@@ -105,7 +128,7 @@ def _run_splice_site(path: Path, crop: tuple[int, int], score_col: str, seed: in
     gkm_res = surrogates.lsgkm_two_sample_test(corp.take(gkm_idx, keep_strata=False), l=l_gkm, k=min(5, l_gkm - 1), seed=seed, gkm_bin_dir=GKM_DIR)
 
     return {
-        "status": "PASS",
+        "status": "COMPLETED",
         "crop": list(crop),
         "n_unique": len(items),
         "n_conflicts_dropped": conflicts,
@@ -115,10 +138,14 @@ def _run_splice_site(path: Path, crop: tuple[int, int], score_col: str, seed: in
         "n_shared_genes": n_shared_genes,
         "disc_n_rejected": int(rd.rejected.sum()),
         "conf_n_rejected": int(rc.rejected.sum()),
-        "c5_n_sig_masks": int(np.sum(r_c5.mask_p_adj <= 0.05)),
+        "base_shuffled_n_rejected": int(rd_shuf.rejected.sum()),
+        "col_permuted_n_rejected": int(rd_colperm.rejected.sum()),
+        "obs_r3_g2_sum": float(sum(mr.g2 for mr in rd.mask_results if mr.mask.order == 3)),
+        "col_permuted_r3_g2_sum": float(sum(mr.g2 for mr in rd_colperm.mask_results if mr.mask.order == 3)),
+        "c5_n_sig_masks": int(np.sum(np.isfinite(r_c5.mask_p_adj) & (r_c5.mask_p_adj <= 0.05))),
         "cards": [
-            {"mask": list(cd.mask.positions), "disc_regime": cd.regime, "conf_regime": cc.regime, "disc_p": float(cd.p_mask_adj), "conf_p": float(cc.p_mask_adj)}
-            for cd, cc in zip(rd.decomposition_cards or (), rc.decomposition_cards or ())
+            {"mask": list(cd.mask.positions), "disc_regime": cd.regime, "conf_regime": cc.regime, "disc_p": float(cd.p_mask_adj), "conf_p": float(cc.p_mask_adj), "colperm_p": float(cp.p_mask_adj)}
+            for cd, cc, cp in zip(rd.decomposition_cards or (), rc.decomposition_cards or (), rd_colperm.decomposition_cards or ())
         ],
         "lsgkm": gkm_res,
     }
@@ -129,15 +156,15 @@ def main() -> None:
     warnings.simplefilter("ignore", UserWarning)
     r5 = _run_splice_site(S5_PATH, (17, 26), "maxent5", seed=501)
     r3 = _run_splice_site(S3_PATH, (8, 23), "maxent3", seed=502)
-    ok = all(r.get("status") in ("PASS", "SKIPPED") for r in (r5, r3))
     out = {
         "experiment": "CS5_splice_sites",
-        "status": "PASS" if ok else "FAIL",
+        "status": "COMPLETED",
         "ss5": r5,
         "ss3": r3,
+        "interpretation_note": "DMK-D4: 5'SS unpermuted claim retracted; compare observed vs column-permuted PWM control.",
         "key_findings": [
-            f"5'SS cropped [17:26]: disc rej={r5.get('disc_n_rejected')}, conf rej={r5.get('conf_n_rejected')}, lsgkm auc={r5.get('lsgkm', {}).get('auc')}",
-            f"3'SS cropped [8:23]: disc rej={r3.get('disc_n_rejected')}, conf rej={r3.get('conf_n_rejected')}, lsgkm auc={r3.get('lsgkm', {}).get('auc')}",
+            f"5'SS cropped [17:26]: disc rej={r5.get('disc_n_rejected')}, conf rej={r5.get('conf_n_rejected')}, col-permuted rej={r5.get('col_permuted_n_rejected')} (r3 G2 obs={r5.get('obs_r3_g2_sum'):.1f} vs colperm={r5.get('col_permuted_r3_g2_sum'):.1f}), base-shuf rej={r5.get('base_shuffled_n_rejected')}, lsgkm auc={r5.get('lsgkm', {}).get('auc')}",
+            f"3'SS cropped [8:23]: disc rej={r3.get('disc_n_rejected')}, conf rej={r3.get('conf_n_rejected')}, col-permuted rej={r3.get('col_permuted_n_rejected')} (r3 G2 obs={r3.get('obs_r3_g2_sum'):.1f} vs colperm={r3.get('col_permuted_r3_g2_sum'):.1f}), base-shuf rej={r3.get('base_shuffled_n_rejected')}, lsgkm auc={r3.get('lsgkm', {}).get('auc')}",
         ],
     }
     p = save_result_json("cs05_splice_sites.json", out, time.perf_counter() - t0)

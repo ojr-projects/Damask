@@ -73,6 +73,20 @@ def main() -> None:
     res_disc = pipeline.scan_contrast(disc, cfg, masks=masks, n_perm=199, compute_rungs=True, decomposition=dcfg)
     res_conf = pipeline.scan_contrast(conf, cfg, masks=masks, n_perm=199, decomposition=dcfg)
 
+    # DMK-S5: within-sequence base-shuffled control on disc.
+    disc_shuf = surrogates.generate_within_seq_base_shuffle_surrogate(disc, seed=211)
+    res_disc_shuf = pipeline.scan_contrast(disc_shuf, cfg, masks=masks, n_perm=199, decomposition=dcfg)
+
+    # DMK-D11: quantify 1-base-neighbour family structure and run one-per-family check.
+    cl_all = surrogates._cluster_similar_sequences(c_dec, jaccard_threshold=0.20)
+    fam_reps = [cl[0] for cl in cl_all if len({int(c_dec.labels[i]) for i in cl}) == 1]
+    frac_in_multi = float(sum(len(cl) for cl in cl_all if len(cl) > 1)) / float(max(c_dec.n_seqs, 1))
+    fam_rej = -1
+    if len(fam_reps) >= 40:
+        c_fam = c_dec.take(fam_reps, keep_strata=False)
+        r_fam = pipeline.scan_contrast(c_fam, cfg, masks=masks, n_perm=199)
+        fam_rej = int(r_fam.rejected.sum())
+
     n_tr = min(8_000, len(u_seqs))
     tr_idx = rng.choice(len(u_seqs), size=n_tr, replace=False)
     c_tr = io.corpus_from_sequences([u_seqs[i] for i in tr_idx], strand_mode="single", covariates=u_expr[tr_idx])
@@ -90,6 +104,8 @@ def main() -> None:
             "disc_regime": cd.regime,
             "disc_subtype": cd.diffuse_subtype,
             "disc_p_mask_adj": float(cd.p_mask_adj),
+            "disc_eps_rms": float(cd.epsilon_rms),
+            "disc_f1": float(cd.f_peel_star_1),
             "disc_amari_kl": [float(x) for x in cd.amari_order_kl],
             "conf_regime": cc.regime,
             "conf_subtype": cc.diffuse_subtype,
@@ -107,19 +123,24 @@ def main() -> None:
 
     out = {
         "experiment": "CS2_vaishnav_mpra",
-        "status": "PASS",
+        "status": "COMPLETED",
         "n_unique": len(u_seqs),
         "n_decile_per_group": n_cap,
         "disc_n_rejected_words": int(res_disc.rejected.sum()),
         "conf_n_rejected_words": int(res_conf.rejected.sum()),
+        "disc_base_shuffled_n_rejected_words": int(res_disc_shuf.rejected.sum()),
+        "disc_base_shuffled_sig_masks": int(sum(1 for c in (res_disc_shuf.decomposition_cards or ()) if c.regime not in ("null", "untested"))),
+        "n_families_pure": len(fam_reps),
+        "frac_reads_in_multi_seq_families": frac_in_multi,
+        "one_per_family_n_rejected_words": fam_rej,
         "disc_rung_counts": {str(k): v for k, v in r_counts.items()},
-        "c5_n_sig_masks": int(np.sum(res_c5.mask_p_adj <= 0.05)),
+        "c5_n_sig_masks": int(np.sum(np.isfinite(res_c5.mask_p_adj) & (res_c5.mask_p_adj <= 0.05))),
         "lsgkm": gkm_res,
         "cards": cards_out,
         "key_findings": [
-            f"CS2 unique 80-bp promoters: {len(u_seqs)}; decile C1 disc rej={int(res_disc.rejected.sum())}, conf rej={int(res_conf.rejected.sum())}",
-            f"C5 continuous expression trend: {int(np.sum(res_c5.mask_p_adj <= 0.05))}/{len(res_c5.masks)} sig masks",
-            f"Confirmed regimes: {[(c['mask'], c['disc_regime'], c['conf_regime']) for c in cards_out if c['disc_regime']!='null' or c['conf_regime']!='null'][:8]}",
+            f"CS2 unique 80-bp promoters: {len(u_seqs)}; decile C1 (r>=3) disc rej={int(res_disc.rejected.sum())}, conf rej={int(res_conf.rejected.sum())}, base-shuffled ctrl rej={int(res_disc_shuf.rejected.sum())}",
+            f"CS2 family structure (DMK-D11): {100*frac_in_multi:.1f}% reads in multi-seq clusters; one-per-family (n={len(fam_reps)}) rej={fam_rej}",
+            f"C5 continuous expression trend (r>=3): {int(np.sum(np.isfinite(res_c5.mask_p_adj) & (res_c5.mask_p_adj <= 0.05)))}/{int(np.sum(np.isfinite(res_c5.mask_p_adj)))} testable masks",
             f"lsgkm (cluster-split): available={gkm_res.get('available')}, auc={gkm_res.get('auc')}, p={gkm_res.get('p_value')}",
         ],
     }

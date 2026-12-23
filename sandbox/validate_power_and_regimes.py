@@ -73,11 +73,11 @@ def main() -> None:
     for s in range(n_b1):
         p4 = synth.plant_word(base, m4, str_to_word_code("CTAG"), log_fold_lambda=1.2, seed=2510 + s)
         rgc = pipeline.run_background_scan(p4, ScanConfig(max_span=4, orders=(4,), explainer="E2", strand_mode="single"), masks=[m4], calibration_mode="gc_cmh", decomposition=dcfg)
-        k_b1_gc += int(rgc.decomposition_cards is not None and rgc.decomposition_cards[0].regime == "focal")
+        k_b1_gc += int(rgc.decomposition_cards is not None and rgc.decomposition_cards[0].regime == "concentrated")
 
         pg = synth.plant_word(base, Mask((0, 1, 3)), str_to_word_code("ACG"), log_fold_lambda=1.2, seed=2550 + s)
         re4 = pipeline.run_background_scan(pg, ScanConfig(max_span=4, orders=(3,), explainer="E4", strand_mode="single", e4_max_span=4), masks=[Mask((0, 1, 3))], calibration_mode="gc_cmh", decomposition=dcfg)
-        k_b1_e4 += int(re4.decomposition_cards is not None and re4.decomposition_cards[0].regime == "focal")
+        k_b1_e4 += int(re4.decomposition_cards is not None and re4.decomposition_cards[0].regime == "concentrated")
     ok_gc = bool(k_b1_gc >= 7)
     ok_e4 = bool(k_b1_e4 >= 7)
     checks["p4_b1_gc_cmh_focal"] = {"status": "PASS" if ok_gc else "FAIL", "k": k_b1_gc, "n": n_b1, "rate": k_b1_gc / n_b1, "passed": ok_gc}
@@ -94,7 +94,7 @@ def main() -> None:
     wc_m = np.full((4, 4), -0.25)
     wc_m[0, 3] = wc_m[3, 0] = wc_m[1, 2] = wc_m[2, 1] = 0.75
     wc4 = np.einsum("ad,bc->abcd", wc_m, wc_m)
-    truth_map = {"word": "focal", "two": "multi_motif", "mix": "hybrid", "SW": "diffuse", "WC": "diffuse", "iso": "diffuse", "null": "null"}
+    truth_map = {"word": "concentrated", "two": "concentrated", "mix": "concentrated", "SW": "diffuse", "WC": "diffuse", "iso": "diffuse", "null": "null"}
     sub_truth = {"SW": "degenerate_iupac", "WC": "structured_low_rank", "iso": "isotropic_cloud"}
     for kind in truth_map:
         confusion[kind] = {}

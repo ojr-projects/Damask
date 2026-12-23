@@ -88,6 +88,32 @@ def main() -> None:
     res_disc = pipeline.scan_contrast(disc, cfg, masks=masks, n_perm=199, decomposition=dcfg)
     res_conf = pipeline.scan_contrast(conf, cfg, masks=masks, n_perm=199, decomposition=dcfg)
 
+    # DMK-S5: within-sequence base-shuffled control on disc (preserves exact per-read composition).
+    disc_shuf = surrogates.generate_within_seq_base_shuffle_surrogate(disc, seed=111)
+    res_disc_shuf = pipeline.scan_contrast(disc_shuf, cfg, masks=masks, n_perm=199, decomposition=dcfg)
+
+    # DMK-D3: quantify upstream ATG (uATG) confounding honestly (retract RNA base-pairing claim).
+    lo_seqs = [u_seqs[i] for i in sel_lo]
+    hi_seqs = [u_seqs[i] for i in sel_hi]
+    uatg_lo_frac = float(np.mean(["ATG" in s for s in lo_seqs]))
+    uatg_hi_frac = float(np.mean(["ATG" in s for s in hi_seqs]))
+    no_uatg_lo = [s for s in lo_seqs if "ATG" not in s]
+    no_uatg_hi = [s for s in hi_seqs if "ATG" not in s]
+    n_no_uatg = min(len(no_uatg_lo), len(no_uatg_hi), 2_000)
+    uatg_filtered_rej = -1
+    uatg_filtered_d45_sig = 0
+    if n_no_uatg >= 40:
+        c_nouatg = io.corpus_from_sequences(
+            no_uatg_lo[:n_no_uatg] + no_uatg_hi[:n_no_uatg],
+            strand_mode="single",
+            labels=np.array([0] * n_no_uatg + [1] * n_no_uatg, dtype=np.int32),
+        )
+        r_nouatg = pipeline.scan_contrast(c_nouatg, cfg, masks=masks_r4, n_perm=199, decomposition=dcfg)
+        uatg_filtered_rej = int(r_nouatg.rejected.sum())
+        uatg_filtered_d45_sig = int(
+            sum(1 for cd in (r_nouatg.decomposition_cards or ()) if cd.mask in (Mask((0, 1, 4, 5)), Mask((0, 1, 5, 6))) and cd.regime not in ("null", "untested"))
+        )
+
     # C5 trend on continuous rl (stratified subsample for speed).
     n_tr = min(10_000, len(u_seqs))
     tr_idx = rng.choice(len(u_seqs), size=n_tr, replace=False)
@@ -113,6 +139,7 @@ def main() -> None:
             "disc_subtype": cd.diffuse_subtype,
             "disc_p_mask_adj": float(cd.p_mask_adj),
             "disc_f1": float(cd.f_peel_star_1),
+            "disc_eps_rms": float(cd.epsilon_rms),
             "disc_top_axis": cd.top_phys_axis,
             "disc_top_share": float(cd.top_phys_share),
             "disc_bf_flag": bool(cd.admissibility_flags.get("behrens_fisher_flag")),
@@ -123,7 +150,7 @@ def main() -> None:
             "conf_top_share": float(cc.top_phys_share),
         })
 
-    # Top confirmed words (r=2/r=4).
+    # Top confirmed words (r=4; r=2 is descriptive under DMK-S5).
     rej_d = np.flatnonzero(res_disc.rejected)
     top_words = []
     if rej_d.size > 0:
@@ -140,21 +167,29 @@ def main() -> None:
 
     out = {
         "experiment": "CS1_utr5_mpra",
-        "status": "PASS",
+        "status": "COMPLETED",
         "n_raw_filtered": len(seqs),
         "n_unique": len(u_seqs),
         "n_decile_per_group": n_cap,
         "disc_n_rejected_words": int(res_disc.rejected.sum()),
         "conf_n_rejected_words": int(res_conf.rejected.sum()),
-        "c5_n_sig_masks": int(np.sum(res_c5.mask_p_adj <= 0.05)),
+        "disc_base_shuffled_n_rejected_words": int(res_disc_shuf.rejected.sum()),
+        "disc_base_shuffled_sig_masks": int(sum(1 for c in (res_disc_shuf.decomposition_cards or ()) if c.regime not in ("null", "untested"))),
+        "uatg_prevalence_low": uatg_lo_frac,
+        "uatg_prevalence_high": uatg_hi_frac,
+        "uatg_filtered_n_per_group": n_no_uatg,
+        "uatg_filtered_r4_rejected_words": uatg_filtered_rej,
+        "uatg_filtered_d45_sig_masks": uatg_filtered_d45_sig,
+        "c5_n_sig_masks": int(np.sum(np.isfinite(res_c5.mask_p_adj) & (res_c5.mask_p_adj <= 0.05))),
         "c5_n_sig_words": int(sum(int(np.sum(np.nan_to_num(p, nan=1.0) <= 0.05)) for p in res_c5.word_p_adj)),
         "lsgkm": gkm_res,
         "cards": cards_out,
         "top_disc_words": top_words,
+        "interpretation_note": "DMK-D3: RNA base-pairing claim retracted. Signal reflects upstream AUG/uATG start codons in random 50-mers.",
         "key_findings": [
-            f"CS1 unique UTRs (total>=100, trim_3p=9): {len(u_seqs)}; decile C1 disc rej={int(res_disc.rejected.sum())}, conf rej={int(res_conf.rejected.sum())}",
-            f"Confirmed mask regimes: {[(c['mask'], c['disc_regime'], c['conf_regime'], c['conf_top_axis']) for c in cards_out if c['disc_regime']!='null' or c['conf_regime']!='null'][:8]}",
-            f"C5 continuous rl trend: {int(np.sum(res_c5.mask_p_adj <= 0.05))}/{len(res_c5.masks)} sig masks",
+            f"CS1 unique UTRs (total>=100, trim_3p=9): {len(u_seqs)}; decile C1 (r>=3) disc rej={int(res_disc.rejected.sum())}, conf rej={int(res_conf.rejected.sum())}, base-shuffled ctrl rej={int(res_disc_shuf.rejected.sum())}",
+            f"uATG prevalence: low MRL={100*uatg_lo_frac:.1f}% vs high MRL={100*uatg_hi_frac:.1f}%; uATG-filtered (n={n_no_uatg}/grp) r=4 rej={uatg_filtered_rej}, d=4,5 sig={uatg_filtered_d45_sig}/2 (RNA base-pairing claim retracted)",
+            f"C5 continuous rl trend (r>=3): {int(np.sum(np.isfinite(res_c5.mask_p_adj) & (res_c5.mask_p_adj <= 0.05)))}/{int(np.sum(np.isfinite(res_c5.mask_p_adj)))} testable masks",
             f"lsgkm (cluster-split): available={gkm_res.get('available')}, auc={gkm_res.get('auc')}, p={gkm_res.get('p_value')}",
         ],
     }
