@@ -101,6 +101,26 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 - [57] Sample, P. J. et al. (2019). Human 5′ UTR design and variant effect prediction from a massively parallel translation assay. *Nature Biotechnology* **37**(7), 803–809. https://doi.org/10.1038/s41587-019-0164-5 *(PW — **important for `M6`**: verify assay/library details relied upon in validation)*
 - [58] Vaishnav, E. D. et al. (2022). The evolution, evolvability and engineering of gene regulatory DNA. *Nature* **603**(7901), 455–463. https://doi.org/10.1038/s41586-022-04506-6 *(OA/Nature — verify exact subset/split details during `M6`)*
 
+### 2.6 Signature Comparison, Signature Transfer & Genomic Language Models *(added 23 December 2026 from a literature scout for [`SIGNATURE_TRANSFER_PLAN.md`](SIGNATURE_TRANSFER_PLAN.md) §8.1)*
+
+Most of these were checked at abstract or record level only. Titles and missing metadata are to be confirmed at `M6`. Karlin-style relative-abundance signatures are already listed as [2] and [4].
+
+- [59] Qi, J., Wang, B. & Hao, B.-L. (2004). *Journal of Molecular Evolution* **58**, 1–11. https://doi.org/10.1007/s00239-003-2493-7 *(CVTree: Markov-subtracted k-string composition vectors compared by cosine; **closest prior art to state signatures**; abstract only)*
+- [60] Reinert, G., Chew, D., Sun, F. & Waterman, M. S. (2009). *Journal of Computational Biology* **16**, 1615. https://pmc.ncbi.nlm.nih.gov/articles/PMC2818754 *(D2\*/D2S alignment-free statistics on Markov-centred counts; abstract only)*
+- [61] Wan, L. et al. (2010). Part II companion to [60]. https://pmc.ncbi.nlm.nih.gov/articles/PMC3146591 *(journal and pages to confirm; abstract only)*
+- [62] Teeling, H. et al. (2004). *BMC Bioinformatics* **5**, 163. https://doi.org/10.1186/1471-2105-5-163 *(TETRA: correlation of Markov-corrected tetranucleotide z-scores)*
+- [63] Ahlgren, N. A. et al. (2017). *Nucleic Acids Research* **45**, 39. https://doi.org/10.1093/nar/gkw1002 *(VirHostMatcher: d2\* signature matching across two corpora)*
+- [64] Ren, J. et al. (2018). *Annual Review of Biomedical Data Science* **1**, 93. https://arxiv.org/abs/1803.09727 *(review of alignment-free successors; abstract only)*
+- [65] Lamb, J. et al. (2006). *Science* **313**, 1929. https://doi.org/10.1126/science.1132939 *(Connectivity Map: frozen signature scored on independent profiles; abstract only)*
+- [66] Subramanian, A. et al. (2017). *Cell* **171**, 1437. https://doi.org/10.1016/j.cell.2017.10.049 *(Connectivity Map at scale; abstract only)*
+- [67] Rosenthal, R. et al. (2016). *Genome Biology* **17**, 31. https://doi.org/10.1186/s13059-016-0893-4 *(refitting fixed 96-context mutational signatures to new samples; abstract only)*
+- [68] de Boer, C. G. et al. (2020). *Nature Biotechnology* **38**, 56. https://doi.org/10.1038/s41587-019-0315-8 *(random-promoter models transferred to native promoters; abstract only)*
+- [69] Brixi, G. et al. (2026). Evo 2. *Nature*. https://doi.org/10.1038/s41586-026-10176-5 *(sparse autoencoder features mapped to biological concepts; abstract only)*
+- [70] Nair et al. (2026). *Proceedings of Machine Learning Research* **306**, 91683 (ICML 2026). https://proceedings.mlr.press/v306/nair26a.html *(sparse autoencoders on Evo 2; no k-mer or Markov baseline reported)*
+- [71] Civale, Bagdanov & Magi (2026). NeurIPS 2026 poster. https://neurips.cc/virtual/2026/poster/139816 *(splits language-model embeddings into a k-mer-predictable part and a residual; **closest prior art for the language-model baseline idea**; abstract only; no DOI or arXiv found)*
+- [72] Tsui & Aghazadeh (2024). https://arxiv.org/abs/2405.06645 *(Walsh/Fourier recovery of higher-order interactions from a protein language model; abstract only)*
+- [73] Dalla-Torre, H. et al. (2025). Nucleotide Transformer. *Nature Methods* **22**, 287. https://doi.org/10.1038/s41592-024-02523-z *(background only)*
+
 ---
 
 ## 3. Summary of Items Flagged for `M6` Check
@@ -120,4 +140,5 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 - `[49]` Meinshausen (2008) *Biometrika* (hierarchical FWER theorem, if cited formally).
 - `[5]` Kleffe & Borodovsky (1992) & `[6]` Prum et al. (1995) (exact Markov variance formulas, if used directly).
 - `[57]` Sample et al. (2019) *Nat Biotechnol* (if exact experimental protocol numbers are quoted in Methods/Results).
+- `[59]` Qi et al. (2004), `[60]`/`[61]` Reinert et al. (2009) & Wan et al. (2010), and `[71]` Civale et al. (2026): read in full before any signature novelty claim (`SIGNATURE_TRANSFER_PLAN.md` §8.1).
 - *(Standard canonical background citations such as `[4]`, `[24]`–`[28]`, `[34]`, `[43]`, `[48]` do not require O.J.R. PDF gathering under `GOVERNANCE.md` §4.)*

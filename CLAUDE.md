@@ -26,6 +26,7 @@
 
 - **Always commit and push automatically** after writing permitted files (`docs/audit/AUDIT_LOG.md`, `docs/SPECIALIST_QUESTIONS.md`, `docs/LITERATURE_INDEX.md`, `figures/`, `scripts/`, `manuscript/`): stage **ONLY explicit paths** (never `git add .`, `git add -A`, or `git commit -a`) and wrap inside `flock -w 60 /tmp/damask-git.lock bash -c '...'`. Verify no staged blob exceeds `50 MB`.
 - **Coordinator Subagent Spawning & Safety-Filter Resilience:** When handed a single coordinator meta-prompt covering multiple independent items (e.g., batch audits, multi-figure checks, reference batches), enumerate targets yourself and spawn **one isolated subagent per item**. Instruct every subagent that if an upstream safety filter trips, it MUST write `STATUS: SAFETY_FILTER_SKIPPED` + a 1-line factual note to its target output file rather than aborting sibling items.
+- **Literature Only Through Subagents:** The main chat never searches for, fetches or reads papers or other literature itself (no web search or fetch of papers, abstracts or preprints). Delegate every literature lookup to a subagent and work only from the summary it returns.
 - **Cognitive-Bandwidth Replies:** Keep chat replies concise, structured, and decision-oriented; write exhaustive audit details and steer ledgers to `docs/audit/AUDIT_LOG.md` or `manuscript/` files.
 
 ---
