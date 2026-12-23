@@ -16,6 +16,7 @@ from damask import (
     multiplicity,
     pipeline,
     priors,
+    regions,
     stats,
     surrogates,
     synth,
@@ -34,6 +35,7 @@ from damask.masks import (
     word_code_to_tuple,
 )
 from damask.pipeline import explore, scan_background, scan_contrast, scan_trend, scan_within_sequence
+from damask.regions import WindowRecord, WindowsResult, windows_from_annotation
 from damask.types import (
     ALPHABET_SIZE,
     BASE_A,
@@ -120,6 +122,8 @@ __all__ = [
     "PostPeelState",
     "RegimeLabel",
     "ScanConfig",
+    "WindowRecord",
+    "WindowsResult",
     "WordScanTable",
     "WordTestResult",
     "build_canonical_mask_map",
@@ -142,6 +146,7 @@ __all__ = [
     "palindromic_sym_df",
     "pipeline",
     "priors",
+    "regions",
     "scan_background",
     "scan_contrast",
     "scan_trend",
@@ -152,6 +157,7 @@ __all__ = [
     "synth",
     "tuple_to_word_code",
     "types",
+    "windows_from_annotation",
     "word_code_to_str",
     "word_code_to_tuple",
 ]

@@ -7,6 +7,7 @@ Subcommands:
   trend       Run a 1-df C5/C9 trend contrast against continuous covariates/rounds.
   within      Run a within-sequence C6 (position bins) or C7 (strand) contrast.
   surrogate   Generate local-block Markov, dinucleotide, or codon-shuffled FASTA.
+  windows     Build clean, matched contrast windows from a genome and annotation.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from typing import Any
 import numpy as np
 
 import damask
-from damask import io, pipeline, surrogates
+from damask import io, pipeline, regions, surrogates
 from damask.masks import word_code_to_str
 from damask.types import (
     ALPHABET_SIZE,
@@ -700,6 +701,43 @@ def _cmd_surrogate(args: argparse.Namespace) -> int:
     return 0
 
 
+_WINDOWS_KNOWN_LIMITS = """\
+Known limits:
+  - Prefer words of three letters or more (r >= 3). Two-letter (r = 2)
+    contrasts are confounded by base composition.
+  - GC and CpG matching does not match everything. A shuffled-base control
+    is still needed to rule out residual composition effects.
+  - Transposon copies are relatives of each other. Do not contrast repeat
+    families this way.
+"""
+
+
+def _cmd_windows(args: argparse.Namespace) -> int:
+    hold_out = [c.strip() for c in args.hold_out.split(",") if c.strip()] if args.hold_out else None
+    if args.per_gene > 1:
+        print(
+            f"damask windows notice: --per-gene {args.per_gene} > 1 keeps multiple windows "
+            "per gene, which are not independent and can inflate contrast false positives; "
+            "use --per-gene 1 for calibrated FWER.",
+            file=sys.stderr,
+        )
+    regions.windows_from_annotation(
+        args.genome,
+        args.annotation,
+        class_a=args.class_a,
+        class_b=args.class_b,
+        hold_out=hold_out,
+        window_len=args.window_len,
+        per_gene=args.per_gene,
+        keep_repeats=args.keep_repeats,
+        min_windows=args.min_windows,
+        word_order=args.word_order,
+        seed=args.seed,
+        out_dir=args.out_dir,
+    )
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Parser & entrypoint
 # ---------------------------------------------------------------------------
@@ -777,6 +815,75 @@ def build_parser() -> argparse.ArgumentParser:
     p_su.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling (default: upper).")
     p_su.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     p_su.set_defaults(handler=_cmd_surrogate)
+
+    p_win = sub.add_parser(
+        "windows",
+        help="Extract clean, GC/CpG-matched contrast windows from a genome FASTA and GFF3/GTF/BED annotation.",
+        description=(
+            "Stream a reference genome FASTA one chromosome at a time and cut clean, "
+            "non-overlapping, GC+CpG-matched windows for two annotation classes "
+            "(class A -> label 1, class B -> label 0)."
+        ),
+        epilog=_WINDOWS_KNOWN_LIMITS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_win.add_argument("genome", type=Path, help="Reference genome FASTA (.fa/.fna/.fasta, plain or .gz).")
+    p_win.add_argument("annotation", type=Path, help="Annotation file (GFF3, GTF, or BED, plain or .gz).")
+    p_win.add_argument(
+        "--a",
+        dest="class_a",
+        required=True,
+        help=(
+            "Class A (foreground, label 1): any GFF3/GTF feature type or BED name, "
+            "or a derived class (intron, first_intron, utr5, utr3, intergenic, upstream:N)."
+        ),
+    )
+    p_win.add_argument(
+        "--b",
+        dest="class_b",
+        required=True,
+        help=(
+            "Class B (background, label 0): any GFF3/GTF feature type or BED name, "
+            "or a derived class (intron, first_intron, utr5, utr3, intergenic, upstream:N)."
+        ),
+    )
+    p_win.add_argument(
+        "--hold-out",
+        default=None,
+        help="Comma-separated chromosome names to hold out into held_out.* (e.g. chr17,chr21).",
+    )
+    p_win.add_argument("--window-len", type=int, default=200, help="Fixed window length in nt (default: 200).")
+    p_win.add_argument(
+        "--per-gene",
+        type=int,
+        default=1,
+        help="Max windows per gene or intergenic gap per class (default: 1; >1 prints a warning).",
+    )
+    p_win.add_argument(
+        "--keep-repeats",
+        action="store_true",
+        help="Keep windows containing soft-masked lowercase repeat bases (default: drop them).",
+    )
+    p_win.add_argument(
+        "--min-windows",
+        type=int,
+        default=20,
+        help="Minimum matched windows required per class per split (default: 20).",
+    )
+    p_win.add_argument(
+        "--word-order",
+        type=int,
+        default=None,
+        help="Optional target word order r >= 2 to enforce enough windows for 4^r cells.",
+    )
+    p_win.add_argument("--seed", type=int, default=0, help="Deterministic RNG seed (default: 0).")
+    p_win.add_argument(
+        "--out-dir",
+        type=Path,
+        required=True,
+        help="Output directory for discovery.*, optional held_out.*, windows.tsv, and report.json.",
+    )
+    p_win.set_defaults(handler=_cmd_windows)
 
     return parser
 
