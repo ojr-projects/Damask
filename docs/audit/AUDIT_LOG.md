@@ -173,6 +173,26 @@ rc2 and rc3 were run on the same simulated sequences (100 x 2 kb, default `scan_
 
 ---
 
+## External Audit Pass 6 (`RC4_REVERIFICATION_OPUS56.md`, on `v0.1.0-rc4` / `15a9f1e`, code `afa2448`)
+
+Source report: [`RC4_REVERIFICATION_OPUS56.md`](RC4_REVERIFICATION_OPUS56.md) (23 December 2026; 3 Opus 5.6 auditors + coordinator re-tests, synthetic data only). Verdict: **`NOT CLEARED`** — two new `[BLOCKING]` fixes (`DMK-S21`, `DMK-S22`) plus seven wording/warning/provenance/test items (`DMK-S23`–`DMK-S28`, `DMK-D15`). All earlier blocking steers (`DMK-S3`, `DMK-S5`, `DMK-S6`, `DMK-S10`, `DMK-S17`, `DMK-S20`, `DMK-D13`, non-CMH `T2a` JK at `r=3`, null panel) were verified `RESOLVED`; `DMK-S1` remained `[WAIVED — O.J.R.]`.
+
+### `v0.1.0-rc5` Remediation of Pass 6 Items (`0ebea7c`, `85aa07f`, results `3eed1ff`, Pass 17 Neon: `PASS`)
+
+| ID | Severity | Resolution Commit(s) | Status & Evidence |
+|---|---|---|---|
+| `DMK-S21` | `[BLOCKING]` | `0ebea7c`, `85aa07f`, `3eed1ff` | `FIXED` (raised `_LEVERAGE_GUARD` `1e-10 → 1e-3` in `calibration.py` & `stats.py` + `lev_s > _LEVERAGE_GUARD` in CMH `stratified_cmh_core`; fail-closed `NaN` mask/word/alias stats + mask-naming `UserWarning` on non-converged IPF across initial fit, `max_ev <= 0.0`, alias peel, single-word peel, post-peel `T2a` upgrade, CMH peel incl. `alias_group_z`/`p`, and `rao_scott_scale_t1` / `pipeline.py` guards; 4×1,000 repeat-only tandem runs: **`0/1000` bad `obs ≈ exp` rejections** in all 4 cells; planted power `TAG(4)` `80/100`, `TAG(6)` `100/100`, `ACGT(4)` `100/100`, `ACGT(6)` `100/100`; real-data untested delta **`+0 masks, +0 words, +0 non-converged`**) |
+| `DMK-S22` | `[BLOCKING]` | `0ebea7c`, `85aa07f` | `FIXED` (`C6`/`C7` exclude `r=2` by default with `NaN` + warning and `allow_r2_inference` / `--allow-r2` opt-in across direct API, `pipeline.scan_within_sequence`, and CLI `damask within`; `r >= 3` bit-for-bit unchanged; fixed `within_sequence_strand_c7` & `within_sequence_bins_c6` docstrings, `README.md` Quick Start `--orders 3,4`, and `C6`/`C7` bullet) |
+| `DMK-S23` | `[WORDING]` | `0ebea7c` | `FIXED` (collinear alias pairs share `max` instead of `min` finite p-value across `calibration.py`, `stats.py`, and `pipeline.py`; `README.md` updated) |
+| `DMK-S24` | `[WORDING]` | `0ebea7c` | `FIXED` (docs only: `scan_trend` docstring & `README.md` disclose CpG leak scaling `729/1000` masks & `914/1000` words at `1,000 × 500 nt`, `8/100` moderate, `r=4` no leak, compare against many shuffles, ~10% skewed covariate; no statistic change) |
+| `DMK-S25` | `[WORDING]` | `0ebea7c` | `FIXED` (`contrasts.py` emits `DMK-S25` `UserWarning` when `u_eff < 4.0` or `max_share > 0.50` in `C6`/`C7`, with `124/1000–222/1000` repeat-inflation note) |
+| `DMK-S26` | `[WORDING]` | `0ebea7c` | `FIXED` (`calibration.py` emits `DMK-S26` `UserWarning` with dropped sparse GC strata count and retained window share `%`; `README.md` notes `<4 kb` `r=4` up to ~16%) |
+| `DMK-S27` | `[WORDING]` | `0ebea7c` | `FIXED` (docs only: `README.md` notes both-strand `E2` symmetry requirement, `r=4` tandem repeat inflation `83, 89, 103/1000`, and `C1` `r=4` purine-skew inflation `236/600`; no statistic change) |
+| `DMK-D15` | `[PROVENANCE]` | `0ebea7c`, `3eed1ff` | `FIXED` (`val_common.current_kernel_sha256()` stamped as `kernel_sha256` across all 10 JSONs: `8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0`; MAX cycle disclosed in `validate_real_data` = cycle `3`, `cs04` = cycle `3`, `bench_incumbents` = cycle `4`; all 10 JSONs strict RFC-8259, `git_commit="85aa07f"`, `git_dirty=false`) |
+| `DMK-S28` | `[TESTS]` | `0ebea7c`, `85aa07f` | `FIXED` (`tests/test_audit_rc5.py`, 10/10 passing, covers `DMK-S21` initial & peel-step non-convergence + Rao–Scott guard + CMH `alias_group_z/p` + tandem repeat check, `DMK-S22`, `DMK-S23`, `DMK-S25`, `DMK-S26`, `DMK-D15`, peeled 2-vs-2 own-p, `block_jackknife`, `explore()`, and `joint_fwer_split`; full suite **`439 passed, 42 warnings`** at `OMP=4` & `OMP=1`) |
+
+---
+
 ## Interim Audit Pass 0 Disposition (`P3-*`, Pre-Phase-4)
 
 > **Advisory notice:** The IDs below (`P3-C1..C4`, `P3-M1..M7`, `P3-W1..W17`) come from [`PHASE3_INTERIM_AUDIT.md`](PHASE3_INTERIM_AUDIT.md) (`79ab1da`, auditing `906443a`). Formal promotion to `[DMK-S#]`/`[DMK-D#]` or `[WAIVED — O.J.R.]` remains O.J.R.'s decision. Remediation was independently verified in Fresh-Context Review **Pass 5** (`Gemini Carbon (High)`, see [`../REVIEW_LOG.md`](../REVIEW_LOG.md)).
