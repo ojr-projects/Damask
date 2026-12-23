@@ -70,3 +70,7 @@ Executed prior to freezing `src/damask/signature.py` (`min_cell_count` sweep on 
 | `case6_multi_signature_fwer_M10` | 2000 | Holm `67/2000` (`0.0335 [0.0261, 0.0424]`) | — | Best unadj: `640/2000` (`0.3200 [0.2996, 0.3409]`) | **PASS** |
 | `case7_sparse_support_vs_pseudocount` | 2000 | `untested=2000/2000 (100%)` | — | `+0.5` pseudocount: `831/2000` (`0.4155 [0.3938, 0.4375]`) | **PASS** |
 | `case8_large_target_unrelated_source_decoys` | 1 | `p_adj=3.388e-29`, `align=0.8958`, `supported=False` | — | `unrelated_rank_p=0.6667 (N=20)`, `permuted_rank_p=0.0476` | **PASS** |
+
+### Run #4 — `43a9345`, `seed_base=600000`, `n_rep=2000` (**`status=PASS`**, `99.0 s`, post-Pass-16 verification)
+- Applied fresh-context Pass 16 fixes in `43a9345` (`unrelated_decoys` coordinate validation, symmetric `V_r^+` subspace for `random_directions` on palindromic `both`-strand targets, `(1 - w_g)` block-score scaling in `_target_omnibus_wb`, strict RFC-8259 `load_signature`, fast decoy ranking path, fail-fast validation).
+- Re-ran the exact panel once at `43a9345` (`git_commit="43a9345"`, `git_dirty=false`, `elapsed_sec=99.0 s`): **bit-identical `PASS` across every setting** above.

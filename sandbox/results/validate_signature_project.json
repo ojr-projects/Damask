@@ -6,12 +6,12 @@
   "min_cell_count": 15,
   "max_unit_share": 0.35,
   "min_cell_count_rationale": "Chosen from dev sweep over {5,10,15,20} on skewed lower-order tables (see SIGNATURE_VALIDATION_LOG.md).",
-  "elapsed_sec": 97.4591428729982,
+  "elapsed_sec": 99.00190467200446,
   "omp_num_threads": "1",
-  "git_commit": "34ff917",
+  "git_commit": "43a9345",
   "git_dirty": false,
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T17:30:32Z",
+  "timestamp_utc": "2026-12-23T17:40:54Z",
   "null_settings": [
     {
       "name": "case1_r3_lower_order_shift_only_vs_raw",
@@ -108,11 +108,11 @@
         0.954126233506067
       ],
       "passed": true,
-      "flawed_omni_rej": 1990,
-      "flawed_omni_rate": 0.995,
+      "flawed_omni_rej": 1995,
+      "flawed_omni_rate": 0.9975,
       "flawed_omni_cp95": [
-        0.9908241049299802,
-        0.9975997802443343
+        0.9941755546654815,
+        0.9991877740248061
       ],
       "flawed_failed_clearly": true
     },
