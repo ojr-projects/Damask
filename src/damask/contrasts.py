@@ -1945,6 +1945,59 @@ class TrendContrastResult:
     mask_max_null: np.ndarray
 
 
+def _seq_hypergeom_shuffle_expectations(
+    corpus: Corpus,
+    mask: Mask,
+    seq_indices: np.ndarray,
+    seq_windows: np.ndarray,
+) -> np.ndarray:
+    """Exact analytic expected word counts per sequence under uniform base permutation (DMK-S5).
+
+    In ``strand_mode='both'``, evaluates forward and reverse-complement strand
+    expectations separately (``n_loci * (prob(N_fwd) + prob(N_rc))``) rather than
+    pooling base counts across strands.
+    """
+    r = mask.order
+    n_words = ALPHABET_SIZE ** r
+    n_s = int(seq_indices.size)
+    out = np.zeros((n_words, n_s), dtype=np.float64)
+    if n_s == 0:
+        return out
+    codes = np.arange(n_words, dtype=np.intp)
+    digits = np.empty((n_words, r), dtype=np.intp)
+    for j in range(r):
+        digits[:, j] = (codes >> (2 * (r - 1 - j))) & 3
+
+    def _prob_for_counts(bc: np.ndarray) -> np.ndarray:
+        n_tot = float(bc.sum())
+        if n_tot < float(r):
+            return np.zeros(n_words, dtype=np.float64)
+        used = np.zeros((n_words, ALPHABET_SIZE), dtype=np.float64)
+        prob = np.ones(n_words, dtype=np.float64)
+        for j in range(r):
+            d = digits[:, j]
+            avail = np.maximum(0.0, bc[d] - used[codes, d])
+            prob *= avail / (n_tot - float(j))
+            used[codes, d] += 1.0
+        return prob
+
+    is_both = corpus.strand_mode == "both"
+    for jj, si in enumerate(seq_indices.tolist()):
+        nw = float(seq_windows[si])
+        if nw <= 0.0:
+            continue
+        sv = corpus.seq_view(si)
+        valid = sv[sv < ALPHABET_SIZE]
+        if valid.size < r:
+            continue
+        bc_fwd = np.bincount(valid, minlength=ALPHABET_SIZE).astype(np.float64)
+        if is_both:
+            out[:, jj] = (0.5 * nw) * (_prob_for_counts(bc_fwd) + _prob_for_counts(bc_fwd[::-1]))
+        else:
+            out[:, jj] = nw * _prob_for_counts(bc_fwd)
+    return out
+
+
 def permutation_trend_c5(
     corpus: Corpus,
     masks: Sequence[Mask],
@@ -1965,9 +2018,10 @@ def permutation_trend_c5(
 
     - Handles continuous per-sequence covariates (``C5``) and ordered rounds
       (``C9``, pass round numbers as ``y``).
-    - Projects each sequence's counts through each stratum's exact null-space
-      Fisher operator ``G_s = h_s^T B_+^T W_+^{-1}`` onto canonical basis ``B_0``
-      and centres once per stratum.
+    - Projects each sequence's counts (minus exact analytic within-sequence
+      base-shuffle expectation; ``DMK-S5``) through each stratum's exact
+      null-space Fisher operator ``G_s = h_s^T B_+^T W_+^{-1}`` onto canonical
+      basis ``B_0`` and centres once per stratum.
     - Word max-T uses HC0 sandwich studentisation
       ``|r_seq @ y| / sqrt((r_seq**2) @ (y**2))``; mask max-T uses studentised
       ``Q / tr(V) = ||z_seq @ y||^2 / (||z_seq||^2 @ y**2)``.
@@ -2106,6 +2160,7 @@ def permutation_trend_c5(
                 o1 = int(so[si + 1])
                 if o1 > o0:
                     c_blk[:, jj] = np.bincount(wc[o0:o1], minlength=n_words)
+            e_blk = _seq_hypergeom_shuffle_expectations(corpus, mask, idx, sl)
             n_s = c_blk.sum(axis=1)
             m_s = ipf_mod.ipf(
                 n_s.reshape((ALPHABET_SIZE,) * r),
@@ -2130,7 +2185,7 @@ def permutation_trend_c5(
             b_a = b0[act]
             h_s = la.cho_solve((f_s.chol_inv_fisher, True), f_s.eff_basis.T @ b_a, check_finite=False)
             g_act = h_s.T @ (f_s.eff_basis.T * (1.0 / np.maximum(exp_a, 1e-300))[None, :])
-            u_s = g_act @ c_blk[act, :]
+            u_s = g_act @ (c_blk[act, :] - e_blk[act, :])
             u_tot = u_s.sum(axis=1)
             z_seq[:, idx] = u_s - np.outer(u_tot, ws / wsum)
 
@@ -2232,6 +2287,7 @@ def _within_sequence_rademacher_core(
     max_iter: int = 2000,
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
+    alpha: float = 0.05,
 ) -> WithinSequenceResult:
     """Exact Rung-3 influence-score studentized Rademacher wild bootstrap core."""
     if isinstance(n_boot, bool) or not isinstance(n_boot, (int, np.integer)) or int(n_boot) < 1:
@@ -2258,6 +2314,18 @@ def _within_sequence_rademacher_core(
     n_units = int(bin_counts_by_mask[0].shape[0])
     if n_units < 2:
         raise ValueError(f"Within-sequence test requires >= 2 sequence/block units, got {n_units}")
+    # DMK-S6: n_units units yield at most 2^(n_units - 1) distinct sign-flip magnitudes.
+    min_p_discrete = 2.0 ** (-(n_units - 1))
+    insufficient_units = min_p_discrete > float(alpha)
+    if insufficient_units:
+        import warnings
+        warnings.warn(
+            f"Within-sequence {mode} has only n_units={n_units} sequence/block units "
+            f"(minimum honest Rademacher p={min_p_discrete:.4g} > alpha={float(alpha):.4g}); "
+            "returning NaN p-values (DMK-S6).",
+            UserWarning,
+            stacklevel=3,
+        )
     rng = np.random.default_rng(seed)
     signs = rng.choice(np.array([-1.0, 1.0], dtype=np.float64), size=(n_units, n_boot_i))
     y_raw = np.asarray(bin_scores, dtype=np.float64).ravel()
@@ -2365,7 +2433,11 @@ def _within_sequence_rademacher_core(
         t_obs_m = q_obs / tr_raw
         u_star = z_seq @ signs
         t_star_m = np.sum(u_star * u_star, axis=0) / tr_raw
-        mask_p_marg[m_i] = (1.0 + float(np.count_nonzero(t_star_m >= t_obs_m))) / float(1 + n_boot_i)
+        mask_p_marg[m_i] = (
+            float("nan")
+            if insufficient_units
+            else (1.0 + float(np.count_nonzero(t_star_m >= t_obs_m * (1.0 - 1e-9) - 1e-12))) / float(1 + n_boot_i)
+        )
         all_t = np.concatenate([[t_obs_m], t_star_m])
         sd_t = max(float(np.std(all_t)), 1e-12)
         z_all_m = (all_t - float(np.mean(all_t))) / sd_t
@@ -2376,16 +2448,22 @@ def _within_sequence_rademacher_core(
     sorted_w = np.sort(word_max_null)
     word_p_l: list[np.ndarray] = []
     for w_obs in word_obs_l:
+        if insufficient_units:
+            word_p_l.append(np.full(w_obs.shape, np.nan, dtype=np.float64))
+            continue
         is_nan = np.isnan(w_obs)
         safe = np.where(is_nan, 0.0, np.abs(w_obs))
-        ge = n_boot_i - np.searchsorted(sorted_w, safe, side="left")
+        thresh_w = safe * (1.0 - 1e-9) - 1e-12
+        ge = n_boot_i - np.searchsorted(sorted_w, thresh_w, side="left")
         word_p_l.append(np.where(is_nan, np.nan, (ge + 1.0) / float(n_boot_i + 1)))
 
     mask_p_adj = np.full(n_masks, np.nan, dtype=np.float64)
-    valid_m = ~mask_excl & np.isfinite(mask_z_obs)
+    valid_m = (not insufficient_units) & (~mask_excl) & np.isfinite(mask_z_obs)
     if np.any(valid_m):
         sorted_m = np.sort(mask_max_null)
-        ge_m = n_boot_i - np.searchsorted(sorted_m, mask_z_obs[valid_m], side="left")
+        z_v = mask_z_obs[valid_m]
+        thresh_m = z_v - 1e-9 * np.maximum(1.0, np.abs(z_v))
+        ge_m = n_boot_i - np.searchsorted(sorted_m, thresh_m, side="left")
         mask_p_adj[valid_m] = (ge_m + 1.0) / float(n_boot_i + 1)
 
     return WithinSequenceResult(
@@ -2416,6 +2494,7 @@ def within_sequence_strand_c7(
     max_iter: int = 2000,
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
+    alpha: float = 0.05,
 ) -> WithinSequenceResult:
     """Within-sequence forward vs reverse-complement strand contrast (``C7``).
 
@@ -2476,6 +2555,7 @@ def within_sequence_strand_c7(
         max_iter=max_iter,
         use_cpp=use_cpp,
         min_expected_cell=min_expected_cell,
+        alpha=alpha,
     )
 
 
@@ -2491,6 +2571,7 @@ def within_sequence_bins_c6(
     max_iter: int = 2000,
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
+    alpha: float = 0.05,
 ) -> WithinSequenceResult:
     """Within-sequence ordered position-bin trend contrast (``C6``).
 
@@ -2559,6 +2640,7 @@ def within_sequence_bins_c6(
         max_iter=max_iter,
         use_cpp=use_cpp,
         min_expected_cell=min_expected_cell,
+        alpha=alpha,
     )
 
 

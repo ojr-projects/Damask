@@ -6,6 +6,7 @@ import json
 import math
 import os
 import platform
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,20 @@ from typing import Any
 from scipy import stats as sp_stats
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
+
+
+def current_git_commit() -> str:
+    """Return short HEAD SHA for provenance logging in result JSONs (DMK-D13)."""
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
 
 
 def wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
@@ -75,6 +90,7 @@ def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> 
     out = dict(payload)
     out.setdefault("elapsed_sec", float(elapsed_sec))
     out.setdefault("omp_num_threads", os.environ.get("OMP_NUM_THREADS", "unset"))
+    out.setdefault("git_commit", current_git_commit())
     out.setdefault("platform", platform.platform())
     out.setdefault("timestamp_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     path = RESULTS_DIR / name

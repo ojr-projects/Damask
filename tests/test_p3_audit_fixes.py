@@ -112,7 +112,10 @@ def test_p3_w6_joint_delta_reestimation_dual_dh1() -> None:
     assert scan_same.test_kind[s2] == "T2a_alias_group"
     assert scan_same.alias_group is not None and scan_same.alias_group[s1] >= 0
     assert scan_same.alias_group[s1] == scan_same.alias_group[s2]
-    assert np.isfinite(scan_same.p_value[s1]) and scan_same.p_value[s1] == scan_same.p_value[s2]
+    assert np.isfinite(scan_same.p_value[s1]) and np.isfinite(scan_same.p_value[s2])
+    assert scan_same.alias_group_p is not None and scan_same.alias_group_z is not None
+    assert np.isfinite(scan_same.alias_group_p[s1]) and scan_same.alias_group_p[s1] == scan_same.alias_group_p[s2]
+    assert np.isfinite(scan_same.alias_group_z[s1]) and scan_same.alias_group_z[s1] == scan_same.alias_group_z[s2]
 
 
 def test_p3_m1_gc_cmh_chunks_long_mixed_contigs_automatically() -> None:

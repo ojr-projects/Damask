@@ -204,6 +204,8 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
                 alias_group=np.full(len(t0), -1, dtype=np.int32),
                 unpeeled_delta_hat=t0.unpeeled_delta_hat,
                 unpeeled_z_score=t0.unpeeled_z_score,
+                alias_group_z=t0.alias_group_z,
+                alias_group_p=t0.alias_group_p,
             )
         return t0
     alias_parts: list[np.ndarray] = []
@@ -248,6 +250,36 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         if has_unp_z
         else None
     )
+    has_ag_z = any(t.alias_group_z is not None for t in tables)
+    has_ag_p = any(t.alias_group_p is not None for t in tables)
+    ag_z = (
+        np.concatenate(
+            [
+                (
+                    np.asarray(t.alias_group_z, dtype=np.float64)
+                    if t.alias_group_z is not None
+                    else np.full(len(t), np.nan, dtype=np.float64)
+                )
+                for t in tables
+            ]
+        )
+        if has_ag_z
+        else None
+    )
+    ag_p = (
+        np.concatenate(
+            [
+                (
+                    np.asarray(t.alias_group_p, dtype=np.float64)
+                    if t.alias_group_p is not None
+                    else np.full(len(t), np.nan, dtype=np.float64)
+                )
+                for t in tables
+            ]
+        )
+        if has_ag_p
+        else None
+    )
     return WordScanTable(
         mask_idx=np.concatenate([t.mask_idx for t in tables]),
         order=np.concatenate([t.order for t in tables]),
@@ -270,6 +302,8 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         alias_group=np.concatenate(alias_parts),
         unpeeled_delta_hat=unp_d,
         unpeeled_z_score=unp_z,
+        alias_group_z=ag_z,
+        alias_group_p=ag_p,
     )
 
 
@@ -985,8 +1019,14 @@ def run_background_scan(
                 m_res = calibration.rao_scott_scale_t1(
                     m_res, tbl, block_tbl, fisher0, max_boot=decomp_max_boot
                 )
-            if calibration_mode == "block_jackknife" and (block_tbl is None or block_tbl.n_blocks < 4):
-                # DMK-S3: fail closed on insufficient blocks for non-CMH block jackknife too.
+            b_eff_nc = 0.0
+            if block_tbl is not None and block_tbl.n_blocks > 0:
+                _bw = block_tbl.block_windows.astype(np.float64)
+                _bt = float(_bw.sum())
+                _bsq = float(np.sum(_bw * _bw))
+                b_eff_nc = (_bt * _bt) / _bsq if _bsq > 0.0 else 0.0
+            if calibration_mode == "block_jackknife" and (block_tbl is None or block_tbl.n_blocks < 4 or b_eff_nc < 4.0):
+                # DMK-S3: fail closed on insufficient effective blocks for non-CMH block jackknife too.
                 mask_insufficient_blocks = True
                 any_insufficient_blocks = True
                 w_tbl.p_value[:] = np.nan
@@ -1271,6 +1311,13 @@ def run_background_scan(
         alpha=alpha_word,
         tarone_exact=tarone_exact,
     )
+    # DMK-S1 (3.1) & DMK-S17: propagate rejection status across balanced 2-vs-2
+    # alias groups without mutating per-word z_score, p_value, or p_adj.
+    if words.alias_group is not None and len(words) > 0:
+        is_grp_2v2 = np.isin(words.test_kind, ("T2b_alias_group", "T2a_alias_group")) & (words.alias_group >= 0)
+        if np.any(is_grp_2v2 & rejected):
+            rej_gids = np.unique(words.alias_group[is_grp_2v2 & rejected])
+            rejected = rejected | (is_grp_2v2 & np.isin(words.alias_group, rej_gids))
     bh_q_bg, _, _ = (
         multiplicity.bh_adjust(words.p_value, alpha=a)
         if len(words) > 0
@@ -1929,6 +1976,7 @@ def scan_within_sequence(
     bin_scores: Sequence[float] | np.ndarray | None = None,
     n_boot: int = 500,
     min_expected_cell: float | None = None,
+    alpha: float = 0.05,
 ) -> contrasts.WithinSequenceResult:
     """Calibrated within-sequence contrast scan for position bins (``C6``) or strand (``C7``).
 
@@ -1956,6 +2004,7 @@ def scan_within_sequence(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
             min_expected_cell=me,
+            alpha=alpha,
         )
     if mode == "C6_bins":
         return contrasts.within_sequence_bins_c6(
@@ -1968,6 +2017,7 @@ def scan_within_sequence(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
             min_expected_cell=me,
+            alpha=alpha,
         )
     raise ValueError(f"mode must be 'C6_bins' or 'C7_strand', got {mode!r}")
 

@@ -472,6 +472,9 @@ def _cmd_contrast(args: argparse.Namespace) -> int:
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     c_dict = res.contrasts.to_dict()
+    if "rung3_p" in c_dict:
+        # DMK-S19: label uncalibrated asymptotic diagnostic explicitly in CLI outputs.
+        c_dict = {("rung3_p_nominal" if k == "rung3_p" else k): v for k, v in c_dict.items()}
     c_cols: dict[str, Any] = {
         "mask": np.array([",".join(str(p) for p in res.masks[int(i)].positions) for i in c_dict["mask_idx"]], dtype=object),
         "word": _decode_words(c_dict["word_code"], c_dict["order"]),
@@ -615,6 +618,7 @@ def _cmd_within(args: argparse.Namespace) -> int:
         mode=args.mode,
         n_bins=args.n_bins,
         n_boot=args.n_boot,
+        alpha=args.alpha,
     )
 
     out_dir: Path = args.out_dir

@@ -535,6 +535,8 @@ class WordScanTable:
     suppressed_diffuse_mask: np.ndarray | None = None  # bool (DC-F4 diffuse-mask word suppression)
     unpeeled_delta_hat: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive delta_hat)
     unpeeled_z_score: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive z/t score)
+    alias_group_z: np.ndarray | None = None  # float64 (signed 2-vs-2 / alias group z; separate from own z_score)
+    alias_group_p: np.ndarray | None = None  # float64 (2-vs-2 / alias group p; separate from own p_value)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
@@ -569,6 +571,10 @@ class WordScanTable:
             d["unpeeled_delta_hat"] = self.unpeeled_delta_hat
         if self.unpeeled_z_score is not None:
             d["unpeeled_z_score"] = self.unpeeled_z_score
+        if self.alias_group_z is not None:
+            d["alias_group_z"] = self.alias_group_z
+        if self.alias_group_p is not None:
+            d["alias_group_p"] = self.alias_group_p
         return d
 
     def row(self, i: int, mask: Mask) -> WordTestResult:

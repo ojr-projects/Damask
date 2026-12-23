@@ -824,6 +824,8 @@ def classify_mask_regime(
 
     if math.isfinite(p_res_cal) and p_res_cal <= alpha_m and f_peel_star_1 < 0.50:
         return ("diffuse", subtype_candidate)
+    if f_peel_star_1 < 0.50 and not math.isfinite(p_res_cal):
+        return ("uncalibrated", "none")
     return ("concentrated", "none")
 
 
@@ -993,7 +995,9 @@ def apply_decomposition_fwer(
     updated: list[MaskDecompositionCard] = []
     for idx_u, (c, p_res_adj) in enumerate(zip(g8_cards, p_res_adjs)):
         flags_g = dict(c.admissibility_flags)
-        flags_g["post_peel_residual_sig"] = bool(math.isfinite(p_res_adj) and p_res_adj <= eff_alpha)
+        flags_g["post_peel_residual_sig"] = (
+            None if not math.isfinite(p_res_adj) else bool(p_res_adj <= eff_alpha)
+        )
         p_me_use = p_me_adj_map.get(idx_u, float(c.p_min_effect))
         flags_g["min_effect_passed"] = bool(
             c.delta0_mask <= 0.0

@@ -38,11 +38,11 @@ def _find_max_selex_pair() -> tuple[Path, Path] | None:
         return None
     cands = sorted(SELEX_DIR.rglob("*"))
     fg = [p for p in cands if p.is_file() and "MAX" in p.name.upper() and ("4" in p.name or "3" in p.name) and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
-    # DMK-S10: match ZeroCycle explicitly (never match "0" inside "20NGCT" CTCF reads).
-    bg = [p for p in cands if p.is_file() and "ZEROCYCLE" in p.name.upper() and p.suffix.lower() in (".fa", ".fasta", ".fastq", ".fq", ".gz", ".txt")]
-    if fg and bg:
-        assert "CTCF" not in bg[0].name.upper(), f"Refusing CTCF file as cycle-0 control: {bg[0]}"
-        return bg[0], fg[0]
+    # DMK-S10: use the library-matched MAX cycle-0 control (TGACCT20NGA).
+    bg_matched = SELEX_DIR / "ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz"
+    if fg and bg_matched.exists():
+        assert "TGACCT20NGA" in bg_matched.name and "CTCF" not in bg_matched.name.upper()
+        return bg_matched, fg[0]
     return None
 
 
@@ -148,9 +148,10 @@ def main() -> None:
             "scan_n_rejected": int(h_rej.size),
             "top10_enriched": h_top10,
             "scan_has_uss_core": has_uss_core,
+            "top10_chance_rate_note": "DMK-D10: random top-10 of 136 canonical 4-mers hits a core motif with ~27-42% probability by chance.",
             "passed": uss_ok,
         }
-        findings.append(f"H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs={uss_obs}, mk2={uss_exp}, ratio={fold_uss:.1f}x, scan_rej={int(h_rej.size)}, core_top10={has_uss_core}")
+        findings.append(f"H. influenzae USS AAGTGCGGT (raw count ratio vs Markov-2 surrogate): obs={uss_obs}, mk2={uss_exp}, ratio={fold_uss:.1f}x, scan_rej={int(h_rej.size)}, core_top10={has_uss_core} (top-10 chance pass rate ~27-42%)")
     else:
         checks["hinf_uss_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 
@@ -181,9 +182,10 @@ def main() -> None:
             "scan_n_rejected": int(n_rej.size),
             "top10_enriched": n_top10,
             "scan_has_dus_core": has_dus_core,
+            "top10_chance_rate_note": "DMK-D10: random top-10 of 136 canonical 4-mers hits a core motif with ~27-42% probability by chance.",
             "passed": dus_ok,
         }
-        findings.append(f"N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs={dus_obs}, mk2={dus_exp}, ratio={fold_dus:.1f}x, scan_rej={int(n_rej.size)}, core_top10={has_dus_core}")
+        findings.append(f"N. meningitidis DUS GCCGTCTGAA (raw count ratio vs Markov-2 surrogate): obs={dus_obs}, mk2={dus_exp}, ratio={fold_dus:.1f}x, scan_rej={int(n_rej.size)}, core_top10={has_dus_core} (top-10 chance pass rate ~27-42%)")
     else:
         checks["nmen_dus_enrichment"] = {"status": "SKIPPED", "passed": None, "skipped": True}
 

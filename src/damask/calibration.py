@@ -778,6 +778,23 @@ def _count_chunk_tables(
     return out, weights
 
 
+def _effective_block_count(lengths: np.ndarray, block_size: int) -> float:
+    """Effective (Kish) block count ``1 / sum(w_b^2)`` under chunking at ``block_size`` (DMK-S3)."""
+    bs = int(block_size)
+    if bs <= 0 or lengths.size == 0:
+        return 0.0
+    pos = lengths[lengths > 0].astype(np.float64)
+    if pos.size == 0:
+        return 0.0
+    tot = float(pos.sum())
+    if tot <= 0.0:
+        return 0.0
+    n_full = np.floor(pos / float(bs))
+    rem = pos - n_full * float(bs)
+    sum_sq = float(np.sum(n_full * float(bs * bs) + rem * rem))
+    return (tot * tot) / sum_sq if sum_sq > 0.0 else 0.0
+
+
 def _resolve_block_and_gc_sizes(
     corpus: Corpus,
     mask: Mask,
@@ -788,7 +805,7 @@ def _resolve_block_and_gc_sizes(
     target_blocks: int = 30,
     min_block_bp: int = 500,
 ) -> tuple[int | None, int | None]:
-    """Auto-scale block_size and gc_window_bp to corpus length on short corpora (DMK-S3)."""
+    """Auto-scale block_size and gc_window_bp to corpus length using effective block count (DMK-S3)."""
     if block_size is None:
         return None, gc_window_bp
     bs = int(block_size)
@@ -796,9 +813,9 @@ def _resolve_block_and_gc_sizes(
     if corpus.n_seqs == 0 or corpus.total_bases <= 0:
         return bs, gw
     lens = corpus.lengths
-    est_blocks = int(np.sum(np.maximum(1, (lens + bs - 1) // bs)))
+    eff_blocks = _effective_block_count(lens, bs)
     floor_bp = max(int(min_block_bp), mask.span * 8)
-    if est_blocks < int(min_blocks) and corpus.total_bases >= int(min_blocks) * floor_bp:
+    if eff_blocks < float(min_blocks) and corpus.total_bases >= int(min_blocks) * floor_bp:
         scaled = max(floor_bp, min(bs, int(corpus.total_bases) // int(target_blocks)))
         bs = scaled
         if gw is not None and gw > scaled:
@@ -909,7 +926,18 @@ def stratified_cmh_core(
         max_blocks=max_blocks,
     )
     chunk_counts, chunk_w = _count_chunk_tables(work_c, mask, use_e4=use_e4)
-    insufficient_blks = (eff_block_size is not None) and (n_blk < 4)
+    bw_all = (
+        np.bincount(blk_of_c, weights=chunk_w, minlength=n_blk).astype(np.float64)
+        if (eff_block_size is not None and n_blk > 0)
+        else np.empty(0, dtype=np.float64)
+    )
+    bw_all_sum = float(bw_all.sum()) if bw_all.size > 0 else 0.0
+    b_eff_count = (
+        (bw_all_sum * bw_all_sum) / float(np.sum(bw_all * bw_all))
+        if bw_all_sum > 0.0 and float(np.sum(bw_all * bw_all)) > 0.0
+        else 0.0
+    )
+    insufficient_blks = (eff_block_size is not None) and (b_eff_count < 4.0)
     use_blocks = (eff_block_size is not None) and (n_blk >= 2) and (not insufficient_blks)
     m_ord = priors.markov_order_for_mask(mask) if (prior_mode == "E3" and not use_e4) else 0
     kappa_pal = 2.0 if is_pal_both else 1.0
@@ -1289,12 +1317,17 @@ def stratified_cmh_core(
         use_jk: bool,
         df_t_val: float | None,
         ratio_thresh: float = 1.05,
+        min_member_z: float = 1.96,
+        min_member_z_jk: float = 1.50,
     ) -> tuple[list[int], list[int], list[int], float, float] | None:
-        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1).
+        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1/DMK-S17).
 
-        Performs the geometric 2-vs-2 line detection with model-covariance statistics
-        (no finite-block jackknife variance noise), then reports the jackknife group
-        test when ``use_jk=True``.
+        Requires all four members to individually depart from expectation
+        (``|z_mod| >= min_member_z``; under JK also ``|z_cand| >= min_member_z_jk``
+        with matching signs), and requires the 2-vs-2 contrast to exceed both the
+        strongest single word and the strongest 1-vs-1 pair contrast by
+        ``ratio_thresh``. Uses model-covariance statistics for line detection and
+        reports the JK group test when ``use_jk=True``.
         """
         code_to_row = {int(sel_arr[i]): i for i in range(sel_arr.size)}
         base_code = int(sel_arr[best_r])
@@ -1337,6 +1370,16 @@ def stratified_cmh_core(
             n_rows = rows_sorted[2:]
             if not (float(z_mod[p_rows[1]]) > 0.0 and float(z_mod[n_rows[0]]) < 0.0):
                 continue
+            abs_z_mod_4 = [abs(float(z_mod[ri])) for ri in rows_sorted]
+            max_z_indiv_mod = max(abs_z_mod_4)
+            # DMK-S17: every member must individually depart from expectation.
+            if min(abs_z_mod_4) < min_member_z:
+                continue
+            if use_jk:
+                if not (float(z_cand_arr[p_rows[1]]) > 0.0 and float(z_cand_arr[n_rows[0]]) < 0.0):
+                    continue
+                if min(abs(float(z_cand_arr[ri])) for ri in rows_sorted) < min_member_z_jk:
+                    continue
             codes_4 = sel_arr[np.asarray(rows_sorted, dtype=np.intp)]
             c_vec = np.array([1.0, 1.0, -1.0, -1.0], dtype=np.float64)
             num = float(c_vec @ r_words_d[codes_4])
@@ -1344,8 +1387,17 @@ def stratified_cmh_core(
             if var_2v2_mod <= 1e-30 or not math.isfinite(var_2v2_mod):
                 continue
             z_2v2_mod = num / math.sqrt(var_2v2_mod)
-            max_z_indiv_mod = max(abs(float(z_mod[ri])) for ri in rows_sorted)
-            if abs(z_2v2_mod) >= ratio_thresh * max_z_indiv_mod and abs(z_2v2_mod) > best_abs_z2_mod:
+            # Compare against strongest 1-vs-1 pair contrast (strongest pos vs strongest neg).
+            c_1v1 = np.array([1.0, 0.0, 0.0, -1.0], dtype=np.float64)
+            num_1v1 = float(c_1v1 @ r_words_d[codes_4])
+            var_1v1_mod = float(c_1v1 @ v_mat_d[np.ix_(codes_4, codes_4)] @ c_1v1)
+            z_1v1_mod = (
+                abs(num_1v1) / math.sqrt(var_1v1_mod)
+                if (var_1v1_mod > 1e-30 and math.isfinite(var_1v1_mod))
+                else 0.0
+            )
+            gate_mod = max(max_z_indiv_mod, z_1v1_mod)
+            if abs(z_2v2_mod) >= ratio_thresh * gate_mod and abs(z_2v2_mod) > best_abs_z2_mod:
                 if use_jk and r_blk_d is not None and c_w_d is not None and df_t_val is not None:
                     c_blk = c_vec @ r_blk_d[codes_4, :]
                     var_2v2 = float(c_w_d * np.dot(c_blk, c_blk))
@@ -1378,7 +1430,7 @@ def stratified_cmh_core(
     w0_tbl.unpeeled_z_score = unpeeled_z_snap.copy()
     if insufficient_blks:
         warnings.warn(
-            f"Too few jackknife blocks (n_blk={n_blk} < 4) for mask {mask.positions} "
+            f"Too few effective jackknife blocks (n_blk={n_blk}, b_eff={b_eff_count:.2f} < 4) for mask {mask.positions} "
             f"(total_bases={corpus.total_bases}); returning NaN p-values instead of "
             "silently falling back to nominal inference (DMK-S3).",
             UserWarning,
@@ -1497,24 +1549,28 @@ def stratified_cmh_core(
             p_set_2v2 = set(p_rows_2v2)
             for m_row in members:
                 sgn = 1.0 if m_row in p_set_2v2 else -1.0
-                signed_z = sgn * z_abs_2v2
-                rec_g2 = math.copysign(signed_z * signed_z, signed_z)
+                signed_grp_z = sgn * z_abs_2v2
+                own_z_mod = float(w_cur.z_score[m_row])
+                own_g2 = math.copysign(own_z_mod * own_z_mod, own_z_mod) if math.isfinite(own_z_mod) else float("nan")
+                # DMK-S17: never overwrite per-word z_score/p_value; store group stats separately.
                 peeled_records[m_row] = {
                     "obs": float(w_cur.obs[m_row]),
                     "exp": float(w_cur.exp[m_row]),
                     "delta_hat": float(w_cur.delta_hat[m_row]),
                     "delta_is_boundary": bool(w_cur.delta_is_boundary[m_row]),
                     "se_delta": float(w_cur.se_delta[m_row]),
-                    "z_score": signed_z,
-                    "g2_1": rec_g2,
+                    "z_score": own_z_mod,
+                    "g2_1": own_g2,
                     "deviance_bound": float(w_cur.deviance_bound[m_row]),
                     "leverage_1_minus_h": float(w_cur.leverage_1_minus_h[m_row]),
-                    "p_value": p_grp_2v2,
+                    "p_value": float(w_cur.p_value[m_row]),
                     "peel_step": int(step),
                     "test_kind": "T2b_alias_group",
                     "alias_group": int(alias_id),
-                    "z_jk": signed_z if (cur_z_jk is not None) else float("nan"),
-                    "p_jk": p_grp_2v2 if (cur_p_jk is not None) else float("nan"),
+                    "alias_group_z": signed_grp_z,
+                    "alias_group_p": p_grp_2v2,
+                    "z_jk": float(cur_z_jk[m_row]) if (cur_z_jk is not None) else float("nan"),
+                    "p_jk": float(cur_p_jk[m_row]) if (cur_p_jk is not None) else float("nan"),
                     "se_jk": float(cur_se_jk[m_row]) if (cur_se_jk is not None) else float("nan"),
                 }
                 for x in _orbit_of(int(sel[m_row])):
@@ -1547,6 +1603,8 @@ def stratified_cmh_core(
                     "peel_step": int(step),
                     "test_kind": "T2b_aliased" if is_alias else str(w_cur.test_kind[m_row]),
                     "alias_group": int(alias_id),
+                    "alias_group_z": rec_z if is_alias else float("nan"),
+                    "alias_group_p": (shared_p_jk if (is_alias and cur_p_jk is not None) else shared_p_mod) if is_alias else float("nan"),
                     "z_jk": float(cur_z_jk[m_row]) if cur_z_jk is not None else float("nan"),
                     "p_jk": (shared_p_jk if is_alias else float(cur_p_jk[m_row])) if cur_p_jk is not None else float("nan"),
                     "se_jk": float(cur_se_jk[m_row]) if cur_se_jk is not None else float("nan"),
@@ -1575,6 +1633,8 @@ def stratified_cmh_core(
     )
     if final_w_tbl.alias_group is None:
         final_w_tbl.alias_group = np.full(len(final_w_tbl), -1, dtype=np.int32)
+    final_ag_z = np.full(len(final_w_tbl), np.nan, dtype=np.float64)
+    final_ag_p = np.full(len(final_w_tbl), np.nan, dtype=np.float64)
 
     # Mark remaining unpeeled collinear alias groups on the final residual fit.
     final_mres: MaskTestResult = cur_res["mask_result"]  # type: ignore[assignment]
@@ -1612,8 +1672,47 @@ def stratified_cmh_core(
                 final_w_tbl.alias_group[m_row] = aid
                 final_w_tbl.p_value[m_row] = shared_p_mod
                 final_w_tbl.test_kind[m_row] = "T2b_aliased"
+                final_ag_z[m_row] = float(final_w_tbl.z_score[m_row])
+                final_ag_p[m_row] = shared_p_jk if final_p_jk is not None else shared_p_mod
                 if final_p_jk is not None:
                     final_p_jk[m_row] = shared_p_jk
+
+        # DMK-S1 (3.1) & DMK-S17: annotate unpeeled balanced 2-vs-2 groups passing
+        # individual departure gates for any active ungrouped row with p <= 0.05.
+        use_jk_post = bool(use_jk_peel_gate and final_p_jk is not None and final_z_jk is not None)
+        z_cand_f = final_z_jk if use_jk_post else final_w_tbl.z_score
+        p_cand_f = final_p_jk if use_jk_post else final_w_tbl.p_value
+        ungrouped_f = active_f & (final_w_tbl.alias_group < 0)
+        cand_f = np.flatnonzero(
+            ungrouped_f & np.isfinite(p_cand_f) & np.isfinite(z_cand_f) & (p_cand_f <= 0.05)
+        )
+        if cand_f.size > 0:
+            ord_f = cand_f[np.argsort(-np.abs(z_cand_f[cand_f]))]
+            for r_i in ord_f.tolist():
+                if not ungrouped_f[r_i]:
+                    continue
+                tie_post = _detect_2v2_tie_line(
+                    cur_res,
+                    sel_f,
+                    ungrouped_f,
+                    z_cand_f,
+                    r_i,
+                    use_jk=use_jk_post,
+                    df_t_val=cur_res["df_t"],  # type: ignore[arg-type]
+                )
+                if tie_post is None:
+                    continue
+                members_p, p_rows_p, _, z_abs_p, p_grp_p = tie_post
+                aid_p = next_alias_id
+                next_alias_id += 1
+                p_set_p = set(p_rows_p)
+                for m_row in members_p:
+                    sgn = 1.0 if m_row in p_set_p else -1.0
+                    final_w_tbl.alias_group[m_row] = aid_p
+                    final_w_tbl.test_kind[m_row] = "T2b_alias_group"
+                    final_ag_z[m_row] = sgn * z_abs_p
+                    final_ag_p[m_row] = p_grp_p
+                    ungrouped_f[m_row] = False
 
     # Overlay peeled words' pre-peel stats onto the final table and JK arrays.
     for row_i, rec in peeled_records.items():
@@ -1630,6 +1729,8 @@ def stratified_cmh_core(
         final_w_tbl.peel_step[row_i] = rec["peel_step"]
         final_w_tbl.test_kind[row_i] = rec["test_kind"]
         final_w_tbl.alias_group[row_i] = rec["alias_group"]
+        final_ag_z[row_i] = rec["alias_group_z"]
+        final_ag_p[row_i] = rec["alias_group_p"]
         if final_z_jk is not None:
             final_z_jk[row_i] = rec["z_jk"]
         if final_p_jk is not None:
@@ -1637,6 +1738,8 @@ def stratified_cmh_core(
         if final_se_jk is not None:
             final_se_jk[row_i] = rec["se_jk"]
 
+    final_w_tbl.alias_group_z = final_ag_z
+    final_w_tbl.alias_group_p = final_ag_p
     final_w_tbl.unpeeled_delta_hat = unpeeled_delta_snap
     final_w_tbl.unpeeled_z_score = unpeeled_z_snap
 

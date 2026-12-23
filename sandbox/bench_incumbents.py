@@ -1832,8 +1832,9 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     lines.append("| Tool | Status | Null FWER | Planted Detection | Target `ACNG` Rate (strict) | Mean Runtime (s) |")
     lines.append("|---|---|---:|---:|---:|---:|")
     for tn, td in b1["tools"].items():
+        lbl_tn = "`homer2` (direct, un-normalised)" if tn == "homer2" else f"`{tn}`"
         lines.append(
-            f"| `{tn}` | `{td['status']}` | {_fmt(td['null_fwer'])} | {_fmt(td['alt_detection_rate'])} | {_fmt(td['alt_target_acng_rate'])} | {_fmt(td['mean_elapsed_sec'], 3)} |"
+            f"| {lbl_tn} | `{td['status']}` | {_fmt(td['null_fwer'])} | {_fmt(td['alt_detection_rate'])} | {_fmt(td['alt_target_acng_rate'])} | {_fmt(td['mean_elapsed_sec'], 3)} |"
         )
     lines.append("")
     st_b1 = b1["tools"]["streme"]
@@ -1855,26 +1856,30 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
     bm = b2["beta_gc_mismatch"]
     lines.append(f"### B2a: Synthetic GC mismatch ({bm['gc_priors']}, `n_fast={bm.get('n_reps_fast', bm.get('n_reps'))}`, `n_slow={bm.get('n_reps_slow', bm.get('n_reps'))}`)")
     lines.append("")
-    lines.append("| Tool | Status | Null FPR (primary) | Secondary FPR | Mean Runtime (s) |")
+    def _ci_str(k_val: int, n_val: int) -> str:
+        lo_c, hi_c = _wilson_ci(int(k_val), int(n_val))
+        return f"[{lo_c:.3f}, {hi_c:.3f}]"
+
+    lines.append("| Tool | Status | Null FPR (primary, 95% Wilson CI) | Secondary FPR | Mean Runtime (s) |")
     lines.append("|---|---|---:|---:|---:|")
     bt = bm["tools"]
-    lines.append(f"| `damask_gc_stratified_c1` (r=3) | `{bt['damask_gc_stratified_c1']['status']}` | {_fmt(bt['damask_gc_stratified_c1']['fpr'])} ({bt['damask_gc_stratified_c1']['k_fp']}/{bt['damask_gc_stratified_c1']['n']}) | — | {_fmt(bt['damask_gc_stratified_c1']['mean_elapsed_sec'], 3)} |")
-    lines.append(f"| `kmer_chi2_oracle` (r=3) | `{bt['kmer_chi2_oracle']['status']}` | {_fmt(bt['kmer_chi2_oracle']['fpr'])} ({bt['kmer_chi2_oracle']['k_fp']}/{bt['kmer_chi2_oracle']['n']}) | — | {_fmt(bt['kmer_chi2_oracle']['mean_elapsed_sec'], 4)} |")
-    lines.append(f"| `streme` | `{bt['streme']['status']}` | train `p<=0.05`: {_fmt(bt['streme']['fpr_train_p05'])} ({bt['streme']['k_fp_train']}/{bt['streme']['n']}) | test `p<=0.05`: {_fmt(bt['streme']['fpr_test_p05'])} ({bt['streme']['k_fp_test']}/{bt['streme']['n']}) | {_fmt(bt['streme']['mean_elapsed_sec'], 3)} |")
-    lines.append(f"| `homer_findmotifs` (GC-norm) | `{bt['homer2']['status']}` | `p<=0.05`: {_fmt(bt['homer2']['fpr_p05'])} ({bt['homer2']['k_fp_p05']}/{bt['homer2']['n']}) | `p<=1e-10`: {_fmt(bt['homer2']['fpr_p1e10'])} ({bt['homer2']['k_fp_p1e10']}/{bt['homer2']['n']}) | {_fmt(bt['homer2']['mean_elapsed_sec'], 3)} |")
-    lines.append(f"| `lsgkm` | `{bt['lsgkm']['status']}` | {_fmt(bt['lsgkm']['fpr'])} ({bt['lsgkm']['k_fp']}/{bt['lsgkm']['n']}) | mean AUC={_fmt(bt['lsgkm']['mean_auc'])} | {_fmt(bt['lsgkm']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `damask_gc_stratified_c1` (r=3) | `{bt['damask_gc_stratified_c1']['status']}` | {_fmt(bt['damask_gc_stratified_c1']['fpr'])} ({bt['damask_gc_stratified_c1']['k_fp']}/{bt['damask_gc_stratified_c1']['n']}) {_ci_str(bt['damask_gc_stratified_c1']['k_fp'], bt['damask_gc_stratified_c1']['n'])} | — | {_fmt(bt['damask_gc_stratified_c1']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `kmer_chi2_oracle` (r=3) | `{bt['kmer_chi2_oracle']['status']}` | {_fmt(bt['kmer_chi2_oracle']['fpr'])} ({bt['kmer_chi2_oracle']['k_fp']}/{bt['kmer_chi2_oracle']['n']}) {_ci_str(bt['kmer_chi2_oracle']['k_fp'], bt['kmer_chi2_oracle']['n'])} | — | {_fmt(bt['kmer_chi2_oracle']['mean_elapsed_sec'], 4)} |")
+    lines.append(f"| `streme` | `{bt['streme']['status']}` | train `p<=0.05`: {_fmt(bt['streme']['fpr_train_p05'])} ({bt['streme']['k_fp_train']}/{bt['streme']['n']}) {_ci_str(bt['streme']['k_fp_train'], bt['streme']['n'])} | test `p<=0.05`: {_fmt(bt['streme']['fpr_test_p05'])} ({bt['streme']['k_fp_test']}/{bt['streme']['n']}) {_ci_str(bt['streme']['k_fp_test'], bt['streme']['n'])} | {_fmt(bt['streme']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `homer_findmotifs` (GC-norm) | `{bt['homer2']['status']}` | `p<=0.05`: {_fmt(bt['homer2']['fpr_p05'])} ({bt['homer2']['k_fp_p05']}/{bt['homer2']['n']}) {_ci_str(bt['homer2']['k_fp_p05'], bt['homer2']['n'])} | `p<=1e-10`: {_fmt(bt['homer2']['fpr_p1e10'])} ({bt['homer2']['k_fp_p1e10']}/{bt['homer2']['n']}) {_ci_str(bt['homer2']['k_fp_p1e10'], bt['homer2']['n'])} | {_fmt(bt['homer2']['mean_elapsed_sec'], 3)} |")
+    lines.append(f"| `lsgkm` | `{bt['lsgkm']['status']}` | {_fmt(bt['lsgkm']['fpr'])} ({bt['lsgkm']['k_fp']}/{bt['lsgkm']['n']}) {_ci_str(bt['lsgkm']['k_fp'], bt['lsgkm']['n'])} | mean AUC={_fmt(bt['lsgkm']['mean_auc'])} | {_fmt(bt['lsgkm']['mean_elapsed_sec'], 3)} |")
     lines.append("")
     if b2.get("beta_gc_matched"):
         bmt = b2["beta_gc_matched"]["tools"]
         lines.append(f"### B2a-matched: Synthetic GC-matched null ({b2['beta_gc_matched']['gc_priors']})")
         lines.append("")
-        lines.append("| Tool | Null FPR (primary) | Secondary FPR |")
+        lines.append("| Tool | Null FPR (primary, 95% Wilson CI) | Secondary FPR |")
         lines.append("|---|---:|---:|")
-        lines.append(f"| `damask_gc_stratified_c1` (r=3) | {_fmt(bmt['damask_gc_stratified_c1']['fpr'])} ({bmt['damask_gc_stratified_c1']['k_fp']}/{bmt['damask_gc_stratified_c1']['n']}) | — |")
-        lines.append(f"| `kmer_chi2_oracle` (r=3) | {_fmt(bmt['kmer_chi2_oracle']['fpr'])} ({bmt['kmer_chi2_oracle']['k_fp']}/{bmt['kmer_chi2_oracle']['n']}) | — |")
-        lines.append(f"| `streme` | train `p<=0.05`: {_fmt(bmt['streme']['fpr_train_p05'])} ({bmt['streme']['k_fp_train']}/{bmt['streme']['n']}) | test `p<=0.05`: {_fmt(bmt['streme']['fpr_test_p05'])} ({bmt['streme']['k_fp_test']}/{bmt['streme']['n']}) |")
-        lines.append(f"| `homer_findmotifs` (GC-norm) | `p<=0.05`: {_fmt(bmt['homer2']['fpr_p05'])} ({bmt['homer2']['k_fp_p05']}/{bmt['homer2']['n']}) | `p<=1e-10`: {_fmt(bmt['homer2']['fpr_p1e10'])} ({bmt['homer2']['k_fp_p1e10']}/{bmt['homer2']['n']}) |")
-        lines.append(f"| `lsgkm` | {_fmt(bmt['lsgkm']['fpr'])} ({bmt['lsgkm']['k_fp']}/{bmt['lsgkm']['n']}) | mean AUC={_fmt(bmt['lsgkm']['mean_auc'])} |")
+        lines.append(f"| `damask_gc_stratified_c1` (r=3) | {_fmt(bmt['damask_gc_stratified_c1']['fpr'])} ({bmt['damask_gc_stratified_c1']['k_fp']}/{bmt['damask_gc_stratified_c1']['n']}) {_ci_str(bmt['damask_gc_stratified_c1']['k_fp'], bmt['damask_gc_stratified_c1']['n'])} | — |")
+        lines.append(f"| `kmer_chi2_oracle` (r=3) | {_fmt(bmt['kmer_chi2_oracle']['fpr'])} ({bmt['kmer_chi2_oracle']['k_fp']}/{bmt['kmer_chi2_oracle']['n']}) {_ci_str(bmt['kmer_chi2_oracle']['k_fp'], bmt['kmer_chi2_oracle']['n'])} | — |")
+        lines.append(f"| `streme` | train `p<=0.05`: {_fmt(bmt['streme']['fpr_train_p05'])} ({bmt['streme']['k_fp_train']}/{bmt['streme']['n']}) {_ci_str(bmt['streme']['k_fp_train'], bmt['streme']['n'])} | test `p<=0.05`: {_fmt(bmt['streme']['fpr_test_p05'])} ({bmt['streme']['k_fp_test']}/{bmt['streme']['n']}) {_ci_str(bmt['streme']['k_fp_test'], bmt['streme']['n'])} |")
+        lines.append(f"| `homer_findmotifs` (GC-norm) | `p<=0.05`: {_fmt(bmt['homer2']['fpr_p05'])} ({bmt['homer2']['k_fp_p05']}/{bmt['homer2']['n']}) {_ci_str(bmt['homer2']['k_fp_p05'], bmt['homer2']['n'])} | `p<=1e-10`: {_fmt(bmt['homer2']['fpr_p1e10'])} ({bmt['homer2']['k_fp_p1e10']}/{bmt['homer2']['n']}) {_ci_str(bmt['homer2']['k_fp_p1e10'], bmt['homer2']['n'])} |")
+        lines.append(f"| `lsgkm` | {_fmt(bmt['lsgkm']['fpr'])} ({bmt['lsgkm']['k_fp']}/{bmt['lsgkm']['n']}) {_ci_str(bmt['lsgkm']['k_fp'], bmt['lsgkm']['n'])} | mean AUC={_fmt(bmt['lsgkm']['mean_auc'])} |")
         lines.append("")
     if bt["streme"].get("note"):
         lines.append(f"- **STREME hold-out caveat:** {bt['streme']['note']}")
@@ -1893,7 +1898,7 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
         lines.append(f"| `damask_gc_stratified_c1` | `{et['damask_gc_stratified_c1']['status']}` | {_fmt(et['damask_gc_stratified_c1']['fpr'])} ({et['damask_gc_stratified_c1']['k_fp']}/{et['damask_gc_stratified_c1']['n']}) | — | {_fmt(et['damask_gc_stratified_c1']['mean_elapsed_sec'], 3)} |")
         lines.append(f"| `kmer_chi2_oracle` | `{et['kmer_chi2_oracle']['status']}` | {_fmt(et['kmer_chi2_oracle']['fpr'])} ({et['kmer_chi2_oracle']['k_fp']}/{et['kmer_chi2_oracle']['n']}) | — | {_fmt(et['kmer_chi2_oracle']['mean_elapsed_sec'], 4)} |")
         lines.append(f"| `streme` | `{et['streme']['status']}` | test `p<=0.05`: {_fmt(et['streme']['fpr_test_p05'])} ({et['streme']['k_fp_test_p05']}/{et['streme']['n']}) | test `E<=0.05`: {_fmt(et['streme']['fpr_test_e05'])} ({et['streme']['k_fp_test_e05']}/{et['streme']['n']}) | {_fmt(et['streme']['mean_elapsed_sec'], 3)} |")
-        lines.append(f"| `homer2` | `{et['homer2']['status']}` | `p<=0.05`: {_fmt(et['homer2']['fpr_p05'])} ({et['homer2']['k_fp_p05']}/{et['homer2']['n']}) | `p<=1e-10`: {_fmt(et['homer2']['fpr_p1e10'])} ({et['homer2']['k_fp_p1e10']}/{et['homer2']['n']}) | {_fmt(et['homer2']['mean_elapsed_sec'], 3)} |")
+        lines.append(f"| `homer2` (direct, un-normalised) | `{et['homer2']['status']}` | `p<=0.05`: {_fmt(et['homer2']['fpr_p05'])} ({et['homer2']['k_fp_p05']}/{et['homer2']['n']}) | `p<=1e-10`: {_fmt(et['homer2']['fpr_p1e10'])} ({et['homer2']['k_fp_p1e10']}/{et['homer2']['n']}) | {_fmt(et['homer2']['mean_elapsed_sec'], 3)} |")
         lines.append(f"| `lsgkm` | `{et['lsgkm']['status']}` | {_fmt(et['lsgkm']['fpr'])} ({et['lsgkm']['k_fp']}/{et['lsgkm']['n']}) | mean AUC={_fmt(et['lsgkm']['mean_auc'])} | {_fmt(et['lsgkm']['mean_elapsed_sec'], 3)} |")
     lines.append("")
 
@@ -2052,11 +2057,22 @@ def main() -> None:
 
     tool_versions = _detect_tool_versions()
     any_fail = any(v.get("status") in ("FAIL", "ERROR") for v in tasks.values())
+    try:
+        import subprocess
+        git_sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip() or "unknown"
+    except Exception:
+        git_sha = "unknown"
     payload: dict[str, Any] = {
         "experiment": "phase_5b_incumbent_benchmarks",
         "status": "FAIL" if any_fail else "PASS",
         "elapsed_sec": total_elapsed,
         "omp_num_threads": os.environ.get("OMP_NUM_THREADS", "unset"),
+        "git_commit": git_sha,
         "platform": platform.platform(),
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tool_versions": tool_versions,

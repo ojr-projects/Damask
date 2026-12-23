@@ -185,10 +185,16 @@ def main() -> None:
         "lsgkm": gkm_res,
         "cards": cards_out,
         "top_disc_words": top_words,
-        "interpretation_note": "DMK-D3: RNA base-pairing claim retracted. Signal reflects upstream AUG/uATG start codons in random 50-mers.",
+        "interpretation_note": (
+            "DMK-D3/DMK-D14: RNA base-pairing claim retracted. Upstream AUG/uATG prevalence "
+            f"({100*uatg_lo_frac:.1f}% low vs {100*uatg_hi_frac:.1f}% high MRL) was measured by direct "
+            "counting (Damask tested no r=3 mask and rejected 0 words here). The uATG-filtered check "
+            f"(n={n_no_uatg}/grp) is underpowered, so its zero is weak evidence. On the same library, "
+            "STREME finds one bg>fg motif and lsgkm reaches AUC=0.914."
+        ),
         "key_findings": [
             f"CS1 unique UTRs (total>=100, trim_3p=9): {len(u_seqs)}; decile C1 (r>=3) disc rej={int(res_disc.rejected.sum())}, conf rej={int(res_conf.rejected.sum())}, base-shuffled ctrl rej={int(res_disc_shuf.rejected.sum())}",
-            f"uATG prevalence: low MRL={100*uatg_lo_frac:.1f}% vs high MRL={100*uatg_hi_frac:.1f}%; uATG-filtered (n={n_no_uatg}/grp) r=4 rej={uatg_filtered_rej}, d=4,5 sig={uatg_filtered_d45_sig}/2 (RNA base-pairing claim retracted)",
+            f"uATG prevalence (direct count, no r=3 mask tested): low MRL={100*uatg_lo_frac:.1f}% vs high MRL={100*uatg_hi_frac:.1f}%; uATG-filtered (n={n_no_uatg}/grp, weak evidence) r=4 rej={uatg_filtered_rej}, d=4,5 sig={uatg_filtered_d45_sig}/2 (RNA base-pairing claim retracted)",
             f"C5 continuous rl trend (r>=3): {int(np.sum(np.isfinite(res_c5.mask_p_adj) & (res_c5.mask_p_adj <= 0.05)))}/{int(np.sum(np.isfinite(res_c5.mask_p_adj)))} testable masks",
             f"lsgkm (cluster-split): available={gkm_res.get('available')}, auc={gkm_res.get('auc')}, p={gkm_res.get('p_value')}",
         ],
