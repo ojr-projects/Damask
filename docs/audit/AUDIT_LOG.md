@@ -20,7 +20,7 @@
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
-| — | — | — | — | — | 0 | 0 | 0 | *(Feature-complete §2.2 external audit still pending.)* |
+| 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `OPEN` — **CONDITIONAL GO**: M0 may start; M1 closed until the blocking steers are re-verified on a new release candidate |
 
 ---
 
