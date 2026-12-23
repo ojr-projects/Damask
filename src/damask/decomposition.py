@@ -754,7 +754,7 @@ def amari_order_decomposition(
 
 
 # ---------------------------------------------------------------------------
-# 4. Geometry families, four-label tree (P4-X1), SW-majority G8 (P4-B13), FWER
+# 4. Geometry families, two-active-label tree (DMK-D6), SW-majority G8 (P4-B13), FWER
 # ---------------------------------------------------------------------------
 def assign_geometry_family(mask: Mask) -> str:
     """Assign a canonical geometry family label from mask positions alone."""

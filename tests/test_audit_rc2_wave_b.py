@@ -157,6 +157,24 @@ def test_pass11_non_cmh_decomp_sparse_and_short_corpus() -> None:
     """CRITICAL-2: gc_stratify=False + decomposition must not crash <=50 kb and must enforce DMK-S7."""
     rng = np.random.default_rng(1101)
     p20 = np.array([0.4, 0.1, 0.1, 0.4])
+    # Single-sequence corpus < 4 kb (n_blocks == 1) must fail closed, never raise ValueError.
+    c_2k = io.corpus_from_sequences([rng.integers(0, 4, size=2_000, dtype=np.uint8)], strand_mode="single")
+    for decomp_arg in (None, DecompositionConfig()):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            r_2k = pipeline.scan_background(
+                c_2k,
+                ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single"),
+                masks=[Mask((0, 1, 2))],
+                gc_stratify=False,
+                decomposition=decomp_arg,
+            )
+        assert r_2k.calibration_applied == "insufficient_blocks"
+        assert math.isnan(r_2k.mask_results[0].p_value)
+        if decomp_arg is not None:
+            assert r_2k.decomposition_cards is not None
+            assert r_2k.decomposition_cards[0].regime == "untested"
+
     for length in (50_000, 120_000):
         c = io.corpus_from_sequences([rng.choice(4, size=length, p=p20).astype(np.uint8)], strand_mode="single")
         with warnings.catch_warnings():
@@ -224,6 +242,14 @@ def test_pass11_ipf_nonconverged_cli_defaults_and_holm_p_min_effect(tmp_path) ->
         )
     assert r_bg_nc.n_ipf_nonconverged > 0
     assert r_ct_nc.n_ipf_nonconverged > 0
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_exp_nc = pipeline.explore(
+            c_bg,
+            ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", ipf_max_iter=1),
+            masks=[Mask((0, 1, 2))],
+        )
+    assert r_exp_nc.n_ipf_nonconverged > 0
 
     # CLI defaults parity with ScanConfig and damask trend --allow-r2.
     parser = cli.build_parser()

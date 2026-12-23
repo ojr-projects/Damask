@@ -1732,7 +1732,7 @@ def stratified_q_cmh(
     *,
     mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = "gc_cmh",
     n_strata: int = 8,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     explainer: Literal["E2", "E3"] = "E2",
     prior_pseudocount: float = 0.5,
     e4_max_span: int = 8,

@@ -913,7 +913,7 @@ def run_background_scan(
                     max_blocks=cfg.max_blocks,
                 )
 
-            if calibration_mode == "block_jackknife" and block_tbl is not None:
+            if calibration_mode == "block_jackknife" and block_tbl is not None and block_tbl.n_blocks >= 2:
                 m_res0, w_tbl0, fisher0 = stats.scan_mask_with_peeling(
                     tbl,
                     prior=q_prior,
@@ -981,7 +981,7 @@ def run_background_scan(
                     n_ipf_nc_total += 1
                 cur_df_t = np.full(len(w_tbl), np.inf, dtype=np.float64)
 
-            if rao_scott and block_tbl is not None:
+            if rao_scott and block_tbl is not None and block_tbl.n_blocks >= 2:
                 m_res = calibration.rao_scott_scale_t1(
                     m_res, tbl, block_tbl, fisher0, max_boot=decomp_max_boot
                 )
@@ -1879,6 +1879,7 @@ def explore(
         decomposition_cards=res.decomposition_cards,
         geometry_summaries=res.geometry_summaries,
         bh_q=res.bh_q,
+        n_ipf_nonconverged=res.n_ipf_nonconverged,
     )
 
 
