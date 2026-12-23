@@ -3,21 +3,21 @@
   "status": "PASS",
   "triad": {
     "ecoli": {
-      "n_rejected": 101,
+      "n_rejected": 100,
       "regime": "diffuse",
       "f1": 0.19636072449147182,
       "k_peeled": 8,
       "note": "Whole bacterial genomes at r=4, delta0=0 classify diffuse because 9-10 bp USS/DUS span 6-7 overlapping 4-mers atop genome-wide coding/RM structure."
     },
     "hinf": {
-      "n_rejected": 107,
+      "n_rejected": 103,
       "regime": "diffuse",
       "f1": 0.2066135913751123,
       "k_peeled": 8,
       "note": "Whole bacterial genomes at r=4, delta0=0 classify diffuse because 9-10 bp USS/DUS span 6-7 overlapping 4-mers atop genome-wide coding/RM structure."
     },
     "nmen": {
-      "n_rejected": 106,
+      "n_rejected": 104,
       "regime": "diffuse",
       "f1": 0.21562035992138978,
       "k_peeled": 8,
@@ -82,17 +82,18 @@
     }
   ],
   "key_findings": [
-    "CS4 genome ecoli: regime=diffuse, f1=0.196, rej=101 (expected diffuse at r=4)",
-    "CS4 genome hinf: regime=diffuse, f1=0.207, rej=107 (expected diffuse at r=4)",
-    "CS4 genome nmen: regime=diffuse, f1=0.216, rej=106 (expected diffuse at r=4)",
+    "CS4 genome ecoli: regime=diffuse, f1=0.196, rej=100 (expected diffuse at r=4)",
+    "CS4 genome hinf: regime=diffuse, f1=0.207, rej=103 (expected diffuse at r=4)",
+    "CS4 genome nmen: regime=diffuse, f1=0.216, rej=104 (expected diffuse at r=4)",
     "CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']",
     "CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]"
   ],
-  "elapsed_sec": 1.9165018680068897,
+  "elapsed_sec": 1.8801428969964036,
   "omp_num_threads": "4",
-  "git_commit": "776e3e0",
+  "git_commit": "afa2448",
+  "git_dirty": false,
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T15:10:29Z"
+  "timestamp_utc": "2026-12-23T17:09:48Z"
 }

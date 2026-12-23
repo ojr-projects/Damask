@@ -92,9 +92,10 @@
     "X1 accuracy=0.905 (95/105), subtype=1.000 (35/35)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 4.331498876003025,
+  "elapsed_sec": 4.258494034998876,
   "omp_num_threads": "4",
-  "git_commit": "776e3e0",
+  "git_commit": "afa2448",
+  "git_dirty": false,
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T15:09:19Z"
+  "timestamp_utc": "2026-12-23T17:08:39Z"
 }
