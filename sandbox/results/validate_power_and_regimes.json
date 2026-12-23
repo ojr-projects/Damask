@@ -92,11 +92,11 @@
     "X1 accuracy=0.905 (95/105), subtype=1.000 (35/35)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 7.450782527004776,
+  "elapsed_sec": 4.40566053600196,
   "omp_num_threads": "4",
-  "git_commit": "0ebea7c",
+  "git_commit": "85aa07f",
   "git_dirty": false,
   "kernel_sha256": "8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T20:00:44Z"
+  "timestamp_utc": "2026-12-23T20:24:57Z"
 }
