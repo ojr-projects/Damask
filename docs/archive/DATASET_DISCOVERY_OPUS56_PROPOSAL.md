@@ -111,6 +111,37 @@ Controls behaved: 6 of 116 shuffled scans and 2 of 106 random splits gave any hi
 - A direct count agrees, in three species and all three codon frames. None of the six eukaryotes shows it.
 - GC content is the main confounder. **Literature check: `STATUS: SAFETY_FILTER_SKIPPED`**, so it must not be called new.
 
+### 3.4 Gap scan: does dependence reach further than the pilots looked?
+
+**Why.** The human pilots tested patterns up to 7 letters wide and the non-human contrasts up to 8. Damask allows 32, but testing every four-letter shape at that width means 4,495 shapes. A gap scan keeps two pairs of adjacent letters fixed and changes only the gap between them (`NN`, 0 to 28 letters, `NN`): 29 shapes.
+
+**It runs today** by passing the shapes as `masks=` with `max_span=32`. *E. coli* took 3.3 seconds on four threads with `v0.1.0-rc1`.
+
+**First look.** Dependence between the two pairs beyond what their smaller parts explain, in thousandths of a nat:
+
+| Gap | *E. coli* | Human chr20, repeats removed | Human chr20, repeats only |
+|---|---|---|---|
+| 0 | 2.17 | 0.35 | 1.85 |
+| 10 | 0.16 | 0.08 | 1.64 |
+| 30 | 0.04 | 0.05 | 1.98 |
+| 99 | 0.04 | 0.04 | 0.72 |
+| 1,000 | 0.02 | 0.01 | 0.16 |
+
+- *E. coli* falls close to its shuffled background (about 0.02) by a gap of 30. Damask's own scan shows more hits at gaps 10, 16, 19, 22, 25 and 28, which fits the three-letter codon rhythm.
+- Human sequence without repeats fades smoothly, with no obvious peak. The shuffled control failed there (it read higher than the real sequence), so the size of the weak tail is unknown.
+- Human repeats stay strong for hundreds of letters, most likely because they are copies of each other.
+
+**Proposed runs**
+1. *E. coli* genes against intergenic sequence. The codon rhythm should appear only in genes, which makes this a positive control.
+2. Human introns, intergenic sequence and enhancers, repeats removed, one window per gene.
+3. A few genomes from the atlas (idea 1), drawn as one curve per genome.
+
+**Controls.** Mask repeats first, including short tandem repeats. Use a fifth-order Markov surrogate: it should lose long-gap structure while keeping short words. Compare each gap with its neighbours, so that a peak has to stand out from a smooth decline. Fix the gaps of interest before running.
+
+**What it cannot see.** Damask needs a fixed distance. Hairpins with varying loops, or paired sites at varying distances, are blurred out at any width. A flat gap scan therefore does not mean that long-range dependence is absent. It also covers one shape, and an average can hide a few rare words.
+
+**Scope note.** A peak near 10-11 letters could reflect the DNA helix turn. Nucleosome-phase tests are excluded from this project because of the sibling tool `Corduroy`, so such a peak should be reported but not pursued here without O.J.R.'s decision.
+
 ## 4. Ideas from first principles
 
 | # | Question | Role | Effort |
@@ -141,7 +172,7 @@ Controls behaved: 6 of 116 shuffled scans and 2 of 106 random splits gave any hi
 2. **Show the others fairly:** run STREME, HOMER and plain counting on the same three. This is where an honest advantage would appear, or not.
 3. **Build the genome-plus-annotation input** ([plan](ANNOTATION_INPUT_PLAN.md)).
 4. **Chase lead 1** on a fresh chromosome, and draw the atlas figure (idea 1).
-5. **Run the full safari menu** with one window per gene, on a set of chromosomes kept back until then. chr17 and chr20-22 have now been looked at and cannot serve as confirmation.
+5. **Run the full safari menu and the gap scan** (section 3.4) with one window per gene, on a set of chromosomes kept back until then. chr17 and chr20-22 have now been looked at and cannot serve as confirmation.
 6. **Merge the [Carbon swarm's report](DATASET_TRIAGE_CARBON_SWARM_REPORT.md)** for the 31 unreviewed entries and the balance question before fixing the final list.
 
 Items 1, 2 and 4 depend on audit fixes: tied words (`[DMK-S1]`), calibrated tables (`[DMK-S2]`) and within-sequence tests (`[DMK-S6]`).
