@@ -114,7 +114,25 @@ A large genomic language model can produce a distance between two sets of sequen
 - **Fixed, shared, signed coordinates.** Every coordinate is a word with a sign. A frozen file means the same thing in any corpus, and the transfer test makes a prediction that can fail.
 - **Clean hold-outs.** A model trained on reference genomes has already seen any "held-out" chromosome. Damask's vaults are genuinely unseen.
 
-The two approaches combine naturally. Damask signatures could test whether sequences *generated* by a large model reproduce the top-order structure of real sequence, word by word and with intervals. Model interpretability features are found after the fact and are not calibrated statistics. Prior-art status for this section and for signature comparison generally is pending a literature scout. Do not claim novelty until that is recorded in the [literature index](LITERATURE_INDEX.md).
+The two approaches combine naturally. Damask signatures could test whether sequences *generated* by a large model reproduce the top-order structure of real sequence, word by word and with intervals. Model interpretability features are found after the fact and are not calibrated statistics.
+
+### 8.1 Prior art (literature scout, 23 December 2026)
+
+Most items were checked at abstract level only. Add them to the [literature index](LITERATURE_INDEX.md) and read them in full before any claim of novelty.
+
+| Work | Closeness | Point |
+|---|---|---|
+| CVTree: Qi, Wang & Hao (2004) *J Mol Evol* 58:1, [doi](https://doi.org/10.1007/s00239-003-2493-7) | Closest | Markov-subtracted k-string vectors compared by cosine. Essentially a state signature with a Markov residual, without uncertainty or a decoy null |
+| D2\*/D2S: Reinert et al. (2009) [PMC2818754](https://pmc.ncbi.nlm.nih.gov/articles/PMC2818754); Wan et al. (2010) [PMC3146591](https://pmc.ncbi.nlm.nih.gov/articles/PMC3146591); VirHostMatcher, Ahlgren et al. (2017) [doi](https://doi.org/10.1093/nar/gkw1002) | Partial | Inner products of Markov-centred counts, with power theory, used to match two corpora |
+| Karlin relative abundance (index [2], [4]); TETRA, Teeling et al. (2004) [doi](https://doi.org/10.1186/1471-2105-5-163) | Partial | Low-order versions of a centred genomic signature |
+| Connectivity Map: Lamb et al. (2006) [doi](https://doi.org/10.1126/science.1132939); Subramanian et al. (2017) [doi](https://doi.org/10.1016/j.cell.2017.10.049) | Same idea, other domain | A frozen signature is scored on independent profiles against a permutation null |
+| Mutational-signature refitting: Rosenthal et al. (2016) [doi](https://doi.org/10.1186/s13059-016-0893-4) | Partial | Fixed 96-context signatures are refitted to new samples |
+| Random-promoter models transferred to native promoters: de Boer et al. (2020) [doi](https://doi.org/10.1038/s41587-019-0315-8); index [58] | Related | Transfer from an assay to the genome, per sequence |
+| k-mer residual of genomic language model embeddings: Civale, Bagdanov & Magi (2026), [NeurIPS poster](https://neurips.cc/virtual/2026/poster/139816) | Partial | Embeddings are split into a linearly k-mer-predictable part and a residual. No interaction-order decomposition |
+| Evo 2 sparse autoencoder features: Brixi et al. (2026) [doi](https://doi.org/10.1038/s41586-026-10176-5); Nair et al. (2026) [PMLR](https://proceedings.mlr.press/v306/nair26a.html) | Related | Features map to biological concepts. No k-mer or Markov baseline was reported |
+| Higher-order interactions recovered from a protein language model: Tsui & Aghazadeh (2024) [arXiv](https://arxiv.org/abs/2405.06645) | Related | Walsh/Fourier interaction recovery, mathematically close to $C^{\otimes r}$, but for proteins |
+
+**Defensible novelty.** "Signature distances" and "projecting a frozen signature" both exist. What may be new is calibrated inference on a **pure top-order** signature, $P_r\log p$ (the part no lower-order margin explains, rather than a residual from a Markov fit), with gene-level uncertainty and a decoy null for transfer. A second possible contribution is to use such signatures as an interaction-order baseline for DNA language models. The scout found nothing beyond linear k-mer composition for DNA models, but that gap rests on an absence of search hits and is not verified.
 
 ## 9. Decisions for O.J.R.
 
