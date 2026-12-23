@@ -1290,18 +1290,25 @@ def stratified_cmh_core(
         df_t_val: float | None,
         ratio_thresh: float = 1.05,
     ) -> tuple[list[int], list[int], list[int], float, float] | None:
-        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1)."""
+        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1).
+
+        Performs the geometric 2-vs-2 line detection with model-covariance statistics
+        (no finite-block jackknife variance noise), then reports the jackknife group
+        test when ``use_jk=True``.
+        """
         code_to_row = {int(sel_arr[i]): i for i in range(sel_arr.size)}
         base_code = int(sel_arr[best_r])
+        w_cur_d: WordScanTable | None = cur_res_d.get("word_table")  # type: ignore[assignment]
         r_words_d: np.ndarray | None = cur_res_d.get("r_words")  # type: ignore[assignment]
         r_blk_d: np.ndarray | None = cur_res_d.get("r_blk_c")  # type: ignore[assignment]
         c_w_d: float | None = cur_res_d.get("c_w")  # type: ignore[assignment]
         v_mat_d: np.ndarray | None = cur_res_d.get("v_mat")  # type: ignore[assignment]
-        if r_words_d is None:
+        if w_cur_d is None or r_words_d is None or v_mat_d is None:
             return None
+        z_mod = np.asarray(w_cur_d.z_score, dtype=np.float64)
 
         best_found: tuple[list[int], list[int], list[int], float, float] | None = None
-        best_abs_z2 = -1.0
+        best_abs_z2_mod = -1.0
         for j in range(r):
             shift = 2 * (r - 1 - j)
             clear_mask = ~(0b11 << shift)
@@ -1313,38 +1320,43 @@ def stratified_cmh_core(
                     rc_wc = int(rc_perm[wc])
                     wc = wc if wc <= rc_wc else rc_wc
                 row_i = code_to_row.get(wc)
-                if row_i is None or row_i in rows_4 or (not active_arr[row_i]) or (not math.isfinite(float(z_cand_arr[row_i]))):
+                if (
+                    row_i is None
+                    or row_i in rows_4
+                    or (not active_arr[row_i])
+                    or (not math.isfinite(float(z_cand_arr[row_i])))
+                    or (not math.isfinite(float(z_mod[row_i])))
+                ):
                     valid_line = False
                     break
                 rows_4.append(row_i)
             if not valid_line or len(rows_4) != 4:
                 continue
-            rows_sorted = sorted(rows_4, key=lambda ri: float(z_cand_arr[ri]), reverse=True)
+            rows_sorted = sorted(rows_4, key=lambda ri: float(z_mod[ri]), reverse=True)
             p_rows = rows_sorted[:2]
             n_rows = rows_sorted[2:]
-            if not (float(z_cand_arr[p_rows[1]]) > 0.0 and float(z_cand_arr[n_rows[0]]) < 0.0):
+            if not (float(z_mod[p_rows[1]]) > 0.0 and float(z_mod[n_rows[0]]) < 0.0):
                 continue
             codes_4 = sel_arr[np.asarray(rows_sorted, dtype=np.intp)]
             c_vec = np.array([1.0, 1.0, -1.0, -1.0], dtype=np.float64)
             num = float(c_vec @ r_words_d[codes_4])
-            if use_jk and r_blk_d is not None and c_w_d is not None and df_t_val is not None:
-                c_blk = c_vec @ r_blk_d[codes_4, :]
-                var_2v2 = float(c_w_d * np.dot(c_blk, c_blk))
-                if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
-                    continue
-                z_2v2 = num / math.sqrt(var_2v2)
-                p_raw = float(_t_two_sided_p(np.array([z_2v2], dtype=np.float64), df=df_t_val)[0])
-            elif v_mat_d is not None:
-                var_2v2 = float(c_vec @ v_mat_d[np.ix_(codes_4, codes_4)] @ c_vec)
-                if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
-                    continue
-                z_2v2 = num / math.sqrt(var_2v2)
-                p_raw = float(2.0 * sp_stats.norm.sf(abs(z_2v2)))
-            else:
+            var_2v2_mod = float(c_vec @ v_mat_d[np.ix_(codes_4, codes_4)] @ c_vec)
+            if var_2v2_mod <= 1e-30 or not math.isfinite(var_2v2_mod):
                 continue
-            max_z_indiv = max(abs(float(z_cand_arr[ri])) for ri in rows_sorted)
-            if abs(z_2v2) >= ratio_thresh * max_z_indiv and abs(z_2v2) > best_abs_z2:
-                best_abs_z2 = abs(z_2v2)
+            z_2v2_mod = num / math.sqrt(var_2v2_mod)
+            max_z_indiv_mod = max(abs(float(z_mod[ri])) for ri in rows_sorted)
+            if abs(z_2v2_mod) >= ratio_thresh * max_z_indiv_mod and abs(z_2v2_mod) > best_abs_z2_mod:
+                if use_jk and r_blk_d is not None and c_w_d is not None and df_t_val is not None:
+                    c_blk = c_vec @ r_blk_d[codes_4, :]
+                    var_2v2 = float(c_w_d * np.dot(c_blk, c_blk))
+                    if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
+                        continue
+                    z_2v2 = num / math.sqrt(var_2v2)
+                    p_raw = float(_t_two_sided_p(np.array([z_2v2], dtype=np.float64), df=df_t_val)[0])
+                else:
+                    z_2v2 = z_2v2_mod
+                    p_raw = float(2.0 * sp_stats.norm.sf(abs(z_2v2_mod)))
+                best_abs_z2_mod = abs(z_2v2_mod)
                 p_grp = min(1.0, float(3 * r) * p_raw)
                 best_found = (rows_sorted, p_rows, n_rows, abs(z_2v2), p_grp)
         return best_found
@@ -1659,7 +1671,7 @@ def stratified_cmh_scan(
     mask: Mask,
     *,
     n_strata: int = 8,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     use_existing_strata: bool = True,
     prior_mode: Literal["E2", "E3"] = "E2",
     pseudocount: float = 0.5,
@@ -1693,7 +1705,7 @@ def e4_gap_stratified_scan(
     min_stratum_count: int = 16,
     min_expected_cell: float = 0.0,
     gc_strata_n: int | None = None,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     mask_idx: int = 0,
 ) -> WordScanTable:
     """Thin wrapper around :func:`stratified_cmh_core` for E4 / GC x gap word CMH."""

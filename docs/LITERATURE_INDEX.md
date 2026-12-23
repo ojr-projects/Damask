@@ -39,7 +39,7 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 - [7] Reinert, G., Schbath, S. & Waterman, M. S. (2000). Probabilistic and statistical properties of words: an overview. *Journal of Computational Biology* **7**(1–2), 1–46. https://doi.org/10.1089/10665270050081360 *(Author PDF linked in proposal §11)*
 - [8] Robin, S., Rodolphe, F. & Schbath, S. (2005). *DNA, words and models: statistics of exceptional words.* Cambridge University Press. ISBN 978-0-521-84729-2. *(Book; no DOI verified; PW — background reference)*
 - [9] Robin, S., Schbath, S. & Vandewalle, V. (2007). Statistical tests to compare motif count exceptionalities. *BMC Bioinformatics* **8**, 84. https://doi.org/10.1186/1471-2105-8-84 *(OA, PMC1838430 — **critical comparator for `O5`/`O7`**)*
-- [10] Martin, D. E. K. (2020). Distributions of pattern statistics in sparse Markov models. *Annals of the Institute of Statistical Mathematics* **72**(4), 895–913. https://doi.org/10.1007/s10463-019-00714-6 *(DMK-D9: issue 4 confirmed; PW)*
+- [10] Martin, D. E. K. (2020). Distributions of pattern statistics in sparse Markov models. *Annals of the Institute of Statistical Mathematics* **72**(4), 895–913. https://doi.org/10.1007/s10463-019-00714-6 *(DMK-D12: issue 4 confirmed; PW)*
 
 ### 2.2 Discriminative, Gapped *k*-mer & Motif Discovery Tools
 
@@ -65,7 +65,7 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 - [27] Birch, M. W. (1963). Maximum likelihood in three-way contingency tables. *Journal of the Royal Statistical Society: Series B (Methodological)* **25**(1), 220–233. https://doi.org/10.1111/j.2517-6161.1963.tb00504.x *(PW — canonical background)*
 - [28] Zelen, M. (1971). The analysis of several 2 × 2 contingency tables. *Biometrika* **58**(1), 129–137. https://doi.org/10.1093/biomet/58.1.129 *(PW — check if exact formula is cited directly in `M6`)*
 - [29] Darroch, J. N. & Ratcliff, D. (1972). Generalized iterative scaling for log-linear models. *The Annals of Mathematical Statistics* **43**(5), 1470–1480. https://doi.org/10.1214/aoms/1177692379 *(OA, Project Euclid)*
-- [30] Haberman, S. J. (1973). The analysis of residuals in cross-classified tables. *Biometrics* **29**(1), 205–220. https://doi.org/10.2307/2529686 *(DMK-D9: issue 1 confirmed; PW — **important for `M6` check**: verify exact adjusted-residual equation)*
+- [30] Haberman, S. J. (1973). The analysis of residuals in cross-classified tables. *Biometrics* **29**(1), 205–220. https://doi.org/10.2307/2529686 *(DMK-D12: issue 1 confirmed; PW — **important for `M6` check**: verify exact adjusted-residual equation)*
 - [31] Bishop, Y. M. M., Fienberg, S. E. & Holland, P. W. (1975). *Discrete multivariate analysis: theory and practice.* MIT Press. ISBN 978-0-262-02113-5. *(Book; no DOI verified; canonical textbook)*
 - [32] Csiszár, I. (1975). *I*-divergence geometry of probability distributions and minimization problems. *The Annals of Probability* **3**(1), 146–158. https://doi.org/10.1214/aop/1176996454 *(OA, Project Euclid)*
 - [33] Diaconis, P. & Sturmfels, B. (1998). Algebraic algorithms for sampling from conditional distributions. *The Annals of Statistics* **26**(1), 363–397. https://doi.org/10.1214/aos/1030563990 *(OA, Project Euclid)*
@@ -75,13 +75,13 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 - [37] Poelwijk, F. J., Krishna, V. & Ranganathan, R. (2016). The context-dependence of mutations: a linkage of formalisms. *PLoS Computational Biology* **12**(6), e1004771. https://doi.org/10.1371/journal.pcbi.1004771 *(OA)*
 - [38] Beentjes, S. V. & Khamseh, A. (2020). Higher-order interactions in statistical physics and machine learning: a model-independent solution to the inverse problem at equilibrium. *Physical Review E* **102**(5), 053314. https://doi.org/10.1103/PhysRevE.102.053314 *(PW journal; OA arXiv:2006.06010)*
 - [39] Jansma, A. (2023). Higher-order interactions and their duals reveal synergy and logical dependence beyond Shannon-information. *Entropy* **25**(4), 648. https://doi.org/10.3390/e25040648 *(OA, PMC10137660)*
-- [40] Liu, Z., Peach, R. L., Mediano, P. A. M. & Barahona, M. (2023). Interaction measures, partition lattices and kernel tests for high-order interactions. *Advances in Neural Information Processing Systems* **36**, 36991–37012. https://arxiv.org/abs/2306.00904 *(DMK-D9: pages 36991–37012; OA arXiv/NeurIPS)*
+- [40] Liu, Z., Peach, R. L., Mediano, P. A. M. & Barahona, M. (2023). Interaction measures, partition lattices and kernel tests for high-order interactions. *Advances in Neural Information Processing Systems* **36**, 36991–37012. https://arxiv.org/abs/2306.00904 *(DMK-D12: pages 36991–37012; OA arXiv/NeurIPS)*
 - [41] Jansma, A. et al. (2025). High order expression dependencies finely resolve cryptic states and subtypes in single cell data. *Molecular Systems Biology* **21**(2), 173–207. https://doi.org/10.1038/s44320-024-00074-1 *(OA)*
-- [42] Tsui, D. et al. (2025). SHAP zero explains biological sequence models with near-zero marginal cost for future queries. *Advances in Neural Information Processing Systems* **38**, 93436–93487. https://arxiv.org/abs/2410.19236 *(DMK-D9: pages 93436–93487; OA arXiv/NeurIPS)*
+- [42] Tsui, D. et al. (2025). SHAP zero explains biological sequence models with near-zero marginal cost for future queries. *Advances in Neural Information Processing Systems* **38**, 93436–93487. https://arxiv.org/abs/2410.19236 *(DMK-D12: pages 93436–93487; OA arXiv/NeurIPS)*
 
 ### 2.4 Calibration, Multiplicity & Significant Pattern Mining
 
-- [43] Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics* **6**(2), 65–70. *(DMK-D9: JSTOR stable URL https://www.jstor.org/stable/4615733 — prior `doi.org/10.2307/4615733` flagged as unregistered DOI; PW — canonical background)*
+- [43] Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics* **6**(2), 65–70. *(DMK-D12: JSTOR stable URL https://www.jstor.org/stable/4615733 — prior `doi.org/10.2307/4615733` flagged as unregistered DOI; PW — canonical background)*
 - [44] Rao, J. N. K. & Scott, A. J. (1981). The analysis of categorical data from complex sample surveys: chi-squared tests for goodness of fit and independence in two-way tables. *Journal of the American Statistical Association* **76**(374), 221–230. https://doi.org/10.1080/01621459.1981.10477633 *(PW — **important for `M6` check** if design-effect formulas are quoted)*
 - [45] Rao, J. N. K. & Scott, A. J. (1984). On chi-squared tests for multiway contingency tables with cell proportions estimated from survey data. *The Annals of Statistics* **12**(1), 46–60. https://doi.org/10.1214/aos/1176346391 *(OA, Project Euclid)*
 - [46] Tarone, R. E. (1990). A modified Bonferroni method for discrete data. *Biometrics* **46**(2), 515–522. https://doi.org/10.2307/2531456 *(PW — **important for `M6` check**: verify exact testability condition)*
@@ -105,7 +105,7 @@ Format: `[N] Last, F. M. et al. (Year). Title in sentence case. *Journal Name* *
 
 ## 3. Summary of Items Flagged for `M6` Check
 
-### 3.1 Metadata Updates & Flagged Items (`DMK-D9`)
+### 3.1 Metadata Updates & Flagged Items (`DMK-D12`)
 - `[10]` Martin (2020) — issue `4` updated.
 - `[30]` Haberman (1973) — issue `1` updated.
 - `[40]` Liu et al. (2023) — NeurIPS 2023 pages updated to `36991–37012`.

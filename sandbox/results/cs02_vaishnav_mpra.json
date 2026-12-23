@@ -38,7 +38,7 @@
       "order": 2,
       "disc_regime": "untested",
       "disc_subtype": "none",
-      "disc_p_mask_adj": NaN,
+      "disc_p_mask_adj": null,
       "disc_eps_rms": 0.28265169624875214,
       "disc_f1": 0.5299135503742354,
       "disc_amari_kl": [
@@ -47,7 +47,7 @@
       ],
       "conf_regime": "untested",
       "conf_subtype": "none",
-      "conf_p_mask_adj": NaN,
+      "conf_p_mask_adj": null,
       "conf_top_axis": "ID_pair",
       "disc_bf_flag": false
     },
@@ -59,7 +59,7 @@
       "order": 2,
       "disc_regime": "untested",
       "disc_subtype": "none",
-      "disc_p_mask_adj": NaN,
+      "disc_p_mask_adj": null,
       "disc_eps_rms": 0.20698187016287092,
       "disc_f1": 0.47434794237094097,
       "disc_amari_kl": [
@@ -68,7 +68,7 @@
       ],
       "conf_regime": "untested",
       "conf_subtype": "none",
-      "conf_p_mask_adj": NaN,
+      "conf_p_mask_adj": null,
       "conf_top_axis": "ID_pair",
       "disc_bf_flag": false
     },
@@ -80,7 +80,7 @@
       "order": 2,
       "disc_regime": "untested",
       "disc_subtype": "none",
-      "disc_p_mask_adj": NaN,
+      "disc_p_mask_adj": null,
       "disc_eps_rms": 0.09658298317358768,
       "disc_f1": 0.6617899648047241,
       "disc_amari_kl": [
@@ -89,7 +89,7 @@
       ],
       "conf_regime": "untested",
       "conf_subtype": "none",
-      "conf_p_mask_adj": NaN,
+      "conf_p_mask_adj": null,
       "conf_top_axis": "SW_all",
       "disc_bf_flag": false
     },
@@ -101,7 +101,7 @@
       "order": 2,
       "disc_regime": "untested",
       "disc_subtype": "none",
-      "disc_p_mask_adj": NaN,
+      "disc_p_mask_adj": null,
       "disc_eps_rms": 0.0551651514895419,
       "disc_f1": 0.3987975530750917,
       "disc_amari_kl": [
@@ -110,7 +110,7 @@
       ],
       "conf_regime": "untested",
       "conf_subtype": "none",
-      "conf_p_mask_adj": NaN,
+      "conf_p_mask_adj": null,
       "conf_top_axis": "RY_all",
       "disc_bf_flag": false
     },
@@ -265,8 +265,8 @@
     "C5 continuous expression trend (r>=3): 3/3 testable masks",
     "lsgkm (cluster-split): available=True, auc=0.9953463234248329, p=7.497823947412262e-136"
   ],
-  "elapsed_sec": 7.994068587002403,
+  "elapsed_sec": 22.869984730001306,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T11:44:39Z"
+  "timestamp_utc": "2026-12-23T12:12:57Z"
 }

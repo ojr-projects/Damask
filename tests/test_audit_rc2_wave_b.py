@@ -151,3 +151,102 @@ def test_dmk_s14_s15_s16_surrogate_pool_c3_warn_and_strand_inherit() -> None:
     )
     with pytest.warns(UserWarning, match="deprecated"):
         pipeline.scan_contrast(c_bin, ScanConfig(max_span=3, orders=(3,)), masks=[Mask((0, 1, 2))], n_perm=19, max_peel=4)
+
+
+def test_pass11_non_cmh_decomp_sparse_and_short_corpus() -> None:
+    """CRITICAL-2: gc_stratify=False + decomposition must not crash <=50 kb and must enforce DMK-S7."""
+    rng = np.random.default_rng(1101)
+    p20 = np.array([0.4, 0.1, 0.1, 0.4])
+    for length in (50_000, 120_000):
+        c = io.corpus_from_sequences([rng.choice(4, size=length, p=p20).astype(np.uint8)], strand_mode="single")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res = pipeline.scan_background(
+                c,
+                ScanConfig(max_span=5, orders=(5,), explainer="E2", strand_mode="single"),
+                masks=[Mask((0, 1, 2, 3, 4))],
+                gc_stratify=False,
+                decomposition=DecompositionConfig(),
+            )
+        assert math.isnan(res.mask_results[0].p_value)
+        assert res.decomposition_cards is not None
+        assert res.decomposition_cards[0].regime == "untested"
+
+
+def test_pass11_sparse_mask_does_not_pollute_contrast_mask_max_null() -> None:
+    """IMPORTANT-1: sparse-excluded masks must not update mask_max_null in C1, C5, C7."""
+    rng = np.random.default_rng(1102)
+    p20 = np.array([0.40, 0.10, 0.10, 0.40])
+    seqs = [rng.choice(4, size=600, p=p20).astype(np.uint8) for _ in range(40)]
+    lbl = np.array([0] * 20 + [1] * 20, dtype=np.int32)
+    cov = rng.normal(size=40)
+    cc = io.corpus_from_sequences(seqs, labels=lbl, covariates=cov, strand_mode="single")
+    m3 = Mask((0, 1, 2))
+    m4 = Mask((0, 1, 2, 3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        c1_only = contrasts.permutation_max_t_c1(cc, [m3], n_perm=39, seed=7, stratified=False, allow_r2_inference=True)
+        c1_both = contrasts.permutation_max_t_c1(cc, [m3, m4], n_perm=39, seed=7, stratified=False, allow_r2_inference=True)
+        c5_only = contrasts.permutation_trend_c5(cc, [m3], covariates=cov, n_perm=39, seed=7, stratified=False, auto_gc_strata=False)
+        c5_both = contrasts.permutation_trend_c5(cc, [m3, m4], covariates=cov, n_perm=39, seed=7, stratified=False, auto_gc_strata=False)
+        c7_only = contrasts.within_sequence_strand_c7(cc, [m3], n_boot=39, seed=7)
+        c7_both = contrasts.within_sequence_strand_c7(cc, [m3, m4], n_boot=39, seed=7)
+    for only, both in ((c1_only, c1_both), (c5_only, c5_both), (c7_only, c7_both)):
+        assert bool(both.mask_excluded_sparse[1])
+        assert not bool(both.mask_excluded_sparse[0])
+        assert np.allclose(only.mask_max_null, both.mask_max_null)
+        assert np.isclose(float(only.mask_p_adj[0]), float(both.mask_p_adj[0]))
+
+
+def test_pass11_ipf_nonconverged_cli_defaults_and_holm_p_min_effect(tmp_path) -> None:
+    """IMPORTANT-2, -3, -4: n_ipf_nonconverged, CLI defaults/--allow-r2, Holm p_min_effect persisted."""
+    from damask import cli, decomposition
+    from damask.types import MaskDecompositionCard
+
+    rng = np.random.default_rng(1103)
+    seqs = [rng.integers(0, 4, size=600, dtype=np.uint8) for _ in range(16)]
+    lbl = np.array([0] * 8 + [1] * 8, dtype=np.int32)
+    c_bg = io.corpus_from_sequences([rng.integers(0, 4, size=30_000, dtype=np.uint8)], strand_mode="single")
+    c_ct = io.corpus_from_sequences(seqs, labels=lbl, strand_mode="single")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_bg_nc = pipeline.run_background_scan(
+            c_bg,
+            ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", ipf_max_iter=1),
+            masks=[Mask((0, 1, 2))],
+            calibration_mode="block_jackknife",
+        )
+        r_ct_nc = pipeline.run_contrast_scan(
+            c_ct,
+            ScanConfig(max_span=3, orders=(3,), strand_mode="single", ipf_max_iter=1),
+            masks=[Mask((0, 1, 2))],
+            n_perm=19,
+        )
+    assert r_bg_nc.n_ipf_nonconverged > 0
+    assert r_ct_nc.n_ipf_nonconverged > 0
+
+    # CLI defaults parity with ScanConfig and damask trend --allow-r2.
+    parser = cli.build_parser()
+    ns_bg = parser.parse_args(["background", "x.fa", "--out-dir", str(tmp_path)])
+    sc_def = ScanConfig()
+    assert tuple(int(x) for x in ns_bg.orders.split(",")) == sc_def.orders
+    assert ns_bg.max_span == sc_def.max_span
+    ns_tr = parser.parse_args(["trend", "x.fa", "--covariates", "c.tsv", "--allow-r2", "--out-dir", str(tmp_path)])
+    assert ns_tr.allow_r2 is True
+
+    # IMPORTANT-4: Holm-adjusted p_min_effect written back to card.p_min_effect.
+    def _mk_card(pos, p_me):
+        return MaskDecompositionCard(
+            mask=Mask(pos), order=len(pos), span=pos[-1] - pos[0] + 1, gaps=0,
+            geometry_family="contiguous", g2_init=100.0, df_eff=10.0, cal_scale=1.0,
+            p_mask_cal=0.001, p_mask_adj=0.001, epsilon_rms=0.1, p_min_effect=p_me,
+            delta0_mask=0.02, amari_order_kl=(), f_peel_star_1=0.1, f_peel_star_kmax=0.2,
+            k_peeled=1, n_aliased_peels=0, alias_flag=False, g2_res_kmax=80.0,
+            p_res_cal=0.001, k_max_used=4, sw_all_share=0.0, sw_all_sign=0.0,
+            top_phys_axis="none", top_phys_share=0.0, regime="null", diffuse_subtype="none",
+            geometry_concentration=0.0, admissibility_flags={"calibrated": True},
+        )
+    adj_cards = decomposition.apply_decomposition_fwer([_mk_card((0, 1, 2), 0.03), _mk_card((0, 1, 3), 0.04)], alpha=0.05)
+    assert math.isclose(adj_cards[0].p_min_effect, 0.06)
+    assert math.isclose(adj_cards[1].p_min_effect, 0.06)
+    assert adj_cards[0].regime == "below_min_effect"

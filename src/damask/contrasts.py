@@ -1633,7 +1633,8 @@ def permutation_max_t_c1(
         else:
             z_all_m = np.zeros(n_cols, dtype=np.float64)
         mask_z_obs[m_i] = float(z_all_m[0])
-        mask_max_null = np.maximum(mask_max_null, z_all_m[1:])
+        if not mask_excluded_sparse[m_i]:
+            mask_max_null = np.maximum(mask_max_null, z_all_m[1:])
 
     # Phipson-Smyth max-T adjusted p-values for words and masks
     sorted_w = np.sort(word_max_null)
@@ -2164,7 +2165,8 @@ def permutation_trend_c5(
         sd_tm = max(float(np.std(t_m)), 1e-12)
         z_m = (t_m - float(np.mean(t_m))) / sd_tm
         mask_z_obs[m_i] = float(z_m[0])
-        np.maximum(mask_max_null, z_m[1:], out=mask_max_null)
+        if not mask_excl[m_i]:
+            np.maximum(mask_max_null, z_m[1:], out=mask_max_null)
 
     sorted_w = np.sort(word_max_null)
     word_p_l: list[np.ndarray] = []
@@ -2368,7 +2370,8 @@ def _within_sequence_rademacher_core(
         sd_t = max(float(np.std(all_t)), 1e-12)
         z_all_m = (all_t - float(np.mean(all_t))) / sd_t
         mask_z_obs[m_i] = float(z_all_m[0])
-        np.maximum(mask_max_null, z_all_m[1:], out=mask_max_null)
+        if not mask_excl[m_i]:
+            np.maximum(mask_max_null, z_all_m[1:], out=mask_max_null)
 
     sorted_w = np.sort(word_max_null)
     word_p_l: list[np.ndarray] = []

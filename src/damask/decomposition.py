@@ -1025,6 +1025,7 @@ def apply_decomposition_fwer(
         updated.append(
             dataclasses.replace(
                 c,
+                p_min_effect=p_me_use,
                 regime=regime,
                 diffuse_subtype=subtype,
                 admissibility_flags=flags_g,
@@ -1377,7 +1378,7 @@ def decompose_background_mask(
     max_iter: int = 2000,
     max_boot: int | None = None,
 ) -> MaskDecompositionCard:
-    """Run Phase-4A four-label decomposition on a background ``MaskCountTable``."""
+    """Run Phase-4A two-active-label decomposition on a background ``MaskCountTable``."""
     if table.label_levels is not None:
         raise ValueError("decompose_background_mask requires a background table (label_levels=None)")
     cfg = DecompositionConfig() if config is None else config
@@ -1622,7 +1623,7 @@ def decompose_contrast_mask(
     max_iter: int = 2000,
     use_cpp: bool = True,
 ) -> MaskDecompositionCard:
-    """Run Phase-4A four-label decomposition on a binary contrast ``MaskCountTable``."""
+    """Run Phase-4A two-active-label decomposition on a binary contrast ``MaskCountTable``."""
     if table.label_levels is None:
         raise ValueError("decompose_contrast_mask requires a contrast table (label_levels != None)")
     if len(table.label_levels) != 2 or int(np.asarray(table.counts).shape[-1]) != 2:

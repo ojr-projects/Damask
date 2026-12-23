@@ -286,8 +286,8 @@ def _write_fasta(corpus: Corpus, out_path: Path) -> None:
 
 
 def _add_common_scan_args(p: argparse.ArgumentParser, *, allow_both_strand: bool = True) -> None:
-    p.add_argument("--orders", default="2,3,4", help="Comma-separated mask orders (default: 2,3,4).")
-    p.add_argument("--max-span", type=int, default=6, help="Maximum mask span w (default: 6).")
+    p.add_argument("--orders", default="2,3,4,5", help="Comma-separated mask orders (default: 2,3,4,5).")
+    p.add_argument("--max-span", type=int, default=12, help="Maximum mask span w (default: 12).")
     if allow_both_strand:
         p.add_argument("--strand", choices=("both", "single"), default="both", help="Strand mode (default: both).")
     else:
@@ -532,6 +532,7 @@ def _cmd_trend(args: argparse.Namespace) -> int:
         n_perm=args.n_perm,
         stratified=not args.unstratified,
         n_strata=args.n_strata,
+        allow_r2_inference=args.allow_r2,
     )
 
     out_dir: Path = args.out_dir
@@ -802,6 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--n-perm", type=int, default=500, help="Permutations (default: 500).")
     p_tr.add_argument("--unstratified", action="store_true", help="Disable GC/strata-restricted permutation.")
     p_tr.add_argument("--n-strata", type=int, default=8, help="Number of auto GC strata (default: 8).")
+    p_tr.add_argument("--allow-r2", action="store_true", help="Opt in to inferential p-values on r=2 trend masks (use with shuffled-base control).")
     _add_common_scan_args(p_tr)
     p_tr.set_defaults(handler=_cmd_trend)
 

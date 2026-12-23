@@ -60,6 +60,16 @@ def rate_record(k: int, n: int, *, nominal: float = 0.05, upper_tol: float = 0.1
     }
 
 
+def _sanitize_json(obj: Any) -> Any:
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json(v) for v in obj]
+    return obj
+
+
 def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> Path:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out = dict(payload)
@@ -68,5 +78,5 @@ def save_result_json(name: str, payload: dict[str, Any], elapsed_sec: float) -> 
     out.setdefault("platform", platform.platform())
     out.setdefault("timestamp_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     path = RESULTS_DIR / name
-    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    path.write_text(json.dumps(_sanitize_json(out), indent=2, allow_nan=False), encoding="utf-8")
     return path

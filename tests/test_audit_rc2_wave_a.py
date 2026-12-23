@@ -66,6 +66,61 @@ def test_dmk_s1_2v2_degenerate_motif_grouping() -> None:
         assert detected == 15, f"{name}: detected {detected}/15"
 
 
+def test_dmk_s1_default_scan_background_2v2_all_designs() -> None:
+    """Default scan_background() (gc_block_jackknife) must not report only unplanted words."""
+    cases = [
+        ("TAG", 80_000, ["TAG"], 1200, "single", 1000),
+        ("TAG+TCG_mod", 80_000, ["TAG", "TCG"], 1400, "single", 1100),
+        ("TAG+TCG_str", 80_000, ["TAG", "TCG"], 3000, "single", 1200),
+        ("CACG+CATG", 120_000, ["CACG", "CATG"], 1200, "both", 1300),
+    ]
+    base_lut = {"A": 0, "C": 1, "G": 2, "T": 3}
+    for name, length, words, n_plant, strand, seed0 in cases:
+        order = len(words[0])
+        m = Mask(tuple(range(order)))
+        planted_codes = {masks.str_to_word_code(w) for w in words}
+        if strand == "both":
+            rc = masks.build_rc_word_perm(order)
+            planted_codes |= {int(rc[c]) for c in list(planted_codes)}
+        wrong_only = 0
+        detected = 0
+        grouped = 0
+        for rep in range(15):
+            rng = np.random.default_rng(seed0 + rep)
+            b = rng.integers(0, 4, size=length, dtype=np.uint8)
+            for _ in range(n_plant):
+                p = int(rng.integers(0, length - order))
+                w = words[int(rng.integers(0, len(words)))]
+                b[p : p + order] = [base_lut[ch] for ch in w]
+            c = io.corpus_from_sequences([b], strand_mode=strand)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                res = pipeline.scan_background(
+                    c,
+                    ScanConfig(max_span=order, orders=(order,), explainer="E2", strand_mode=strand, peel_alpha=1e-4),
+                    masks=[m],
+                )
+            wt = res.words
+            rej_codes = {int(wt.word_code[i]) for i in np.flatnonzero(res.rejected)}
+            if rej_codes:
+                if rej_codes & planted_codes:
+                    detected += 1
+                else:
+                    wrong_only += 1
+            if any(
+                str(wt.test_kind[i]) in ("T2a_alias_group", "T2b_alias_group", "T2b_aliased")
+                and int(wt.alias_group[i]) >= 0
+                for i in np.flatnonzero(res.rejected)
+            ):
+                grouped += 1
+        assert wrong_only == 0, f"{name}: {wrong_only}/15 default scan_background wrong-only"
+        assert detected == 15, f"{name}: detected {detected}/15"
+        if name == "TAG":
+            assert grouped == 0, f"TAG single-word spike unexpectedly grouped {grouped}/15"
+        else:
+            assert grouped >= 13, f"{name}: expected 2-vs-2 grouping >= 13/15, got {grouped}/15"
+
+
 def test_dmk_s1_collinear_alias_preserves_finite_stats() -> None:
     """Collinear alias groups retain finite delta_hat, z_score, p_value, and unpeeled stats."""
     rng = np.random.default_rng(99)

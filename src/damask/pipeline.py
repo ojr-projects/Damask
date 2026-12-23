@@ -816,6 +816,7 @@ def run_background_scan(
 
         use_unified_cmh = (cfg.explainer == "E4") or (calibration_mode in ("gc_cmh", "gc_block_jackknife"))
         is_r2_desc_gc = False
+        mask_insufficient_blocks = False
         if use_unified_cmh:
             use_gc = calibration_mode in ("gc_cmh", "gc_block_jackknife")
             use_e4 = cfg.explainer == "E4"
@@ -849,6 +850,7 @@ def run_background_scan(
             m_res = cmh_res.mask_result
             n_ipf_nc_total += int(getattr(cmh_res, "n_ipf_nonconverged", 0))
             if bool(getattr(cmh_res, "insufficient_blocks", False)):
+                mask_insufficient_blocks = True
                 any_insufficient_blocks = True
             if calibration_mode == "gc_block_jackknife" and cmh_res.word_p_jk is not None and cmh_res.word_z_jk is not None:
                 w_tbl.z_score[:] = cmh_res.word_z_jk
@@ -867,7 +869,7 @@ def run_background_scan(
                     warnings.warn(
                         "Under GC stratification with min_effect_delta0=0, r=2 masks are "
                         "reported as descriptive (p_value=NaN, excluded from FWER family) "
-                        "because unaligned isochore edges bias 5 kb windows (P4-B4). Set "
+                        "because unaligned isochore edges bias GC-stratified windows (P4-B4). Set "
                         "min_effect_delta0 > 0 to test r=2 against a minimum effect.",
                         UserWarning,
                         stacklevel=2,
@@ -959,6 +961,10 @@ def run_background_scan(
                     )
                 else:
                     m_res, w_tbl = m_res0, w_tbl0
+                if m_res0.ipf is not None and not m_res0.ipf.converged:
+                    n_ipf_nc_total += 1
+                if has_cal_peel and m_res.ipf is not None and not m_res.ipf.converged:
+                    n_ipf_nc_total += 1
                 _apply_block_jackknife_to_word_table(w_tbl, bvar)
             else:
                 m_res, w_tbl, fisher0 = stats.scan_mask_with_peeling(
@@ -971,6 +977,8 @@ def run_background_scan(
                     tol=cfg.ipf_tol,
                     max_iter=cfg.ipf_max_iter,
                 )
+                if m_res.ipf is not None and not m_res.ipf.converged:
+                    n_ipf_nc_total += 1
                 cur_df_t = np.full(len(w_tbl), np.inf, dtype=np.float64)
 
             if rao_scott and block_tbl is not None:
@@ -979,6 +987,7 @@ def run_background_scan(
                 )
             if calibration_mode == "block_jackknife" and (block_tbl is None or block_tbl.n_blocks < 4):
                 # DMK-S3: fail closed on insufficient blocks for non-CMH block jackknife too.
+                mask_insufficient_blocks = True
                 any_insufficient_blocks = True
                 w_tbl.p_value[:] = np.nan
                 w_tbl.z_score[:] = np.nan
@@ -1060,8 +1069,7 @@ def run_background_scan(
         if decomposition is not None:
             is_calibrated_bg = bool(
                 (calibration_mode in ("block_jackknife", "gc_cmh", "gc_block_jackknife") or rao_scott)
-                and not (use_unified_cmh and bool(getattr(cmh_res, "insufficient_blocks", False)))
-                and not (calibration_mode == "block_jackknife" and any_insufficient_blocks)
+                and not mask_insufficient_blocks
             )
             overrides_bg: dict[str, bool | None] = {
                 "calibrated": is_calibrated_bg,
@@ -1129,24 +1137,82 @@ def run_background_scan(
                     max_boot=decomp_max_boot,
                 )
             else:
-                d_prior: np.ndarray | None = None
-                if cfg.explainer == "E3":
-                    m_ord_d = priors.markov_order_for_mask(m)
-                    k_arr_d = None if m_ord_d == 0 else kmer_counts_by_k[m_ord_d + 1]
-                    d_prior = priors.markov_mixture_prior_for_mask(
-                        m, k_arr_d, pseudocount=cfg.prior_pseudocount, strand_mode=cfg.strand_mode
-                    )
-                d_blk: BlockCountTables | None = None
-                if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
-                    d_blk = counting.count_mask_blocks(
-                        work_corpus, m, block_size=cfg.block_size, max_blocks=cfg.max_blocks
-                    )
+                d_blk: BlockCountTables | None = (
+                    block_tbl
+                    if (block_tbl is not None and block_tbl.n_blocks >= 2)
+                    else None
+                )
+                post_peel_fn = None
+                if (
+                    block_tbl is not None
+                    and block_tbl.n_blocks >= 4
+                    and (calibration_mode == "block_jackknife" or rao_scott)
+                ):
+                    _tbl_c = tbl
+                    _blk_c = block_tbl
+                    _prior_c = q_prior
+                    _is_pal_c = is_pal_both
+                    _rc_c = build_rc_word_perm(m.order).astype(np.intp) if is_pal_both else None
+                    _tol_c = cfg.ipf_tol
+                    _max_iter_c = cfg.ipf_max_iter
+                    _min_exp_c = float(cfg.min_expected_cell)
+                    _sp_pol_c = cfg.sparse_policy
+                    _max_boot_c = decomp_max_boot
+
+                    def _post_peel_nc(blank_mask: np.ndarray) -> MaskTestResult:
+                        ipf_p = ipf.ipf(
+                            _tbl_c.counts,
+                            prior=_prior_c,
+                            mask=blank_mask,
+                            tol=_tol_c,
+                            max_iter=_max_iter_c,
+                            compute_diagnostics=False,
+                        )
+                        tot_p = float(np.sum(_tbl_c.counts))
+                        zero_tol_p = (
+                            1e-11 * tot_p / float(max(1, int(np.size(_tbl_c.counts))))
+                            if (ipf_p.has_boundary_zeros and tot_p > 0.0)
+                            else 0.0
+                        )
+                        f_p = stats.build_null_space_fisher(
+                            ipf_p.expected,
+                            active_mask=blank_mask,
+                            is_palindromic_both_strand=_is_pal_c,
+                            rc_word_perm=_rc_c,
+                            zero_tol=zero_tol_p,
+                        )
+                        t1_p = stats.test_mask_t1(_tbl_c, ipf_p, fisher=f_p)
+                        if f_p.effective_df > 0:
+                            t1_p = calibration.rao_scott_scale_t1(
+                                t1_p, _tbl_c, _blk_c, f_p, max_boot=_max_boot_c
+                            )
+                        active_exp_p = np.asarray(ipf_p.expected, dtype=np.float64).ravel()[
+                            np.asarray(blank_mask, dtype=bool).ravel()
+                        ]
+                        if (
+                            _min_exp_c > 0.0
+                            and _sp_pol_c != "none"
+                            and (active_exp_p.size == 0 or float(np.min(active_exp_p)) < _min_exp_c)
+                        ):
+                            t1_p = MaskTestResult(
+                                mask=t1_p.mask,
+                                g2=t1_p.g2,
+                                df=t1_p.df,
+                                p_value=float("nan"),
+                                rs_scale=t1_p.rs_scale,
+                                df_eff=t1_p.df_eff,
+                                ipf=t1_p.ipf,
+                            )
+                        return t1_p
+
+                    post_peel_fn = _post_peel_nc
+
                 card = decomp_mod.decompose_background_mask(
                     tbl,
-                    prior=d_prior,
+                    prior=q_prior,
                     block_tables=d_blk,
-                    omnibus_result=None,
-                    post_peel_omnibus_fn=None,
+                    omnibus_result=m_res,
+                    post_peel_omnibus_fn=post_peel_fn,
                     config=decomposition,
                     alpha=a,
                     admissibility_overrides=overrides_bg,
@@ -1236,6 +1302,13 @@ def run_background_scan(
         rejected,
         strand_mode=cfg.strand_mode,
     )
+
+    if n_ipf_nc_total > 0:
+        warnings.warn(
+            f"IPF failed to converge in {n_ipf_nc_total} solve(s) during background scan (DMK-S16).",
+            UserWarning,
+            stacklevel=2,
+        )
 
     if any_insufficient_blocks:
         cal_label = "insufficient_blocks"
@@ -1443,6 +1516,7 @@ def run_contrast_scan(
     c1_sparse_warned = False
     c1_sparse_masked = 0
 
+    n_ipf_nc_c1 = 0
     for idx, m in enumerate(resolved_masks):
         if cfg.explainer == "E4" and m.span > cfg.e4_max_span:
             raise ValueError(
@@ -1460,6 +1534,8 @@ def run_contrast_scan(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
         )
+        if m_res.ipf is not None and not m_res.ipf.converged:
+            n_ipf_nc_c1 += 1
         if cfg.explainer == "E4" and e4_work_corpus is not None:
             m_res = contrasts.e4_gap_stratified_contrast_c1(
                 e4_work_corpus,
@@ -1469,6 +1545,8 @@ def run_contrast_scan(
                 tol=cfg.ipf_tol,
                 max_iter=cfg.ipf_max_iter,
             )
+            if m_res.ipf is not None and not m_res.ipf.converged:
+                n_ipf_nc_c1 += 1
 
         # Honor min_expected_cell on non-max_t asymptotic C1 paths (P4-W1).
         if (
@@ -1667,6 +1745,13 @@ def run_contrast_scan(
             for i_m, mr in enumerate(mask_results_c1)
         ]
 
+    if n_ipf_nc_c1 > 0:
+        warnings.warn(
+            f"IPF failed to converge in {n_ipf_nc_c1} solve(s) during contrast scan (DMK-S16).",
+            UserWarning,
+            stacklevel=2,
+        )
+
     return ContrastScanResult(
         config=cfg,
         masks=resolved_masks,
@@ -1679,6 +1764,7 @@ def run_contrast_scan(
         decomposition_cards=c1_decomp_cards,
         geometry_summaries=c1_geom_summaries,
         suppressed_diffuse_mask=c1_supp_mask,
+        n_ipf_nonconverged=n_ipf_nc_c1,
     )
 
 
