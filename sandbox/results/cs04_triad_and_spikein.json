@@ -3,21 +3,21 @@
   "status": "PASS",
   "triad": {
     "ecoli": {
-      "n_rejected": 112,
+      "n_rejected": 101,
       "regime": "diffuse",
       "f1": 0.19636072449147182,
       "k_peeled": 8,
       "note": "Whole bacterial genomes at r=4, delta0=0 classify diffuse because 9-10 bp USS/DUS span 6-7 overlapping 4-mers atop genome-wide coding/RM structure."
     },
     "hinf": {
-      "n_rejected": 119,
+      "n_rejected": 107,
       "regime": "diffuse",
       "f1": 0.2066135913751123,
       "k_peeled": 8,
       "note": "Whole bacterial genomes at r=4, delta0=0 classify diffuse because 9-10 bp USS/DUS span 6-7 overlapping 4-mers atop genome-wide coding/RM structure."
     },
     "nmen": {
-      "n_rejected": 88,
+      "n_rejected": 106,
       "regime": "diffuse",
       "f1": 0.21562035992138978,
       "k_peeled": 8,
@@ -25,18 +25,18 @@
     },
     "max_selex_cacgtg": {
       "status": "PASS",
-      "n_rejected": 49,
+      "n_rejected": 43,
       "has_core_top10": true,
       "top_hits": [
         "CACG",
         "ACGT",
         "CGCG",
+        "CGTA",
         "CGCA",
-        "CGTC",
-        "CACC"
+        "CGTC"
       ],
       "regime": "concentrated",
-      "f1": 0.6461088421248463
+      "f1": 0.6605862520079342
     },
     "ecoli_cds_vs_intergenic": {
       "n_per_group": 593,
@@ -82,16 +82,17 @@
     }
   ],
   "key_findings": [
-    "CS4 genome ecoli: regime=diffuse, f1=0.196, rej=112 (expected diffuse at r=4)",
-    "CS4 genome hinf: regime=diffuse, f1=0.207, rej=119 (expected diffuse at r=4)",
-    "CS4 genome nmen: regime=diffuse, f1=0.216, rej=88 (expected diffuse at r=4)",
-    "CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.646, rej=49, top=['CACG', 'ACGT', 'CGCG', 'CGCA']",
+    "CS4 genome ecoli: regime=diffuse, f1=0.196, rej=101 (expected diffuse at r=4)",
+    "CS4 genome hinf: regime=diffuse, f1=0.207, rej=107 (expected diffuse at r=4)",
+    "CS4 genome nmen: regime=diffuse, f1=0.216, rej=106 (expected diffuse at r=4)",
+    "CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']",
     "CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}",
     "CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]"
   ],
-  "elapsed_sec": 1.8900903610010573,
+  "elapsed_sec": 1.9692385960006504,
   "omp_num_threads": "4",
+  "git_commit": "793ce6a",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T11:59:17Z"
+  "timestamp_utc": "2026-12-23T14:18:51Z"
 }

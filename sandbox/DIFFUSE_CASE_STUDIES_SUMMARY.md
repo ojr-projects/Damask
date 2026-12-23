@@ -4,17 +4,17 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 
 | Case | Status | Runtime | Description |
 |---|---|---:|---|
-| `CS1` | **COMPLETED** | 29.7 s | Human 5' UTR MPRA (GSM3130436) |
-| `CS2` | **COMPLETED** | 22.9 s | Vaishnav yeast random promoters |
-| `CS3` | **PASS** | 16.8 s | C10 E. coli CDS surrogates + e5/e6 null screens |
-| `CS4` | **PASS** | 1.9 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
-| `CS5` | **COMPLETED** | 7.3 s | Junction-cropped human 5'/3' splice sites |
+| `CS1` | **COMPLETED** | 9.7 s | Human 5' UTR MPRA (GSM3130436) |
+| `CS2` | **COMPLETED** | 8.7 s | Vaishnav yeast random promoters |
+| `CS3` | **PASS** | 17.1 s | C10 E. coli CDS surrogates + e5/e6 null screens |
+| `CS4` | **PASS** | 2.0 s | Focal/Hybrid/Diffuse triad + spike-in recovery |
+| `CS5` | **COMPLETED** | 1.6 s | Junction-cropped human 5'/3' splice sites |
 
 ## Findings
 
 ### CS1: Human 5' UTR MPRA (GSM3130436) (`COMPLETED`)
 - CS1 unique UTRs (total>=100, trim_3p=9): 245504; decile C1 (r>=3) disc rej=0, conf rej=0, base-shuffled ctrl rej=0
-- uATG prevalence: low MRL=98.4% vs high MRL=25.4%; uATG-filtered (n=96/grp) r=4 rej=0, d=4,5 sig=0/2 (RNA base-pairing claim retracted)
+- uATG prevalence (direct count, no r=3 mask tested): low MRL=98.4% vs high MRL=25.4%; uATG-filtered (n=96/grp, weak evidence) r=4 rej=0, d=4,5 sig=0/2 (RNA base-pairing claim retracted)
 - C5 continuous rl trend (r>=3): 1/3 testable masks
 - lsgkm (cluster-split): available=True, auc=0.9139893333333333, p=1.2505284766313446e-169
 
@@ -35,10 +35,10 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 - e6 null screen (100 modules): 10/200 = 0.050
 
 ### CS4: Focal/Hybrid/Diffuse triad + spike-in recovery (`PASS`)
-- CS4 genome ecoli: regime=diffuse, f1=0.196, rej=112 (expected diffuse at r=4)
-- CS4 genome hinf: regime=diffuse, f1=0.207, rej=119 (expected diffuse at r=4)
-- CS4 genome nmen: regime=diffuse, f1=0.216, rej=88 (expected diffuse at r=4)
-- CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.646, rej=49, top=['CACG', 'ACGT', 'CGCG', 'CGCA']
+- CS4 genome ecoli: regime=diffuse, f1=0.196, rej=101 (expected diffuse at r=4)
+- CS4 genome hinf: regime=diffuse, f1=0.207, rej=107 (expected diffuse at r=4)
+- CS4 genome nmen: regime=diffuse, f1=0.216, rej=106 (expected diffuse at r=4)
+- CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.661, rej=43, top=['CACG', 'ACGT', 'CGCG', 'CGTA']
 - CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 spike-in recovery (default n_seqs=None): [(0.0, 0.00039314516129032237, False), (20.0, 0.0017237903225806456, False), (60.0, 0.0037600806451612914, False), (150.0, 0.005756048387096771, True)]

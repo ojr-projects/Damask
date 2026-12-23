@@ -111,7 +111,7 @@
     "col_permuted_n_rejected": 0,
     "obs_r3_g2_sum": 161.1389549602782,
     "col_permuted_r3_g2_sum": 60.95488140646755,
-    "c5_n_sig_masks": 1,
+    "c5_n_sig_masks": 2,
     "cards": [
       {
         "mask": [
@@ -190,8 +190,9 @@
     "5'SS cropped [17:26]: disc rej=8, conf rej=3, col-permuted rej=5 (r3 G2 obs=137.5 vs colperm=132.7), base-shuf rej=0, lsgkm auc=0.9759791490560721",
     "3'SS cropped [8:23]: disc rej=7, conf rej=6, col-permuted rej=0 (r3 G2 obs=161.1 vs colperm=61.0), base-shuf rej=0, lsgkm auc=0.771192"
   ],
-  "elapsed_sec": 7.281837479000387,
+  "elapsed_sec": 1.5941321479986073,
   "omp_num_threads": "4",
+  "git_commit": "793ce6a",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T12:13:05Z"
+  "timestamp_utc": "2026-12-23T14:18:53Z"
 }
