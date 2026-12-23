@@ -2627,9 +2627,11 @@ def within_sequence_bins_c6(
     exact Rung-3 influence-score studentized Rademacher wild bootstrap across
     sequence units.
 
-    Note: assumes pooled-bin exchangeability under the null. Heterogeneous
-    *between-sequence* GC variance across position bins can cause pooled
-    Simpson's-paradox inflation, especially at ``r=2``.
+    Note: ``r = 2`` masks are excluded by default (``NaN`` + warning;
+    ``DMK-S22``) because heterogeneous *between-sequence* GC variance across
+    position bins causes pooled Simpson's-paradox inflation at ``r = 2``. Pass
+    ``allow_r2_inference=True`` only alongside a within-sequence base-shuffled
+    control. More generally, pooled-bin exchangeability is assumed under the null.
     """
     if corpus.strand_mode != "single":
         raise ValueError(f"within_sequence_bins_c6 requires strand_mode='single', got {corpus.strand_mode!r}")

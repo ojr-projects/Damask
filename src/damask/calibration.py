@@ -473,6 +473,19 @@ def rao_scott_scale_t1(
     )
 
     d = int(fisher.effective_df)
+    if (
+        not math.isfinite(t1_res.p_value)
+        or (t1_res.ipf is not None and not t1_res.ipf.converged)
+    ):
+        return MaskTestResult(
+            mask=t1_res.mask,
+            g2=t1_res.g2,
+            df=t1_res.df,
+            p_value=float("nan"),
+            rs_scale=1.0,
+            df_eff=float(t1_res.df),
+            ipf=t1_res.ipf,
+        )
     if t1_res.df <= 0 or d <= 0 or not math.isfinite(t1_res.g2):
         return MaskTestResult(
             mask=t1_res.mask,
@@ -1813,6 +1826,10 @@ def stratified_cmh_core(
     if int(res0.get("n_ipf_nonconverged", 0)) > 0:
         final_w_tbl.p_value[:] = np.nan
         final_w_tbl.z_score[:] = np.nan
+        if final_w_tbl.alias_group_z is not None:
+            final_w_tbl.alias_group_z[:] = np.nan
+        if final_w_tbl.alias_group_p is not None:
+            final_w_tbl.alias_group_p[:] = np.nan
         if final_p_jk is not None:
             final_p_jk[:] = np.nan
         if final_z_jk is not None:

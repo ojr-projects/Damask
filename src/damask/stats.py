@@ -28,6 +28,7 @@ I-projection (``IPFResult``):
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import inspect
 import itertools
@@ -1421,6 +1422,7 @@ def scan_mask_with_peeling(
     g2_res_trace: list[float] = []
     peel_g2_trace: list[float] = []
     n_aliased_peels = 0
+    any_peel_nc = False
     pal_scale = 0.5 if is_pal_both else 1.0
     # Cache M_1 fits from the final peeling check (without SE) so step 5 never
     # reruns IPF for unpeeled words that pass t2a_screen_z.
@@ -1652,15 +1654,17 @@ def scan_mask_with_peeling(
             )
             if not cur_m0.converged:
                 import warnings
+                any_peel_nc = True
                 warnings.warn(
                     f"IPF failed to converge during peeling for mask {table.mask.positions}; "
                     "returning NaN mask and word tests (DMK-S21).",
                     UserWarning,
                     stacklevel=2,
                 )
+                nc_ipf = None if mask_res.ipf is None else dataclasses.replace(mask_res.ipf, converged=False)
                 mask_res = MaskTestResult(
                     mask=mask_res.mask, g2=mask_res.g2, df=mask_res.df, p_value=float("nan"),
-                    rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=mask_res.ipf,
+                    rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=nc_ipf,
                 )
                 final_scan_cached = None
                 break
@@ -1729,6 +1733,22 @@ def scan_mask_with_peeling(
             blank_mask_flat[int(rc_perm[best_code])] = False
 
         cur_m0 = best_m1_res
+        if not cur_m0.converged:
+            import warnings
+            any_peel_nc = True
+            warnings.warn(
+                f"IPF failed to converge during single-word peeling for mask {table.mask.positions}; "
+                "returning NaN mask and word tests (DMK-S21).",
+                UserWarning,
+                stacklevel=2,
+            )
+            nc_ipf = None if mask_res.ipf is None else dataclasses.replace(mask_res.ipf, converged=False)
+            mask_res = MaskTestResult(
+                mask=mask_res.mask, g2=mask_res.g2, df=mask_res.df, p_value=float("nan"),
+                rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=nc_ipf,
+            )
+            final_scan_cached = None
+            break
         active_total = float(np.sum(obs[blank_mask])) if np.any(blank_mask) else 0.0
         zero_tol_cur = (
             1e-11 * active_total / max(1, int(np.count_nonzero(blank_mask)))
@@ -1880,6 +1900,16 @@ def scan_mask_with_peeling(
                 row_i = int(row)
                 code = int(sel[row_i])
                 _, _, _, _, m1_res, m1_mask, orbit = final_t2a_cache[row_i]
+                if not m1_res.converged:
+                    import warnings
+                    any_peel_nc = True
+                    warnings.warn(
+                        f"IPF failed to converge during post-peel T2a upgrade for mask {table.mask.positions}; "
+                        "returning NaN mask and word tests (DMK-S21).",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    continue
                 signed_g2_1, delta_hat, se_delta, delta_is_boundary, _ = _finalize_t2a_stats(
                     obs,
                     m0_exp_final,
@@ -1955,14 +1985,23 @@ def scan_mask_with_peeling(
     final_scan.unpeeled_delta_hat = unpeeled_delta_snap
     final_scan.unpeeled_z_score = unpeeled_z_snap
 
-    if not cur_m0.converged:
+    if any_peel_nc or not cur_m0.converged:
+        if not any_peel_nc:
+            import warnings
+            warnings.warn(
+                f"IPF failed to converge for mask {table.mask.positions}; "
+                "returning NaN mask and word tests (DMK-S21).",
+                UserWarning,
+                stacklevel=2,
+            )
         final_scan.p_value[:] = np.nan
         final_scan.z_score[:] = np.nan
         final_scan.alias_group_p[:] = np.nan
         final_scan.alias_group_z[:] = np.nan
+        nc_ipf = None if mask_res.ipf is None else dataclasses.replace(mask_res.ipf, converged=False)
         mask_res = MaskTestResult(
             mask=mask_res.mask, g2=mask_res.g2, df=mask_res.df, p_value=float("nan"),
-            rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=mask_res.ipf,
+            rs_scale=mask_res.rs_scale, df_eff=mask_res.df_eff, ipf=nc_ipf,
         )
 
     if return_post_peel_state:

@@ -370,3 +370,136 @@ def test_dmk_s28_peeled_2v2_own_p_and_block_jk_explore_split() -> None:
                 )
             break
     assert found_2v2, "Could not find a seed with a peeled 2-vs-2 alias group"
+
+
+def test_dmk_s21_peel_step_nonconvergence_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DMK-S21 Findings 1-3: peel non-convergence fails closed even if next step converges or Rao-Scott runs."""
+    import dataclasses
+    from damask import ipf as ipf_mod
+    from damask.types import MaskTestResult
+
+    # Strong dual planted motif guarantees >= 2 sequential single-word peel steps.
+    c = _planted_pair_corpus(("TAG", "CGA"), rate=10, strand_mode="single", n_seqs=80, seq_len=1_500, seed=21200)
+    m3 = Mask((0, 1, 2))
+    tbl = counting.count_mask(c, m3)
+    real_ipf = ipf_mod.ipf
+    real_batch = ipf_mod.ipf_batch
+
+    # 1. stats.scan_mask_with_peeling: initial m0 converges, step-1 peel fails, later steps converge.
+    calls = {"n": 0, "step1_failed": False}
+
+    def _flaky_ipf(*args, **kwargs):
+        calls["n"] += 1
+        res = real_ipf(*args, **kwargs)
+        mask_arg = kwargs.get("mask")
+        if mask_arg is not None and int(np.count_nonzero(~mask_arg)) == 1:
+            calls["step1_failed"] = True
+            return dataclasses.replace(res, converged=False)
+        return res
+
+    with warnings.catch_warnings(record=True) as rec1:
+        warnings.simplefilter("always", UserWarning)
+        m_res, w_tbl, _ = stats.scan_mask_with_peeling(tbl, max_peel=4, peel_alpha=1e-2, ipf_fn=_flaky_ipf)
+    assert calls["step1_failed"] is True
+    assert np.isnan(m_res.p_value)
+    assert m_res.ipf is not None and m_res.ipf.converged is False
+    assert np.all(np.isnan(w_tbl.p_value))
+    assert np.all(np.isnan(w_tbl.z_score))
+    if w_tbl.alias_group_p is not None:
+        assert np.all(np.isnan(w_tbl.alias_group_p))
+    if w_tbl.alias_group_z is not None:
+        assert np.all(np.isnan(w_tbl.alias_group_z))
+    assert any(str(m3.positions) in str(w.message) and "converge" in str(w.message).lower() for w in rec1)
+
+    # 2. pipeline.run_background_scan: rao_scott_scale_t1 must NOT resurrect NaN after peel non-convergence.
+    for cal_mode in ("block_jackknife", "none"):
+        state = {"step1_failed": False}
+
+        def _flaky_pipe_ipf(*args, **kwargs):
+            res = real_ipf(*args, **kwargs)
+            mask_arg = kwargs.get("mask")
+            if mask_arg is not None and int(np.count_nonzero(~mask_arg)) == 1:
+                state["step1_failed"] = True
+                return dataclasses.replace(res, converged=False)
+            return res
+
+        def _flaky_pipe_batch(*args, **kwargs):
+            exp_b, extrap_b, conv_b, n_iter_b = real_batch(*args, **kwargs)
+            masks_b = kwargs.get("masks_batch")
+            if masks_b is not None:
+                n_bl = np.sum(~np.asarray(masks_b, dtype=bool), axis=tuple(range(1, masks_b.ndim)))
+                hit = n_bl == 1
+                if np.any(hit):
+                    state["step1_failed"] = True
+                    conv_b = np.where(hit, False, conv_b)
+            return exp_b, extrap_b, conv_b, n_iter_b
+
+        monkeypatch.setattr(ipf_mod, "ipf", _flaky_pipe_ipf)
+        monkeypatch.setattr(ipf_mod, "ipf_batch", _flaky_pipe_batch)
+        with warnings.catch_warnings(record=True) as rec_p:
+            warnings.simplefilter("always", UserWarning)
+            res = pipeline.run_background_scan(
+                c,
+                ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-2),
+                masks=[m3],
+                calibration_mode=cal_mode,
+                rao_scott=True,
+                max_peel=4,
+            )
+        assert state["step1_failed"] is True
+        assert res.n_ipf_nonconverged >= 1
+        assert all(np.isnan(mr.p_value) for mr in res.mask_results), f"Rao-Scott resurrected p_value for {cal_mode}"
+        assert np.all(np.isnan(res.words.p_value))
+        assert np.all(np.isnan(res.words.z_score))
+        assert not np.any(res.rejected)
+        assert any(str(m3.positions) in str(w.message) and "converge" in str(w.message).lower() for w in rec_p)
+
+    # Restore real IPF for direct Rao-Scott and CMH checks below.
+    monkeypatch.setattr(ipf_mod, "ipf", real_ipf)
+    monkeypatch.setattr(ipf_mod, "ipf_batch", real_batch)
+
+    # 3. Direct calibration.rao_scott_scale_t1 with NaN p_value and with ipf.converged=False.
+    blk = counting.count_mask_blocks(c, m3, block_size=2_000)
+    m_ok, _, f0 = stats.scan_mask_with_peeling(tbl, max_peel=0)
+    m_nan_p = MaskTestResult(
+        mask=m_ok.mask, g2=m_ok.g2, df=m_ok.df, p_value=float("nan"),
+        rs_scale=1.0, df_eff=float(m_ok.df), ipf=m_ok.ipf,
+    )
+    rs_nan = calibration.rao_scott_scale_t1(m_nan_p, tbl, blk, f0)
+    assert np.isnan(rs_nan.p_value)
+    m_nc_ipf = MaskTestResult(
+        mask=m_ok.mask, g2=m_ok.g2, df=m_ok.df, p_value=m_ok.p_value,
+        rs_scale=1.0, df_eff=float(m_ok.df),
+        ipf=dataclasses.replace(m_ok.ipf, converged=False),
+    )
+    rs_nc = calibration.rao_scott_scale_t1(m_nc_ipf, tbl, blk, f0)
+    assert np.isnan(rs_nc.p_value)
+
+    # 4. CMH peel-step non-convergence clears alias_group_z and alias_group_p as well.
+    cmh_state = {"calls": 0}
+
+    def _flaky_cmh_ipf(*args, **kwargs):
+        cmh_state["calls"] += 1
+        res = real_ipf(*args, **kwargs)
+        mask_arg = kwargs.get("mask")
+        if mask_arg is not None and not np.all(mask_arg):
+            return dataclasses.replace(res, converged=False)
+        return res
+
+    monkeypatch.setattr(ipf_mod, "ipf", _flaky_cmh_ipf)
+    with warnings.catch_warnings(record=True) as rec_cmh:
+        warnings.simplefilter("always", UserWarning)
+        cmh_res = calibration.stratified_cmh_core(
+            c, m3, mode="gc_cmh", n_strata=2, max_peel=4, peel_alpha=1e-2, compute_blocks=True, block_size=2_000
+        )
+    assert cmh_res.n_ipf_nonconverged > 0
+    assert np.isnan(cmh_res.mask_result.p_value)
+    assert np.all(np.isnan(cmh_res.word_table.p_value))
+    assert np.all(np.isnan(cmh_res.word_table.z_score))
+    if cmh_res.word_table.alias_group_z is not None:
+        assert np.all(np.isnan(cmh_res.word_table.alias_group_z))
+    if cmh_res.word_table.alias_group_p is not None:
+        assert np.all(np.isnan(cmh_res.word_table.alias_group_p))
+    if cmh_res.word_p_jk is not None:
+        assert np.all(np.isnan(cmh_res.word_p_jk))
+    assert any(str(m3.positions) in str(w.message) and "converge" in str(w.message).lower() for w in rec_cmh)
