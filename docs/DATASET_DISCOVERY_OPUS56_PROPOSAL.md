@@ -23,7 +23,7 @@ Companion to [`DATASET_DISCOVERY_ARCHIVE.md`](DATASET_DISCOVERY_ARCHIVE.md). Wri
 | Category 5 (`D5.1`-`D5.8`) and runner-ups | `STATUS: SAFETY_FILTER_SKIPPED` |
 | Balance of controls and novelty; missing data types | `STATUS: SAFETY_FILTER_SKIPPED` |
 
-The skipped parts are **not reviewed**: 31 of 39 entries are neither kept nor knocked out here. They have been handed over in [`DATASET_TRIAGE_CARBON_SWARM_PROMPT.md`](DATASET_TRIAGE_CARBON_SWARM_PROMPT.md).
+The skipped parts are **not reviewed**: 31 of 39 entries are neither kept nor knocked out here. They were handed to a different model ([prompt](DATASET_TRIAGE_CARBON_SWARM_PROMPT.md)), whose verdicts are in [`DATASET_TRIAGE_CARBON_SWARM_REPORT.md`](DATASET_TRIAGE_CARBON_SWARM_REPORT.md). That report was not read or checked for this proposal.
 
 **Evidence level:** results below come from one agent each unless stated, and the coordinator has not re-run them. Pilots used the release `v0.1.0-rc1`, whose known faults are in the [external audit](audit/FEATURE_COMPLETE_EXTERNAL_AUDIT.md).
 
@@ -142,7 +142,7 @@ Controls behaved: 6 of 116 shuffled scans and 2 of 106 random splits gave any hi
 3. **Build the genome-plus-annotation input** ([plan](ANNOTATION_INPUT_PLAN.md)).
 4. **Chase lead 1** on a fresh chromosome, and draw the atlas figure (idea 1).
 5. **Run the full safari menu** with one window per gene, on a set of chromosomes kept back until then. chr17 and chr20-22 have now been looked at and cannot serve as confirmation.
-6. **Merge the Carbon swarm's report** for the 31 unreviewed entries and the balance question before fixing the final list.
+6. **Merge the [Carbon swarm's report](DATASET_TRIAGE_CARBON_SWARM_REPORT.md)** for the 31 unreviewed entries and the balance question before fixing the final list.
 
 Items 1, 2 and 4 depend on audit fixes: tied words (`[DMK-S1]`), calibrated tables (`[DMK-S2]`) and within-sequence tests (`[DMK-S6]`).
 
