@@ -8,6 +8,8 @@ Subcommands:
   within      Run a within-sequence C6 (position bins) or C7 (strand) contrast.
   surrogate   Generate local-block Markov, dinucleotide, or codon-shuffled FASTA.
   windows     Build clean, matched contrast windows from a genome and annotation.
+  signature   Build and freeze a versioned top-order signature JSON.
+  project     Project frozen signature(s) onto a target corpus with decoy ranking.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from typing import Any
 import numpy as np
 
 import damask
-from damask import io, pipeline, regions, surrogates
+from damask import io, masks as masks_mod, pipeline, regions, surrogates
 from damask.masks import word_code_to_str
 from damask.types import (
     ALPHABET_SIZE,
@@ -729,6 +731,126 @@ Known limits:
 """
 
 
+def _read_unit_ids(path: Path, seq_ids: Sequence[str]) -> list[str]:
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        raise ValueError(f"Empty unit-ids file: {path}")
+    first = lines[0].split("\t")
+    if len(first) == 1:
+        if len(lines) != len(seq_ids):
+            raise ValueError(f"unit-ids length {len(lines)} != n_seqs {len(seq_ids)}")
+        return [ln.strip() for ln in lines]
+    start = 1 if first[0].lower() in ("seq_id", "id", "sequence_id") else 0
+    mapping: dict[str, str] = {}
+    for ln in lines[start:]:
+        parts = ln.split("\t")
+        if len(parts) < 2:
+            raise ValueError(f"Malformed unit-ids line: {ln!r}")
+        if parts[0] in mapping:
+            raise ValueError(f"Duplicate seq_id {parts[0]!r} in {path}")
+        mapping[parts[0]] = parts[1]
+    out: list[str] = []
+    for sid in seq_ids:
+        if sid not in mapping:
+            raise ValueError(f"Missing seq_id {sid!r} in {path}")
+        out.append(mapping[sid])
+    return out
+
+
+def _parse_masks_arg(raw: str | None, orders: tuple[int, ...], max_span: int) -> list[Mask]:
+    if raw is None:
+        return masks_mod.enumerate_masks(max_span, orders)
+    out: list[Mask] = []
+    for tok in raw.split(";"):
+        tok = tok.strip()
+        if not tok:
+            continue
+        pos = tuple(int(x.strip()) for x in tok.split(",") if x.strip() != "")
+        out.append(Mask(pos))
+    if not out:
+        raise ValueError("No valid masks parsed from --masks")
+    return out
+
+
+def _cmd_signature(args: argparse.Namespace) -> int:
+    from damask import signature as sig_mod
+
+    orders = _parse_orders(args.orders)
+    mlist = _parse_masks_arg(args.masks, orders, args.max_span)
+    base_c = io.load_corpus(args.fasta, strand_mode=args.strand, lowercase_policy=args.lowercase)
+    labels = _read_seq_annotations(args.labels, base_c.seq_ids, kind="int") if args.labels is not None else None
+    unit_ids = _read_unit_ids(args.units, base_c.seq_ids) if args.units is not None else None
+    corp = Corpus(
+        concat_bases=base_c.concat_bases,
+        offsets=base_c.offsets,
+        seq_ids=base_c.seq_ids,
+        strand_mode=base_c.strand_mode,
+        labels=labels,
+    )
+    sig = sig_mod.build_signature(
+        corp,
+        mlist,
+        name=args.name,
+        kind=args.kind,
+        unit_kind=args.unit_kind,
+        unit_ids=unit_ids,
+        unit_mode=args.unit_mode,
+        block_size=args.block_size,
+        min_cell_count=args.min_cell_count,
+        n_decoys=args.n_decoys,
+        aligned=args.aligned,
+        seed=args.seed,
+    )
+    out_p = sig_mod.save_signature(sig, args.out)
+    _write_json(
+        out_p.with_suffix(".summary.json"),
+        {
+            "name": sig.name,
+            "kind": sig.kind,
+            "out": str(out_p),
+            "content_hash": sig.content_hash,
+            "n_masks": len(sig.entries),
+            "n_tested": sum(1 for e in sig.entries if e.status == "tested"),
+        },
+    )
+    return 0
+
+
+def _cmd_project(args: argparse.Namespace) -> int:
+    from damask import signature as sig_mod
+
+    sigs = [sig_mod.load_signature(p) for p in args.signatures]
+    unrelated = [sig_mod.load_signature(p) for p in (args.unrelated or ())]
+    base_c = io.load_corpus(args.fasta, strand_mode=args.strand, lowercase_policy=args.lowercase)
+    labels = _read_seq_annotations(args.labels, base_c.seq_ids, kind="int") if args.labels is not None else None
+    unit_ids = _read_unit_ids(args.units, base_c.seq_ids) if args.units is not None else None
+    corp = Corpus(
+        concat_bases=base_c.concat_bases,
+        offsets=base_c.offsets,
+        seq_ids=base_c.seq_ids,
+        strand_mode=base_c.strand_mode,
+        labels=labels,
+    )
+    results = sig_mod.project_signatures(
+        sigs,
+        corp,
+        target_kind=args.target_kind,
+        unit_ids=unit_ids,
+        unit_mode=args.unit_mode,
+        block_size=args.block_size,
+        unrelated_decoys=unrelated,
+        n_random_decoys=args.n_random_decoys,
+        rank_stat=args.rank_stat,
+        alpha=args.alpha,
+        decoy_alpha=args.decoy_alpha,
+        min_cell_count=args.min_cell_count,
+        seed=args.seed,
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out, [r.to_dict() for r in results])
+    return 0
+
+
 def _cmd_windows(args: argparse.Namespace) -> int:
     hold_out = [c.strip() for c in args.hold_out.split(",") if c.strip()] if args.hold_out else None
     if args.per_gene > 1:
@@ -904,6 +1026,47 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory for discovery.*, optional held_out.*, windows.tsv, and report.json.",
     )
     p_win.set_defaults(handler=_cmd_windows)
+
+    p_sig = sub.add_parser("signature", help="Build and freeze a versioned top-order signature JSON.")
+    p_sig.add_argument("fasta", type=Path, help="Input sequence file.")
+    p_sig.add_argument("--name", required=True, help="Signature identifier.")
+    p_sig.add_argument("--kind", choices=("state", "contrast", "strand"), required=True, help="Signature kind.")
+    p_sig.add_argument("--labels", type=Path, default=None, help="TSV labels (required for --kind contrast).")
+    p_sig.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs (gene/construct/block).")
+    p_sig.add_argument("--unit-kind", default="sequence", help="Descriptive name for resampling unit (default: sequence).")
+    p_sig.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
+    p_sig.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block (default: 50000).")
+    p_sig.add_argument("--masks", default=None, help="Explicit semicolon-separated masks, e.g. '0,1,2;0,1,3'.")
+    p_sig.add_argument("--orders", default="3", help="Orders when --masks omitted (default: 3).")
+    p_sig.add_argument("--max-span", type=int, default=4, help="Max span when --masks omitted (default: 4).")
+    p_sig.add_argument("--strand", choices=("single", "both"), default="single", help="Strand mode (default: single).")
+    p_sig.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
+    p_sig.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (no pseudocounts; default: 15).")
+    p_sig.add_argument("--n-decoys", type=int, default=50, help="Number of source-permuted decoys (default: 50).")
+    p_sig.add_argument("--aligned", action="store_true", help="Use within-class column permutation for aligned equal-length libraries.")
+    p_sig.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
+    p_sig.add_argument("--out", type=Path, required=True, help="Output frozen signature JSON path.")
+    p_sig.set_defaults(handler=_cmd_signature)
+
+    p_proj = sub.add_parser("project", help="Project frozen signature(s) onto a target corpus with decoy ranking.")
+    p_proj.add_argument("fasta", type=Path, help="Target sequence file.")
+    p_proj.add_argument("--signature", dest="signatures", type=Path, action="append", required=True, help="Frozen signature JSON (repeatable).")
+    p_proj.add_argument("--unrelated", type=Path, action="append", default=None, help="Unrelated-assay decoy signature JSON (repeatable).")
+    p_proj.add_argument("--target-kind", choices=("state", "contrast", "strand"), required=True, help="Target kind.")
+    p_proj.add_argument("--labels", type=Path, default=None, help="TSV labels (required for --target-kind contrast).")
+    p_proj.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs.")
+    p_proj.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
+    p_proj.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block.")
+    p_proj.add_argument("--strand", choices=("single", "both"), default="single", help="Target strand mode (default: single).")
+    p_proj.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
+    p_proj.add_argument("--n-random-decoys", type=int, default=1000, help="Number of isotropic subspace decoys (default: 1000).")
+    p_proj.add_argument("--rank-stat", choices=("abs_cos", "abs_theta", "abs_t"), default="abs_cos", help="Decoy ranking statistic (default: abs_cos).")
+    p_proj.add_argument("--alpha", type=float, default=0.05, help="Holm FWER alpha (default: 0.05).")
+    p_proj.add_argument("--decoy-alpha", type=float, default=0.05, help="Mandatory decoy rank threshold (default: 0.05).")
+    p_proj.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (default: 15).")
+    p_proj.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
+    p_proj.add_argument("--out", type=Path, required=True, help="Output projection JSON path.")
+    p_proj.set_defaults(handler=_cmd_project)
 
     return parser
 

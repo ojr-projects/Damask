@@ -104,6 +104,28 @@ wi_res = pipeline.scan_within_sequence(single_strand_corp, mode="C7_strand", n_b
 - **`C8` (multi-genome meta-analysis):** Deferred post-Phase 4B.
 - **External data:** Never modify raw datasets in place; all validation and benchmark scripts read external corpora read-only.
 
+## Signature Mode (`signature` & `project`, branch `signature-mode`)
+
+Freeze pure top-order interaction signatures ($v = P_r(\log p_X - \log p_Y)$ for contrasts, $P_r(\log p_{\mathrm{fwd}} - \log p_{\mathrm{rc}})$ for strand, or $P_r\log p_X$ for single-corpus state) with delete-one jackknife covariance, split-half reproducibility, strict no-pseudocount support flags (`min_cell_count=15`), SHA-256 content hashes, and source-derived decoy panels:
+
+```bash
+# Freeze a contrast signature (grouping sequences by unit ID such as gene or construct)
+damask signature src.fa --name my_sig --kind contrast --labels labels.tsv \
+  --units units.tsv --masks '0,1,2;0,1,3' --strand single --aligned \
+  --n-decoys 50 --out my_sig.sig.json
+
+# Project frozen signature(s) onto a target corpus with unpooled decoy ranking
+damask project target.fa --signature my_sig.sig.json --unrelated other1.sig.json \
+  --unrelated other2.sig.json --target-kind strand --units target_units.tsv \
+  --strand single --n-random-decoys 1000 --out proj.json
+```
+
+Key guardrails:
+- Confidence intervals reflect target sampling uncertainty only (`w` is fixed).
+- `cos(w, u_hat)` is shrunk towards zero by target estimation noise.
+- Any cell below `min_cell_count` (or zero in a delete-one replicate) marks the entire mask `untested` with no pseudocounts.
+- `transfer_claim_supported` requires `p_adj <= alpha` AND both mandatory decoy families (`permuted_source`, `unrelated_assays`) passing `rank_p <= decoy_alpha` (never pooled with `random_directions`).
+
 ## Running Tests
 
 ```bash
