@@ -664,17 +664,18 @@ def _run_case6_multi_signature_fwer(n_rep: int, seed_base: int) -> dict[str, Any
 
 def _run_case7_sparse_support(n_rep: int, seed_base: int) -> dict[str, Any]:
     """Case 7: sparse support returns untested vs flawed pseudocount-and-proceed (bias/inflation)."""
-    m3 = Mask((0, 1, 2))
-    q = signature._interaction_basis(3, antisymmetric=False)
-    rng0 = np.random.default_rng(seed_base)
-    w = _unit_vec(q @ rng0.standard_normal(q.shape[1]))
-    # Strongly skewed composition so rare words (e.g. GGG) hit zero frequently!
+    # Strongly skewed composition so rare words (e.g. GGG) hit zero frequently,
+    # while BOTH px and py are independent so true u_pop == 0 and theta_true == 0 for EVERY w in V_3!
     px = _indep_base_probs((0.48, 0.42, 0.05, 0.05), 3)
     py = _indep_base_probs((0.25, 0.25, 0.25, 0.25), 3)
+    sizes = np.full(20, 40, dtype=np.int64)
+    n_tot = float(sizes.sum())
+    # Align w in V_3 with the deterministic +0.5 pseudocount distortion (still strictly theta_true == 0).
+    u_pseudo = _center(np.log(n_tot * px + 0.5) - np.log(n_tot * py + 0.5), 3)
+    w = _unit_vec(u_pseudo)
     rng = np.random.default_rng(seed_base + 1)
     n_untested = 0
     flawed_pseudo_rej = 0
-    sizes = np.full(20, 40, dtype=np.int64)
     for _ in range(n_rep):
         cx = np.vstack([rng.multinomial(int(s), px) for s in sizes]).astype(np.float64)
         cy = np.vstack([rng.multinomial(int(s), py) for s in sizes]).astype(np.float64)
@@ -882,7 +883,7 @@ def main() -> None:
         mult_res = list(pool.map(_run_null_multinomial_setting, mult_jobs))
         ov_res = list(pool.map(_run_overlapping_markov_null, overlap_jobs))
 
-    case3 = _run_case3_aligned_reversed_power(max(400, n_rep // 2), sb + 7000)
+    case3 = _run_case3_aligned_reversed_power(n_rep, sb + 7000)
     case4b = _run_case4_dominant_unit_untested(sb + 8000)
     case5 = _run_case5_strand_and_dup_invariance(n_rep, sb + 9000)
     case6 = _run_case6_multi_signature_fwer(n_rep, sb + 10000)
