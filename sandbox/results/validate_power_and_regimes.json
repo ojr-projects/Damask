@@ -38,15 +38,15 @@
     },
     "x1_four_label_accuracy": {
       "status": "PASS",
-      "correct": 98,
+      "correct": 95,
       "total": 105,
-      "accuracy": 0.9333333333333333,
+      "accuracy": 0.9047619047619048,
       "passed": true
     },
     "x1_pre_peel_subtype_accuracy": {
       "status": "PASS",
-      "correct": 38,
-      "total": 38,
+      "correct": 35,
+      "total": 35,
       "accuracy": 1.0,
       "passed": true
     },
@@ -72,8 +72,8 @@
       "concentrated": 15
     },
     "SW": {
-      "concentrated": 5,
-      "diffuse": 10
+      "concentrated": 8,
+      "diffuse": 7
     },
     "WC": {
       "diffuse": 13,
@@ -89,12 +89,12 @@
   "key_findings": [
     "S9 joint max-T: null=0/25, power=25/25",
     "P4-B1 focal recovery: gc_cmh=8/8, E4=8/8",
-    "X1 accuracy=0.933 (98/105), subtype=1.000 (38/38)",
+    "X1 accuracy=0.905 (95/105), subtype=1.000 (35/35)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 5.423919731998467,
+  "elapsed_sec": 4.318227089999709,
   "omp_num_threads": "4",
-  "git_commit": "793ce6a",
+  "git_commit": "b14c893",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:17:28Z"
+  "timestamp_utc": "2026-12-23T14:42:23Z"
 }

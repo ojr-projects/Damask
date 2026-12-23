@@ -330,9 +330,9 @@
     "C5 continuous rl trend (r>=3): 1/3 testable masks",
     "lsgkm (cluster-split): available=True, auc=0.9139893333333333, p=1.2505284766313446e-169"
   ],
-  "elapsed_sec": 9.73896168599822,
+  "elapsed_sec": 9.368875230000413,
   "omp_num_threads": "4",
-  "git_commit": "793ce6a",
+  "git_commit": "b14c893",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:18:12Z"
+  "timestamp_utc": "2026-12-23T14:43:05Z"
 }

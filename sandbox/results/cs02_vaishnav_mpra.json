@@ -265,9 +265,9 @@
     "C5 continuous expression trend (r>=3): 3/3 testable masks",
     "lsgkm (cluster-split): available=True, auc=0.9953463234248329, p=7.497823947412262e-136"
   ],
-  "elapsed_sec": 8.734527450000314,
+  "elapsed_sec": 8.345115893993352,
   "omp_num_threads": "4",
-  "git_commit": "793ce6a",
+  "git_commit": "b14c893",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:18:21Z"
+  "timestamp_utc": "2026-12-23T14:43:14Z"
 }

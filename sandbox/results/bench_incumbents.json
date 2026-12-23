@@ -1,11 +1,11 @@
 {
   "experiment": "phase_5b_incumbent_benchmarks",
   "status": "FAIL",
-  "elapsed_sec": 610.6868581490053,
+  "elapsed_sec": 610.4410381209818,
   "omp_num_threads": "4",
-  "git_commit": "793ce6a",
+  "git_commit": "b14c893",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T14:29:04Z",
+  "timestamp_utc": "2026-12-23T14:53:46Z",
   "tool_versions": {
     "streme": {
       "path": "/home/oliver/micromamba/envs/meme/bin/streme",
@@ -42,7 +42,7 @@
       "task": "B1",
       "title": "Equal-frequency differential interaction (S9 synthetic contrast)",
       "status": "PASS",
-      "elapsed_sec": 20.358037196001533,
+      "elapsed_sec": 20.157091661996674,
       "design": {
         "n_null": 10,
         "n_alt": 10,
@@ -65,7 +65,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": 1.0,
-          "mean_elapsed_sec": 0.02721311489985965
+          "mean_elapsed_sec": 0.027159438700255122
         },
         "rung1_fisher_oracle": {
           "status": "PASS",
@@ -74,7 +74,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 0.1,
           "alt_target_acng_rate": 0.1,
-          "mean_elapsed_sec": 0.0011551134004548658,
+          "mean_elapsed_sec": 0.0011689891998685198,
           "role": "oracle_fail_expected_low_power"
         },
         "streme": {
@@ -84,7 +84,7 @@
           "null_fwer": 1.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": 0.6,
-          "mean_elapsed_sec": 0.5252196830995672,
+          "mean_elapsed_sec": 0.518805179500123,
           "has_holdout_frac": 0.0,
           "null_test_fwer": 0.0,
           "alt_test_detection_rate": 0.0,
@@ -102,7 +102,7 @@
           "null_fwer": 1.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": 0.3,
-          "mean_elapsed_sec": 0.03455900040025881,
+          "mean_elapsed_sec": 0.034175468999092115,
           "null_fwer_p1e10": 0.7,
           "alt_detection_rate_p1e10": 1.0,
           "sample_top_alt_motifs": [
@@ -119,7 +119,7 @@
           "null_fwer": 0.0,
           "alt_detection_rate": 1.0,
           "alt_target_acng_rate": null,
-          "mean_elapsed_sec": 0.428098794950165,
+          "mean_elapsed_sec": 0.42466470964936887,
           "null_mean_auc": 0.5279999999999999,
           "alt_mean_auc": 1.0,
           "note": "Discriminates global T-base composition difference; cannot localize the gapped interaction."
@@ -130,7 +130,7 @@
       "task": "B2",
       "title": "Composition-confounded pure nulls (Beta GC mismatch + GC-matched + real e5 P. falciparum)",
       "status": "COMPLETED",
-      "elapsed_sec": 491.65209978299754,
+      "elapsed_sec": 490.3078511759959,
       "beta_gc_mismatch": {
         "arm": "gc_mismatch",
         "n_reps_fast": 100,
@@ -148,7 +148,7 @@
               0.02154367915436796,
               0.11175046923191913
             ],
-            "mean_elapsed_sec": 0.014918427259981399
+            "mean_elapsed_sec": 0.01429696818930097
           },
           "kmer_chi2_oracle": {
             "status": "COMPLETED",
@@ -160,7 +160,7 @@
               0.9630065017930143,
               1.0
             ],
-            "mean_elapsed_sec": 0.0004639053697610507
+            "mean_elapsed_sec": 0.000429626340046525
           },
           "streme": {
             "status": "COMPLETED",
@@ -173,7 +173,7 @@
               0.7575059933447592,
               1.0
             ],
-            "mean_elapsed_sec": 0.9549017102493357,
+            "mean_elapsed_sec": 0.9378434187504657,
             "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0)."
           },
           "homer2": {
@@ -192,7 +192,7 @@
               2.7755575615628914e-17,
               0.24249400665524085
             ],
-            "mean_elapsed_sec": 5.3914500705832324
+            "mean_elapsed_sec": 5.381685596918032
           },
           "lsgkm": {
             "status": "COMPLETED",
@@ -204,7 +204,7 @@
               1.0
             ],
             "mean_auc": 0.9172499999999999,
-            "mean_elapsed_sec": 0.7238078591399244
+            "mean_elapsed_sec": 0.7179526317495766
           }
         }
       },
@@ -225,7 +225,7 @@
               0.04807254000256515,
               0.1622621285271631
             ],
-            "mean_elapsed_sec": 0.014075476620128029
+            "mean_elapsed_sec": 0.013806164670386352
           },
           "kmer_chi2_oracle": {
             "status": "COMPLETED",
@@ -237,7 +237,7 @@
               0.5220975529551107,
               0.7090240074752127
             ],
-            "mean_elapsed_sec": 0.0004457578298752196
+            "mean_elapsed_sec": 0.00043455775965412614
           },
           "streme": {
             "status": "COMPLETED",
@@ -250,7 +250,7 @@
               0.7575059933447592,
               1.0
             ],
-            "mean_elapsed_sec": 0.8951842299999649,
+            "mean_elapsed_sec": 0.8796522469171274,
             "note": "n=40 seqs/group disables STREME hold-out (test_pvalue=1.0)."
           },
           "homer2": {
@@ -269,7 +269,7 @@
               2.7755575615628914e-17,
               0.24249400665524085
             ],
-            "mean_elapsed_sec": 6.29686492924975
+            "mean_elapsed_sec": 6.220934641167332
           },
           "lsgkm": {
             "status": "COMPLETED",
@@ -281,7 +281,7 @@
               0.11175046923191913
             ],
             "mean_auc": 0.49427499999999996,
-            "mean_elapsed_sec": 0.7687084952298392
+            "mean_elapsed_sec": 0.7672535505801352
           }
         }
       },
@@ -307,7 +307,7 @@
             "fpr": 0.0,
             "k_fp": 0,
             "n": 10,
-            "mean_elapsed_sec": 0.04154159409990825
+            "mean_elapsed_sec": 0.041265010797360446
           },
           "kmer_chi2_oracle": {
             "status": "PASS",
@@ -315,7 +315,7 @@
             "fpr": 0.6,
             "k_fp": 6,
             "n": 10,
-            "mean_elapsed_sec": 0.0010674855999241117
+            "mean_elapsed_sec": 0.001070622400584398
           },
           "streme": {
             "status": "PASS",
@@ -324,7 +324,7 @@
             "k_fp_test_p05": 1,
             "k_fp_test_e05": 0,
             "n": 10,
-            "mean_elapsed_sec": 2.4973742144004065
+            "mean_elapsed_sec": 2.5161079151985177
           },
           "homer2": {
             "status": "PASS",
@@ -333,7 +333,7 @@
             "k_fp_p05": 10,
             "k_fp_p1e10": 0,
             "n": 10,
-            "mean_elapsed_sec": 0.1747544586993172
+            "mean_elapsed_sec": 0.1759606661995349
           },
           "lsgkm": {
             "status": "PASS",
@@ -341,7 +341,7 @@
             "k_fp": 1,
             "n": 10,
             "mean_auc": 0.49569017491813494,
-            "mean_elapsed_sec": 14.934967972700907
+            "mean_elapsed_sec": 15.005979434098844
           }
         }
       }
@@ -350,7 +350,7 @@
       "task": "B3",
       "title": "Real focal motif contrasts (MAX HT-SELEX CACGTG + CTCF ChIP-seq)",
       "status": "PASS",
-      "elapsed_sec": 70.26655459299946,
+      "elapsed_sec": 71.183776191996,
       "datasets": {
         "max_selex": {
           "dataset": "MAX_HT_SELEX_CACGTG",
@@ -362,7 +362,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.2298438869984238,
+              "elapsed_sec": 1.254129079003178,
               "n_masks": 7,
               "n_rejected_words": 277,
               "core_recovered": true,
@@ -721,7 +721,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 3.687769751995802,
+              "elapsed_sec": 3.649442957001156,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -786,7 +786,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.14631289100361755,
+              "elapsed_sec": 0.14712929099914618,
               "motif_len": 6,
               "core_recovered": true,
               "top_motif": {
@@ -837,7 +837,7 @@
               "clustering_mode": "exact",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 2.3290096420023474,
+              "elapsed_sec": 2.3139772719950997,
               "status": "PASS"
             }
           },
@@ -856,7 +856,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 1.080786894999619,
+              "elapsed_sec": 1.080193852998491,
               "n_masks": 7,
               "n_rejected_words": 303,
               "core_recovered": true,
@@ -1213,7 +1213,7 @@
             },
             "streme": {
               "status": "PASS",
-              "elapsed_sec": 22.349692312003754,
+              "elapsed_sec": 22.704559995996533,
               "has_holdout": true,
               "core_recovered": true,
               "top_motif": {
@@ -1283,7 +1283,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 16.529958914994495,
+              "elapsed_sec": 16.689518268998654,
               "motif_len": 12,
               "core_recovered": true,
               "top_motif": {
@@ -1339,7 +1339,7 @@
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 22.506049423005607,
+              "elapsed_sec": 22.956079113995656,
               "status": "PASS"
             }
           },
@@ -1351,7 +1351,7 @@
       "task": "B4",
       "title": "Real diffuse & regulatory grammar (CS1 5' UTR MPRA + CS2 Vaishnav yeast promoters)",
       "status": "COMPLETED",
-      "elapsed_sec": 26.933888466002827,
+      "elapsed_sec": 27.291712525999174,
       "datasets": {
         "cs1_utr5_mpra": {
           "dataset": "CS1_human_5utr_mpra_deciles",
@@ -1363,7 +1363,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 0.5099841409974033,
+              "elapsed_sec": 0.5273550560013973,
               "n_masks": 14,
               "n_rejected_words": 0,
               "regime_counts": {
@@ -1598,7 +1598,7 @@
             },
             "streme": {
               "status": "COMPLETED",
-              "elapsed_sec": 6.987322627006506,
+              "elapsed_sec": 7.120370234006259,
               "has_holdout": true,
               "n_sig_test_p05": 0,
               "n_sig_test_e05": 0,
@@ -1750,7 +1750,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.4985875850034063,
+              "elapsed_sec": 0.5081327340012649,
               "n_sig_p05": 5,
               "n_sig_p1e10": 5,
               "top_motifs": [
@@ -1808,12 +1808,12 @@
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 3.4612544939955114,
+              "elapsed_sec": 3.4705653249984607,
               "status": "PASS"
             },
             "mi_lag_profile": {
               "status": "PASS",
-              "elapsed_sec": 0.002437434006424155,
+              "elapsed_sec": 0.0022162029999890365,
               "lags": [
                 {
                   "d": 1,
@@ -1869,7 +1869,7 @@
             },
             "kmer_jsd": {
               "status": "PASS",
-              "elapsed_sec": 0.09030439000343904,
+              "elapsed_sec": 0.0898043850029353,
               "order": 4,
               "jsd_bits": 0.030648073399074896,
               "perm_p": 0.005,
@@ -1887,7 +1887,7 @@
           "tools": {
             "damask_c1": {
               "status": "PASS",
-              "elapsed_sec": 0.6457832689993666,
+              "elapsed_sec": 0.6451717029995052,
               "n_masks": 10,
               "n_rejected_words": 148,
               "regime_counts": {
@@ -2151,7 +2151,7 @@
             },
             "streme": {
               "status": "COMPLETED",
-              "elapsed_sec": 7.527766736995545,
+              "elapsed_sec": 7.7577939800030435,
               "has_holdout": true,
               "n_sig_test_p05": 5,
               "n_sig_test_e05": 5,
@@ -2303,7 +2303,7 @@
             },
             "homer2": {
               "status": "PASS",
-              "elapsed_sec": 0.5838768070025253,
+              "elapsed_sec": 0.5921629349977593,
               "n_sig_p05": 5,
               "n_sig_p1e10": 5,
               "top_motifs": [
@@ -2361,12 +2361,12 @@
               "clustering_mode": "kmer_jaccard",
               "available": true,
               "backend": "lsgkm",
-              "elapsed_sec": 3.843014862999553,
+              "elapsed_sec": 3.8210721089999424,
               "status": "PASS"
             },
             "mi_lag_profile": {
               "status": "PASS",
-              "elapsed_sec": 0.0024189100004150532,
+              "elapsed_sec": 0.0023572069985675626,
               "lags": [
                 {
                   "d": 1,
@@ -2422,7 +2422,7 @@
             },
             "kmer_jsd": {
               "status": "PASS",
-              "elapsed_sec": 0.0912101369976881,
+              "elapsed_sec": 0.09165595600643428,
               "order": 4,
               "jsd_bits": 0.07249891479582023,
               "perm_p": 0.005,
@@ -2436,7 +2436,7 @@
       "task": "B5",
       "title": "Background genome scan & gapped Markov shadow (R'MES-style baseline)",
       "status": "FAIL",
-      "elapsed_sec": 1.4762781110039214,
+      "elapsed_sec": 1.5006065649940865,
       "unavailable_incumbents": [
         "R'MES",
         "RSAT dyad-analysis",
@@ -2457,7 +2457,7 @@
               "fwer": 0.0,
               "k_fp": 0,
               "n": 20,
-              "mean_elapsed_sec": 0.006924140450064442
+              "mean_elapsed_sec": 0.007571174800250447
             },
             "damask_e2_oracle": {
               "status": "PASS",
@@ -2465,14 +2465,14 @@
               "fwer": 1.0,
               "k_fp": 20,
               "n": 20,
-              "mean_elapsed_sec": 0.0351635337487096
+              "mean_elapsed_sec": 0.035936576499807416
             },
             "rmes_style_mk2_analytical": {
               "status": "PASS",
               "fwer": 0.0,
               "k_fp": 0,
               "n": 20,
-              "mean_elapsed_sec": 0.0003394125491468003,
+              "mean_elapsed_sec": 0.0003434998507145792,
               "note": "Uses unadjusted plug-in binomial variance mu*(1-q) with in-sample M2 MLEs, which overestimates variance ~2.3x (median Var(z) \u2248 0.43) and is therefore conservative on S2 (no peeling; uncalibrated for block autocorrelation)."
             }
           }
@@ -2482,20 +2482,20 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.11752773600164801,
+            "elapsed_sec": 0.11424858400278026,
             "alias_detected": true,
             "ctag_kind": "T2a_alias_group",
             "caag_kind": "T2a_alias_group",
             "ctag_z": -46.459379154778176,
             "caag_z": -48.882290112435356,
             "ccag_unpeeled_z": 68.4001207108165,
-            "n_rejected_total": 63,
+            "n_rejected_total": 65,
             "ctag_hamming1_rejected_non_aliased": 3,
             "note": "DMK-D5: default-scan CTAG/CAAG advantage claim withdrawn; reported post-DMK-S1 honestly."
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0017402590019628406,
+            "elapsed_sec": 0.001611824998690281,
             "n_tests": 136,
             "alias_masked": false,
             "ctag_z": -49.939097710161356,
@@ -2513,7 +2513,7 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "PASS",
-            "elapsed_sec": 0.13767544200527482,
+            "elapsed_sec": 0.14125226200121688,
             "n_rejected_total": 107,
             "has_core_top10": true,
             "top10_enriched": [
@@ -2532,7 +2532,7 @@
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.0009099039962165989,
+            "elapsed_sec": 0.0009623610021662898,
             "n_tests": 136,
             "n_rejected_total": 107,
             "has_core_top10": true,
@@ -2557,7 +2557,7 @@
           "n_canonical_orbits": 136,
           "damask_e3": {
             "status": "FAIL",
-            "elapsed_sec": 0.1635145830005058,
+            "elapsed_sec": 0.14604594800039195,
             "n_rejected_total": 106,
             "has_core_top10": false,
             "top10_enriched": [
@@ -2576,7 +2576,7 @@
           },
           "rmes_style_mk2_analytical": {
             "status": "PASS",
-            "elapsed_sec": 0.001054979999025818,
+            "elapsed_sec": 0.0009563560015521944,
             "n_tests": 136,
             "n_rejected_total": 118,
             "has_core_top10": true,
