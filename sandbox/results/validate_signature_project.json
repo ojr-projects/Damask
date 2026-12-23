@@ -1,0 +1,414 @@
+{
+  "experiment": "signature_project_validation_panel_b4",
+  "status": "PASS",
+  "seed_base": 600000,
+  "n_rep_null": 2000,
+  "min_cell_count": 15,
+  "max_unit_share": 0.35,
+  "min_cell_count_rationale": "Chosen from dev sweep over {5,10,15,20} on skewed lower-order tables (see SIGNATURE_VALIDATION_LOG.md).",
+  "elapsed_sec": 97.4591428729982,
+  "omp_num_threads": "1",
+  "git_commit": "34ff917",
+  "git_dirty": false,
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "timestamp_utc": "2026-12-23T17:30:32Z",
+  "null_settings": [
+    {
+      "name": "case1_r3_lower_order_shift_only_vs_raw",
+      "order": 3,
+      "mask": [
+        0,
+        1,
+        2
+      ],
+      "target_kind": "contrast",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "untested_reasons": {},
+      "rej": 114,
+      "size": 0.057,
+      "size_cp95": [
+        0.04724496680126704,
+        0.06807750437936282
+      ],
+      "cov": 1886,
+      "coverage": 0.943,
+      "cov_cp95": [
+        0.9319224956206372,
+        0.952755033198733
+      ],
+      "passed": true,
+      "flawed_rej": 2000,
+      "flawed_rate": 1.0,
+      "flawed_cp95": [
+        0.998157260206594,
+        1.0
+      ],
+      "flawed_failed_clearly": true
+    },
+    {
+      "name": "case2_r3_strong_orthogonal_vs_omnibus",
+      "order": 3,
+      "mask": [
+        0,
+        1,
+        2
+      ],
+      "target_kind": "contrast",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "untested_reasons": {},
+      "rej": 91,
+      "size": 0.0455,
+      "size_cp95": [
+        0.03678927809881751,
+        0.0555721910065792
+      ],
+      "cov": 1909,
+      "coverage": 0.9545,
+      "cov_cp95": [
+        0.9444278089934208,
+        0.9632107219011825
+      ],
+      "passed": true,
+      "flawed_omni_rej": 2000,
+      "flawed_omni_rate": 1.0,
+      "flawed_omni_cp95": [
+        0.998157260206594,
+        1.0
+      ],
+      "flawed_failed_clearly": true
+    },
+    {
+      "name": "case2b_r4_gapped_strong_orthogonal",
+      "order": 4,
+      "mask": [
+        0,
+        1,
+        3,
+        4
+      ],
+      "target_kind": "contrast",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "untested_reasons": {},
+      "rej": 111,
+      "size": 0.0555,
+      "size_cp95": [
+        0.04587376649393303,
+        0.0664536955313304
+      ],
+      "cov": 1889,
+      "coverage": 0.9445,
+      "cov_cp95": [
+        0.9335463044686696,
+        0.954126233506067
+      ],
+      "passed": true,
+      "flawed_omni_rej": 1990,
+      "flawed_omni_rate": 0.995,
+      "flawed_omni_cp95": [
+        0.9908241049299802,
+        0.9975997802443343
+      ],
+      "flawed_failed_clearly": true
+    },
+    {
+      "name": "case4a_r3_very_unequal_units_vs_indep",
+      "order": 3,
+      "mask": [
+        0,
+        1,
+        2
+      ],
+      "target_kind": "contrast",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "untested_reasons": {},
+      "rej": 37,
+      "size": 0.0185,
+      "size_cp95": [
+        0.013058315418332226,
+        0.025410378996541125
+      ],
+      "cov": 1963,
+      "coverage": 0.9815,
+      "cov_cp95": [
+        0.9745896210034589,
+        0.9869416845816678
+      ],
+      "passed": true,
+      "flawed_rej": 1489,
+      "flawed_rate": 0.7445,
+      "flawed_cp95": [
+        0.7247859013199818,
+        0.7634947655675615
+      ],
+      "flawed_failed_clearly": true
+    },
+    {
+      "name": "overlap_r3_contig_single_strand_null",
+      "order": 3,
+      "mask": [
+        0,
+        1,
+        2
+      ],
+      "strand_mode": "single",
+      "target_kind": "strand",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "rej": 86,
+      "size": 0.043,
+      "size_cp95": [
+        0.034535804359735967,
+        0.05283441782903165
+      ],
+      "cov": 1914,
+      "coverage": 0.957,
+      "cov_cp95": [
+        0.9471655821709684,
+        0.9654641956402641
+      ],
+      "passed": true
+    },
+    {
+      "name": "overlap_r3_gapped_both_strand_state_null",
+      "order": 3,
+      "mask": [
+        0,
+        1,
+        3
+      ],
+      "strand_mode": "both",
+      "target_kind": "state",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "rej": 84,
+      "size": 0.042,
+      "size_cp95": [
+        0.03363667911309392,
+        0.05173707971848957
+      ],
+      "cov": 1916,
+      "coverage": 0.958,
+      "cov_cp95": [
+        0.9482629202815104,
+        0.9663633208869061
+      ],
+      "passed": true,
+      "flawed_indep_rej": 99,
+      "flawed_indep_rate": 0.0495,
+      "flawed_indep_cp95": [
+        0.04041037792654773,
+        0.05993731615842641
+      ]
+    },
+    {
+      "name": "overlap_r4_contig_both_contrast_null",
+      "order": 4,
+      "mask": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "strand_mode": "both",
+      "target_kind": "contrast",
+      "n_rep": 2000,
+      "n_tested": 2000,
+      "n_untested": 0,
+      "rej": 98,
+      "size": 0.049,
+      "size_cp95": [
+        0.03995675692495896,
+        0.059392645124689336
+      ],
+      "cov": 1902,
+      "coverage": 0.951,
+      "cov_cp95": [
+        0.9406073548753107,
+        0.9600432430750411
+      ],
+      "passed": true,
+      "flawed_indep_rej": 143,
+      "flawed_indep_rate": 0.0715,
+      "flawed_indep_cp95": [
+        0.06059254115154535,
+        0.08368270926923464
+      ]
+    }
+  ],
+  "case3_power_coverage": {
+    "name": "case3_aligned_reversed_power_and_coverage",
+    "rows": [
+      {
+        "theta_true": -0.3,
+        "n_rep": 2000,
+        "power_or_size": 1.0,
+        "power_cp95": [
+          0.998157260206594,
+          1.0
+        ],
+        "coverage": 0.962,
+        "cov_cp95": [
+          0.9526661356949869,
+          0.9699457245568909
+        ],
+        "sign_accuracy_all": 1.0,
+        "sign_accuracy_sig": 1.0,
+        "flawed_unsigned_reversed_missed": 2000
+      },
+      {
+        "theta_true": -0.15,
+        "n_rep": 2000,
+        "power_or_size": 0.929,
+        "power_cp95": [
+          0.9168529336390466,
+          0.9398702129095216
+        ],
+        "coverage": 0.9445,
+        "cov_cp95": [
+          0.9335463044686696,
+          0.954126233506067
+        ],
+        "sign_accuracy_all": 1.0,
+        "sign_accuracy_sig": 1.0,
+        "flawed_unsigned_reversed_missed": 1858
+      },
+      {
+        "theta_true": 0.0,
+        "n_rep": 2000,
+        "power_or_size": 0.039,
+        "power_cp95": [
+          0.030947659678076025,
+          0.04843684676393794
+        ],
+        "coverage": 0.961,
+        "cov_cp95": [
+          0.951563153236062,
+          0.969052340321924
+        ],
+        "sign_accuracy_all": null,
+        "sign_accuracy_sig": null,
+        "flawed_unsigned_reversed_missed": 0
+      },
+      {
+        "theta_true": 0.15,
+        "n_rep": 2000,
+        "power_or_size": 0.9245,
+        "power_cp95": [
+          0.9120377387059779,
+          0.9356997833835491
+        ],
+        "coverage": 0.9585,
+        "cov_cp95": [
+          0.9488120883164786,
+          0.9668123763491491
+        ],
+        "sign_accuracy_all": 0.9995,
+        "sign_accuracy_sig": 1.0,
+        "flawed_unsigned_reversed_missed": 0
+      },
+      {
+        "theta_true": 0.3,
+        "n_rep": 2000,
+        "power_or_size": 1.0,
+        "power_cp95": [
+          0.998157260206594,
+          1.0
+        ],
+        "coverage": 0.9585,
+        "cov_cp95": [
+          0.9488120883164786,
+          0.9668123763491491
+        ],
+        "sign_accuracy_all": 1.0,
+        "sign_accuracy_sig": 1.0,
+        "flawed_unsigned_reversed_missed": 0
+      }
+    ],
+    "passed": true
+  },
+  "case4b_dominant_unit": {
+    "name": "case4b_one_dominant_unit_untested",
+    "status": "untested",
+    "untested_reason": "dominant_unit",
+    "max_unit_share": 0.6788187372708757,
+    "threshold": 0.35,
+    "returned_untested": true,
+    "passed": true
+  },
+  "case5_invariance": {
+    "name": "case5_strand_and_dup_invariance",
+    "exact_invariance_4x_dup": true,
+    "paired_null_fp": 100,
+    "paired_null_n": 2000,
+    "paired_null_cp95": [
+      0.04086426771825132,
+      0.060481722083151876
+    ],
+    "flawed_unpaired_dup_fp": 704,
+    "flawed_unpaired_dup_cp95": [
+      0.3310486728912531,
+      0.37338611640364366
+    ],
+    "flawed_failed_clearly": true,
+    "passed": true
+  },
+  "case6_multi_sig_fwer": {
+    "name": "case6_multi_signature_fwer_M10",
+    "n_signatures": 10,
+    "n_rep": 2000,
+    "holm_fwer_k": 67,
+    "holm_fwer_rate": 0.0335,
+    "holm_cp95": [
+      0.02605442106753209,
+      0.04235044623308092
+    ],
+    "flawed_unadj_best_k": 640,
+    "flawed_unadj_best_rate": 0.32,
+    "flawed_unadj_cp95": [
+      0.29958239508932133,
+      0.3409465965510549
+    ],
+    "flawed_failed_clearly": true,
+    "passed": true
+  },
+  "case7_sparse": {
+    "name": "case7_sparse_support_vs_pseudocount",
+    "n_rep": 2000,
+    "n_untested": 2000,
+    "untested_rate": 1.0,
+    "flawed_pseudocount_rej": 831,
+    "flawed_pseudocount_rate": 0.4155,
+    "flawed_pseudocount_cp95": [
+      0.3937894157576371,
+      0.4374587075021073
+    ],
+    "flawed_failed_clearly": true,
+    "passed": true
+  },
+  "case8_decoys": {
+    "name": "case8_large_target_unrelated_source_decoys",
+    "status": "tested",
+    "p_value": 3.38842750597043e-29,
+    "p_adj": 3.38842750597043e-29,
+    "alignment_cos": 0.8957669941711993,
+    "unrelated_rank_p": 0.6666666666666666,
+    "unrelated_n_decoys": 20,
+    "permuted_rank_p": 0.047619047619047616,
+    "transfer_claim_supported": false,
+    "transfer_claim_reasons": [
+      "unrelated_assays_rank_p=0.6667 (N=20) > decoy_alpha=0.05"
+    ],
+    "flawed_pvalue_only_claims_transfer": true,
+    "passed": true
+  }
+}
