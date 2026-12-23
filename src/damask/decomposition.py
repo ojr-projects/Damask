@@ -792,16 +792,21 @@ def classify_mask_regime(
     admissibility_flags: dict[str, bool | None],
     subtype_candidate: DiffuseSubtype = "isotropic_cloud",
 ) -> tuple[RegimeLabel, DiffuseSubtype]:
-    """Minimal four-label regime decision tree (Opus 5.6 P4-X1, P4-B15, P4-B16, P4-B18).
+    """Simplified two-active-label regime decision tree (DMK-S8, DMK-D6).
 
-    1. ``p_mask_adj > alpha_m`` -> ``("null", "none")``
-    2. ``admissibility_flags["calibrated"] is not True`` -> ``("uncalibrated", "none")`` (fail-closed)
-    3. ``delta0_mask > 0`` and ``p_min_effect > alpha_m`` -> ``("below_min_effect", "none")``
-    4. ``compositional_domain`` -> ``("compositional_domain", "none")``
-    5. ``p_res_cal > alpha_m`` -> ``("focal", "none")`` if ``k_peeled <= 1`` else ``("multi_motif", "none")``
-    6. Else -> ``("diffuse", subtype)`` if ``f_peel_star_1 < 0.50`` else ``("hybrid", subtype)``
+    1. ``not isfinite(p_mask_adj)`` -> ``("untested", "none")``
+    2. ``p_mask_adj > alpha_m`` -> ``("null", "none")``
+    3. ``admissibility_flags["calibrated"] is not True`` -> ``("uncalibrated", "none")`` (fail-closed)
+    4. ``delta0_mask > 0`` and ``p_min_effect > alpha_m`` -> ``("below_min_effect", "none")``
+    5. ``compositional_domain`` -> ``("compositional_domain", "none")``
+    6. ``isfinite(p_res_cal) and p_res_cal <= alpha_m and f_peel_star_1 < 0.50`` -> ``("diffuse", subtype)``
+    7. Else -> ``("concentrated", "none")``
     """
-    if not math.isfinite(p_mask_adj) or p_mask_adj > alpha_m:
+    _ = k_peeled  # retained in signature for backwards compatibility
+    if not math.isfinite(p_mask_adj):
+        return ("untested", "none")
+
+    if p_mask_adj > alpha_m:
         return ("null", "none")
 
     if admissibility_flags.get("calibrated") is not True:
@@ -816,14 +821,9 @@ def classify_mask_regime(
     if g8_is_compositional_domain or admissibility_flags.get("compositional_domain") is True:
         return ("compositional_domain", "none")
 
-    if not math.isfinite(p_res_cal) or p_res_cal > alpha_m:
-        if k_peeled <= 1:
-            return ("focal", "none")
-        return ("multi_motif", "none")
-
-    if f_peel_star_1 < 0.50:
+    if math.isfinite(p_res_cal) and p_res_cal <= alpha_m and f_peel_star_1 < 0.50:
         return ("diffuse", subtype_candidate)
-    return ("hybrid", subtype_candidate)
+    return ("concentrated", "none")
 
 
 def aggregate_geometry_families(
@@ -837,7 +837,7 @@ def aggregate_geometry_families(
     for fam in sorted(groups):
         grp = groups[fam]
         n_masks = len(grp)
-        n_rej = sum(1 for c in grp if c.regime != "null")
+        n_rej = sum(1 for c in grp if c.regime not in ("null", "untested"))
         n_diff = sum(1 for c in grp if c.regime == "diffuse")
         eps_fin = [float(c.epsilon_rms) for c in grp if math.isfinite(c.epsilon_rms)]
         max_eps = max(eps_fin) if eps_fin else 0.0
@@ -949,7 +949,6 @@ def apply_decomposition_fwer(
         if not is_testable[idx_c] or n_orders == 0 or order_counts.get(c.order, 0) == 0:
             p_mask_adj = float("nan")
             p_res_adj = float("nan")
-            top_p_adj_g = float("nan")
         else:
             w_m = 1.0 / (float(n_orders) * float(order_counts[c.order]))
             if p_mask_adj_overrides is not None and idx_c < len(p_mask_adj_overrides):
@@ -966,17 +965,11 @@ def apply_decomposition_fwer(
                 if math.isfinite(c.p_res_cal)
                 else float("nan")
             )
-            top_p_adj_g = (
-                min(1.0, float(c.top_phys_p_adj) / w_m)
-                if math.isfinite(c.top_phys_p_adj)
-                else float("nan")
-            )
         p_res_adjs.append(p_res_adj)
         adj_cards.append(
             dataclasses.replace(
                 c,
                 p_mask_adj=p_mask_adj,
-                top_phys_p_adj=top_p_adj_g,
             )
         )
 
@@ -1090,8 +1083,6 @@ def _stratified_cmh_pre_peel_rao_and_subtype(
             {
                 "templates": templates_out,
                 "top_phys_axis": None,
-                "top_phys_z": float("nan"),
-                "top_phys_p_adj": float("nan"),
                 "top_phys_share": 0.0,
                 "sw_all_share": 0.0,
                 "sw_all_sign": 0.0,
@@ -1189,8 +1180,6 @@ def _stratified_cmh_pre_peel_rao_and_subtype(
     rao_pre = {
         "templates": templates_out,
         "top_phys_axis": top_name,
-        "top_phys_z": top_z,
-        "top_phys_p_adj": top_pa,
         "top_phys_share": top_share,
         "sw_all_share": sw_share,
         "sw_all_sign": sw_sign,
@@ -1350,8 +1339,6 @@ def _build_card_from_state(
         sw_all_share=float(rao_pre["sw_all_share"]),
         sw_all_sign=float(rao_pre["sw_all_sign"]),
         top_phys_axis=rao_pre["top_phys_axis"],  # type: ignore[arg-type]
-        top_phys_z=float(rao_pre["top_phys_z"]),
-        top_phys_p_adj=float(rao_pre["top_phys_p_adj"]),
         top_phys_share=float(rao_pre["top_phys_share"]),
         regime=regime,
         diffuse_subtype=subtype,

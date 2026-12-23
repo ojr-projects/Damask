@@ -229,6 +229,7 @@ def test_classify_mask_regime_four_label_tree_and_fail_closed() -> None:
         admissibility_flags=ok_flags,
         subtype_candidate="degenerate_iupac",
     )
+    assert classify_mask_regime(**{**kw, "p_mask_adj": float("nan")}) == ("untested", "none")
     assert classify_mask_regime(**{**kw, "p_mask_adj": 0.2}) == ("null", "none")
     # Fail-closed uncalibrated: None or False both return 'uncalibrated' (P4-B16).
     assert classify_mask_regime(**{**kw, "admissibility_flags": {"calibrated": None}}) == ("uncalibrated", "none")
@@ -237,12 +238,11 @@ def test_classify_mask_regime_four_label_tree_and_fail_closed() -> None:
     assert classify_mask_regime(**{**kw, "p_min_effect": 0.50}) == ("below_min_effect", "none")
     # Compositional domain
     assert classify_mask_regime(**{**kw, "g8_is_compositional_domain": True}) == ("compositional_domain", "none")
-    # Focal & multi_motif when post-peel residual n.s.
-    assert classify_mask_regime(**{**kw, "p_res_cal": 0.5, "k_peeled": 1}) == ("focal", "none")
-    assert classify_mask_regime(**{**kw, "p_res_cal": 0.5, "k_peeled": 2}) == ("multi_motif", "none")
-    # Four-label cut at f_peel_star_1 < 0.50 (P4-X1, P4-B18)
+    # Simplified two-active-label scheme (DMK-D6): concentrated vs diffuse
+    assert classify_mask_regime(**{**kw, "p_res_cal": 0.5, "k_peeled": 1}) == ("concentrated", "none")
+    assert classify_mask_regime(**{**kw, "p_res_cal": 0.5, "k_peeled": 2}) == ("concentrated", "none")
     assert classify_mask_regime(**{**kw, "f_peel_star_1": 0.49}) == ("diffuse", "degenerate_iupac")
-    assert classify_mask_regime(**{**kw, "f_peel_star_1": 0.50}) == ("hybrid", "degenerate_iupac")
+    assert classify_mask_regime(**{**kw, "f_peel_star_1": 0.50}) == ("concentrated", "none")
 
 
 def test_p4_b13_g8_sw_majority_rule_vs_motif() -> None:
@@ -294,7 +294,7 @@ def test_p4_b1_gc_cmh_and_e4_post_peel_residual_reaches_focal() -> None:
     )
     assert res_gc.decomposition_cards is not None
     card_gc = res_gc.decomposition_cards[0]
-    assert card_gc.regime == "focal", f"Expected focal under gc_cmh, got {card_gc.regime} (p_res={card_gc.p_res_cal})"
+    assert card_gc.regime == "concentrated", f"Expected concentrated under gc_cmh, got {card_gc.regime} (p_res={card_gc.p_res_cal})"
     assert card_gc.admissibility_flags["calibrated"] is True
     assert card_gc.f_peel_star_1 > 0.85
 
@@ -306,7 +306,7 @@ def test_p4_b1_gc_cmh_and_e4_post_peel_residual_reaches_focal() -> None:
     )
     assert res_e4.decomposition_cards is not None
     card_e4 = res_e4.decomposition_cards[0]
-    assert card_e4.regime == "focal", f"Expected focal under E4, got {card_e4.regime} (p_res={card_e4.p_res_cal})"
+    assert card_e4.regime == "concentrated", f"Expected concentrated under E4, got {card_e4.regime} (p_res={card_e4.p_res_cal})"
 
 
 def test_p4_b16_b17_contrast_fail_closed_and_flag_only_diffuse() -> None:
@@ -384,7 +384,7 @@ def test_assign_geometry_family_and_card_roundtrip() -> None:
         _make_bg_table(obs_sp, mask4, "single"),
         admissibility_overrides={"calibrated": True},
     )
-    assert card_sp.regime == "focal"
+    assert card_sp.regime == "concentrated"
     cards_fwer = apply_decomposition_fwer([card_sw, card_sp], alpha=0.05)
     fams = aggregate_geometry_families(cards_fwer)
     assert len(fams) == 1 and fams[0].n_diffuse == 1 and fams[0].n_rejected == 2

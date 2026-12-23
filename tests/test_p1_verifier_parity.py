@@ -1025,7 +1025,9 @@ class TestPalindromicDoubleStrandInvolution:
         unpeeled_unaliased = unpeeled & (peel_scan.alias_group < 0)
         unpeeled_aliased = unpeeled & (peel_scan.alias_group >= 0)
         assert float(np.max(np.abs(peel_scan.z_score[unpeeled_unaliased]))) < 1e-6
-        assert np.all(np.isnan(peel_scan.z_score[unpeeled_aliased]))
+        assert np.all(np.isfinite(peel_scan.z_score[unpeeled_aliased]))
+        assert np.all(np.isfinite(peel_scan.p_value[unpeeled_aliased]))
+        assert peel_scan.unpeeled_z_score is not None and np.all(np.isfinite(peel_scan.unpeeled_z_score))
         assert np.all(peel_scan.test_kind[unpeeled_aliased] == "T2b_aliased")
 
 

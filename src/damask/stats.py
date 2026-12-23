@@ -1262,6 +1262,91 @@ def scan_mask_with_peeling(
     sel = np.flatnonzero(codes_all <= rc_perm) if is_pal_both else codes_all
     kirkwood_sel = kirkwood_log_ratio_all(obs, pseudocount=0.5).ravel()[sel]
 
+    # DMK-S1: snapshot step-0 unpeeled descriptive estimates for every word.
+    scan_step0 = score_words_t2b(
+        table,
+        m0_initial,
+        fisher_initial,
+        mask_idx=mask_idx,
+        rc_word_perm=rc_perm,
+        _kirkwood_sel=kirkwood_sel,
+    )
+    unpeeled_delta_snap = np.asarray(scan_step0.delta_hat, dtype=np.float64).copy()
+    unpeeled_z_snap = np.asarray(scan_step0.z_score, dtype=np.float64).copy()
+
+    def _detect_2v2_tie_line_stats(
+        cur_sc: WordScanTable,
+        cur_f: NullSpaceFisher,
+        cur_m0_exp: np.ndarray,
+        active_ident: np.ndarray,
+        best_r: int,
+        *,
+        ratio_thresh: float = 1.05,
+    ) -> tuple[list[int], list[int], list[int], float, float] | None:
+        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1)."""
+        r_ord = table.mask.order
+        code_to_row = {int(sel[i]): i for i in range(sel.size)}
+        base_code = int(sel[best_r])
+        act = cur_f.active_mask
+        resid_all = obs.ravel() - cur_m0_exp.ravel()
+        kappa_p = 2.0 if is_pal_both else 1.0
+        n_act_cells = int(act.size)
+
+        best_found: tuple[list[int], list[int], list[int], float, float] | None = None
+        best_abs_z2 = -1.0
+        for j in range(r_ord):
+            shift = 2 * (r_ord - 1 - j)
+            clear_mask = ~(0b11 << shift)
+            rows_4: list[int] = []
+            valid_line = True
+            for base_val in range(ALPHABET_SIZE):
+                wc = (base_code & clear_mask) | (base_val << shift)
+                if is_pal_both:
+                    rc_wc = int(rc_perm[wc])
+                    wc = wc if wc <= rc_wc else rc_wc
+                row_i = code_to_row.get(wc)
+                if row_i is None or row_i in rows_4 or (not active_ident[row_i]) or (not math.isfinite(float(cur_sc.z_score[row_i]))):
+                    valid_line = False
+                    break
+                rows_4.append(row_i)
+            if not valid_line or len(rows_4) != 4:
+                continue
+            rows_sorted = sorted(rows_4, key=lambda ri: float(cur_sc.z_score[ri]), reverse=True)
+            p_rows = rows_sorted[:2]
+            n_rows = rows_sorted[2:]
+            if not (float(cur_sc.z_score[p_rows[1]]) > 0.0 and float(cur_sc.z_score[n_rows[0]]) < 0.0):
+                continue
+            cv_full = np.zeros(n_act_cells, dtype=np.float64)
+            for ri in p_rows:
+                c0 = int(sel[ri])
+                if is_pal_both and int(rc_perm[c0]) != c0:
+                    cv_full[c0] += 0.5
+                    cv_full[int(rc_perm[c0])] += 0.5
+                else:
+                    cv_full[c0] += 1.0
+            for ri in n_rows:
+                c0 = int(sel[ri])
+                if is_pal_both and int(rc_perm[c0]) != c0:
+                    cv_full[c0] -= 0.5
+                    cv_full[int(rc_perm[c0])] -= 0.5
+                else:
+                    cv_full[c0] -= 1.0
+            cv_a = cv_full[act]
+            num = float(cv_a @ resid_all[act])
+            btv = cur_f.eff_basis.T @ cv_a
+            wv = la.solve_triangular(cur_f.chol_inv_fisher, btv, lower=True, check_finite=False)
+            var_2v2 = float(kappa_p * np.dot(wv, wv))
+            if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
+                continue
+            z_2v2 = num / math.sqrt(var_2v2)
+            max_z_indiv = max(abs(float(cur_sc.z_score[ri])) for ri in rows_sorted)
+            if abs(z_2v2) >= ratio_thresh * max_z_indiv and abs(z_2v2) > best_abs_z2:
+                best_abs_z2 = abs(z_2v2)
+                p_raw = float(2.0 * sp_stats.norm.sf(abs(z_2v2)))
+                p_grp = min(1.0, float(3 * r_ord) * p_raw)
+                best_found = (rows_sorted, p_rows, n_rows, abs(z_2v2), p_grp)
+        return best_found
+
     blank_mask = np.ones(obs.shape, dtype=bool)
     cur_m0 = m0_initial
     cur_fisher = fisher_initial
@@ -1296,13 +1381,17 @@ def scan_mask_with_peeling(
         if stop_half_df and cur_fisher.effective_df <= df_init // 2:
             break
 
-        cur_scan = score_words_t2b(
-            table,
-            cur_m0,
-            cur_fisher,
-            mask_idx=mask_idx,
-            rc_word_perm=rc_perm,
-            _kirkwood_sel=kirkwood_sel,
+        cur_scan = (
+            scan_step0
+            if step == 1
+            else score_words_t2b(
+                table,
+                cur_m0,
+                cur_fisher,
+                mask_idx=mask_idx,
+                rc_word_perm=rc_perm,
+                _kirkwood_sel=kirkwood_sel,
+            )
         )
         identifiable_rows = cur_fisher.active_mask[sel] & (
             cur_scan.leverage_1_minus_h > _LEVERAGE_GUARD
@@ -1414,30 +1503,69 @@ def scan_mask_with_peeling(
         alias_members: set[int] = set(alias_map.get(best_row, [best_row]))
         _, _, _, _, best_m1_res, best_m1_mask, best_orbit = step_cache[best_row]
 
-        if len(alias_members) >= 2:
+        tie_2v2 = None
+        if len(alias_members) == 1:
+            tie_2v2 = _detect_2v2_tie_line_stats(
+                cur_scan,
+                cur_fisher,
+                np.asarray(cur_m0.expected, dtype=np.float64),
+                identifiable_rows,
+                best_row,
+            )
+
+        if tie_2v2 is not None or len(alias_members) >= 2:
             aid = next_alias_id
             next_alias_id += 1
             blank_mask_flat = blank_mask.ravel()
-            for m_row in sorted(alias_members):
-                m_code = int(sel[m_row])
-                peeled_records[m_row] = {
-                    "obs": float(cur_scan.obs[m_row]),
-                    "exp": float(cur_scan.exp[m_row]),
-                    "delta_hat": np.nan,
-                    "delta_is_boundary": True,
-                    "se_delta": np.nan,
-                    "z_score": np.nan,
-                    "g2_1": np.nan,
-                    "deviance_bound": float(cur_scan.deviance_bound[m_row]),
-                    "leverage_1_minus_h": float(cur_scan.leverage_1_minus_h[m_row]),
-                    "p_value": np.nan,
-                    "peel_step": int(step),
-                    "test_kind": "T2a_aliased",
-                    "alias_group": int(aid),
-                }
-                blank_mask_flat[m_code] = False
-                if is_pal_both:
-                    blank_mask_flat[int(rc_perm[m_code])] = False
+            if tie_2v2 is not None:
+                members_l, p_rows_2v2, _, z_abs_2v2, p_grp_2v2 = tie_2v2
+                p_set_2v2 = set(p_rows_2v2)
+                for m_row in members_l:
+                    m_code = int(sel[m_row])
+                    sgn = 1.0 if m_row in p_set_2v2 else -1.0
+                    signed_z = sgn * z_abs_2v2
+                    peeled_records[m_row] = {
+                        "obs": float(cur_scan.obs[m_row]),
+                        "exp": float(cur_scan.exp[m_row]),
+                        "delta_hat": float(cur_scan.delta_hat[m_row]),
+                        "delta_is_boundary": bool(cur_scan.delta_is_boundary[m_row]),
+                        "se_delta": float(cur_scan.se_delta[m_row]),
+                        "z_score": signed_z,
+                        "g2_1": math.copysign(signed_z * signed_z, signed_z),
+                        "deviance_bound": float(cur_scan.deviance_bound[m_row]),
+                        "leverage_1_minus_h": float(cur_scan.leverage_1_minus_h[m_row]),
+                        "p_value": p_grp_2v2,
+                        "peel_step": int(step),
+                        "test_kind": "T2a_alias_group",
+                        "alias_group": int(aid),
+                    }
+                    blank_mask_flat[m_code] = False
+                    if is_pal_both:
+                        blank_mask_flat[int(rc_perm[m_code])] = False
+            else:
+                # DMK-S1: preserve finite pre-peel estimates and shared 1-df p-value on collinear aliases.
+                shared_p_col = float(best_p)
+                for m_row in sorted(alias_members):
+                    m_code = int(sel[m_row])
+                    rec_z = float(cur_scan.z_score[m_row])
+                    peeled_records[m_row] = {
+                        "obs": float(cur_scan.obs[m_row]),
+                        "exp": float(cur_scan.exp[m_row]),
+                        "delta_hat": float(cur_scan.delta_hat[m_row]),
+                        "delta_is_boundary": bool(cur_scan.delta_is_boundary[m_row]),
+                        "se_delta": float(cur_scan.se_delta[m_row]),
+                        "z_score": rec_z,
+                        "g2_1": math.copysign(rec_z * rec_z, rec_z) if math.isfinite(rec_z) else float("nan"),
+                        "deviance_bound": float(cur_scan.deviance_bound[m_row]),
+                        "leverage_1_minus_h": float(cur_scan.leverage_1_minus_h[m_row]),
+                        "p_value": shared_p_col,
+                        "peel_step": int(step),
+                        "test_kind": "T2a_aliased",
+                        "alias_group": int(aid),
+                    }
+                    blank_mask_flat[m_code] = False
+                    if is_pal_both:
+                        blank_mask_flat[int(rc_perm[m_code])] = False
 
             cur_m0 = _call_ipf_solver(
                 solver,
@@ -1566,16 +1694,16 @@ def scan_mask_with_peeling(
             seen_roots.add(key)
             aid = next_alias_id
             next_alias_id += 1
-            for m_row in members:
-                if m_row not in peeled_records:
-                    final_scan.alias_group[m_row] = aid
-                    final_scan.z_score[m_row] = np.nan
-                    final_scan.p_value[m_row] = np.nan
-                    final_scan.delta_hat[m_row] = np.nan
-                    final_scan.se_delta[m_row] = np.nan
-                    final_scan.g2_1[m_row] = np.nan
-                    final_scan.delta_is_boundary[m_row] = True
-                    final_scan.test_kind[m_row] = "T2b_aliased"
+            # DMK-S1: preserve finite pre-alias stats and share the single 1-df p-value.
+            unp_members = [m_row for m_row in members if m_row not in peeled_records]
+            if not unp_members:
+                continue
+            fin_p = [float(final_scan.p_value[m_row]) for m_row in unp_members if math.isfinite(float(final_scan.p_value[m_row]))]
+            shared_p = min(fin_p) if fin_p else float("nan")
+            for m_row in unp_members:
+                final_scan.alias_group[m_row] = aid
+                final_scan.p_value[m_row] = shared_p
+                final_scan.test_kind[m_row] = "T2b_aliased"
 
     # Upgrade unpeeled, unaliased, active identifiable words passing |z_a| >= t2a_screen_z to exact T2a.
     if cur_fisher.effective_df > 0:
@@ -1691,6 +1819,9 @@ def scan_mask_with_peeling(
         final_scan.peel_step[row_i] = rec["peel_step"]
         final_scan.test_kind[row_i] = rec["test_kind"]
         final_scan.alias_group[row_i] = rec["alias_group"]
+
+    final_scan.unpeeled_delta_hat = unpeeled_delta_snap
+    final_scan.unpeeled_z_score = unpeeled_z_snap
 
     if return_post_peel_state:
         post_state = PostPeelState(

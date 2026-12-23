@@ -1178,6 +1178,9 @@ def stratified_cmh_core(
             "sigma_cmh": sigma_cmh,
             "v_mat": v_mat,
             "v_model": v_model,
+            "r_words": r_words,
+            "r_blk_c": (b0 @ u_c) if (use_blocks and u_blocks is not None and w_b is not None and denom_wb > 0.0) else None,
+            "c_w": (1.0 / denom_wb) if (use_blocks and denom_wb > 0.0) else None,
         }
 
     def _find_collinear_members(
@@ -1219,11 +1222,91 @@ def stratified_cmh_core(
                     groups[m_row] = members
         return groups
 
+    def _detect_2v2_tie_line(
+        cur_res_d: dict[str, object],
+        sel_arr: np.ndarray,
+        active_arr: np.ndarray,
+        z_cand_arr: np.ndarray,
+        best_r: int,
+        *,
+        use_jk: bool,
+        df_t_val: float | None,
+        ratio_thresh: float = 1.05,
+    ) -> tuple[list[int], list[int], list[int], float, float] | None:
+        """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1)."""
+        code_to_row = {int(sel_arr[i]): i for i in range(sel_arr.size)}
+        base_code = int(sel_arr[best_r])
+        r_words_d: np.ndarray | None = cur_res_d.get("r_words")  # type: ignore[assignment]
+        r_blk_d: np.ndarray | None = cur_res_d.get("r_blk_c")  # type: ignore[assignment]
+        c_w_d: float | None = cur_res_d.get("c_w")  # type: ignore[assignment]
+        v_mat_d: np.ndarray | None = cur_res_d.get("v_mat")  # type: ignore[assignment]
+        if r_words_d is None:
+            return None
+
+        best_found: tuple[list[int], list[int], list[int], float, float] | None = None
+        best_abs_z2 = -1.0
+        for j in range(r):
+            shift = 2 * (r - 1 - j)
+            clear_mask = ~(0b11 << shift)
+            rows_4: list[int] = []
+            valid_line = True
+            for base_val in range(ALPHABET_SIZE):
+                wc = (base_code & clear_mask) | (base_val << shift)
+                if is_pal_both:
+                    rc_wc = int(rc_perm[wc])
+                    wc = wc if wc <= rc_wc else rc_wc
+                row_i = code_to_row.get(wc)
+                if row_i is None or row_i in rows_4 or (not active_arr[row_i]) or (not math.isfinite(float(z_cand_arr[row_i]))):
+                    valid_line = False
+                    break
+                rows_4.append(row_i)
+            if not valid_line or len(rows_4) != 4:
+                continue
+            rows_sorted = sorted(rows_4, key=lambda ri: float(z_cand_arr[ri]), reverse=True)
+            p_rows = rows_sorted[:2]
+            n_rows = rows_sorted[2:]
+            if not (float(z_cand_arr[p_rows[1]]) > 0.0 and float(z_cand_arr[n_rows[0]]) < 0.0):
+                continue
+            codes_4 = sel_arr[np.asarray(rows_sorted, dtype=np.intp)]
+            c_vec = np.array([1.0, 1.0, -1.0, -1.0], dtype=np.float64)
+            num = float(c_vec @ r_words_d[codes_4])
+            if use_jk and r_blk_d is not None and c_w_d is not None and df_t_val is not None:
+                c_blk = c_vec @ r_blk_d[codes_4, :]
+                var_2v2 = float(c_w_d * np.dot(c_blk, c_blk))
+                if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
+                    continue
+                z_2v2 = num / math.sqrt(var_2v2)
+                p_raw = float(_t_two_sided_p(np.array([z_2v2], dtype=np.float64), df=df_t_val)[0])
+            elif v_mat_d is not None:
+                var_2v2 = float(c_vec @ v_mat_d[np.ix_(codes_4, codes_4)] @ c_vec)
+                if var_2v2 <= 1e-30 or not math.isfinite(var_2v2):
+                    continue
+                z_2v2 = num / math.sqrt(var_2v2)
+                p_raw = float(2.0 * sp_stats.norm.sf(abs(z_2v2)))
+            else:
+                continue
+            max_z_indiv = max(abs(float(z_cand_arr[ri])) for ri in rows_sorted)
+            if abs(z_2v2) >= ratio_thresh * max_z_indiv and abs(z_2v2) > best_abs_z2:
+                best_abs_z2 = abs(z_2v2)
+                p_grp = min(1.0, float(3 * r) * p_raw)
+                best_found = (rows_sorted, p_rows, n_rows, abs(z_2v2), p_grp)
+        return best_found
+
     cur_blank = (
         np.ones((ALPHABET_SIZE,) * r, dtype=bool) if init_blank is None else init_blank.copy()
     )
     need_cov = max_peel_i > 0
     res0 = _eval_pass(init_blank if max_peel_i == 0 else cur_blank, need_cov=need_cov)
+    w0_tbl: WordScanTable = res0["word_table"]  # type: ignore[assignment]
+    w0_z_jk: np.ndarray | None = res0["word_z_jk"]  # type: ignore[assignment]
+    unpeeled_delta_snap = np.asarray(w0_tbl.delta_hat, dtype=np.float64).copy()
+    unpeeled_z_snap = (
+        np.asarray(w0_z_jk, dtype=np.float64).copy()
+        if (use_jk_peel_gate and w0_z_jk is not None)
+        else np.asarray(w0_tbl.z_score, dtype=np.float64).copy()
+    )
+    w0_tbl.unpeeled_delta_hat = unpeeled_delta_snap.copy()
+    w0_tbl.unpeeled_z_score = unpeeled_z_snap.copy()
     if max_peel_i == 0:
         return StratifiedCMHResult(
             word_table=res0["word_table"],  # type: ignore[arg-type]
@@ -1308,35 +1391,82 @@ def stratified_cmh_core(
         )
         members = alias_map.get(best_row, [best_row])
         is_alias = len(members) > 1
-        alias_id = next_alias_id if is_alias else -1
-        if is_alias:
+        tie_2v2 = None
+        if not is_alias:
+            tie_2v2 = _detect_2v2_tie_line(
+                cur_res,
+                sel,
+                active_row,
+                z_cand,
+                best_row,
+                use_jk=bool(use_jk_peel_gate and cur_p_jk is not None and cur_z_jk is not None),
+                df_t_val=cur_res["df_t"],  # type: ignore[arg-type]
+            )
+        if tie_2v2 is not None:
+            members, p_rows_2v2, n_rows_2v2, z_abs_2v2, p_grp_2v2 = tie_2v2
+            is_alias = True
+            alias_id = next_alias_id
             next_alias_id += 1
             n_aliased_peels += 1
-
-        # Snapshot pre-blank stats before blanking member orbit(s).
-        for m_row in members:
-            rec_z = float(w_cur.z_score[m_row])
-            rec_g2 = math.copysign(rec_z * rec_z, rec_z) if math.isfinite(rec_z) else float("nan")
-            peeled_records[m_row] = {
-                "obs": float(w_cur.obs[m_row]),
-                "exp": float(w_cur.exp[m_row]),
-                "delta_hat": float(w_cur.delta_hat[m_row]) if not is_alias else float("nan"),
-                "delta_is_boundary": bool(w_cur.delta_is_boundary[m_row]) or is_alias,
-                "se_delta": float(w_cur.se_delta[m_row]) if not is_alias else float("nan"),
-                "z_score": float(w_cur.z_score[m_row]) if not is_alias else float("nan"),
-                "g2_1": rec_g2 if not is_alias else float("nan"),
-                "deviance_bound": float(w_cur.deviance_bound[m_row]),
-                "leverage_1_minus_h": float(w_cur.leverage_1_minus_h[m_row]),
-                "p_value": float(w_cur.p_value[m_row]) if not is_alias else float("nan"),
-                "peel_step": int(step),
-                "test_kind": "T2b_aliased" if is_alias else str(w_cur.test_kind[m_row]),
-                "alias_group": int(alias_id),
-                "z_jk": float(cur_z_jk[m_row]) if (cur_z_jk is not None and not is_alias) else float("nan"),
-                "p_jk": float(cur_p_jk[m_row]) if (cur_p_jk is not None and not is_alias) else float("nan"),
-                "se_jk": float(cur_se_jk[m_row]) if (cur_se_jk is not None and not is_alias) else float("nan"),
-            }
-            for x in _orbit_of(int(sel[m_row])):
-                blank_flat[x] = False
+            p_set_2v2 = set(p_rows_2v2)
+            for m_row in members:
+                sgn = 1.0 if m_row in p_set_2v2 else -1.0
+                signed_z = sgn * z_abs_2v2
+                rec_g2 = math.copysign(signed_z * signed_z, signed_z)
+                peeled_records[m_row] = {
+                    "obs": float(w_cur.obs[m_row]),
+                    "exp": float(w_cur.exp[m_row]),
+                    "delta_hat": float(w_cur.delta_hat[m_row]),
+                    "delta_is_boundary": bool(w_cur.delta_is_boundary[m_row]),
+                    "se_delta": float(w_cur.se_delta[m_row]),
+                    "z_score": signed_z,
+                    "g2_1": rec_g2,
+                    "deviance_bound": float(w_cur.deviance_bound[m_row]),
+                    "leverage_1_minus_h": float(w_cur.leverage_1_minus_h[m_row]),
+                    "p_value": p_grp_2v2,
+                    "peel_step": int(step),
+                    "test_kind": "T2b_alias_group",
+                    "alias_group": int(alias_id),
+                    "z_jk": signed_z if (cur_z_jk is not None) else float("nan"),
+                    "p_jk": p_grp_2v2 if (cur_p_jk is not None) else float("nan"),
+                    "se_jk": float(cur_se_jk[m_row]) if (cur_se_jk is not None) else float("nan"),
+                }
+                for x in _orbit_of(int(sel[m_row])):
+                    blank_flat[x] = False
+        else:
+            alias_id = next_alias_id if is_alias else -1
+            if is_alias:
+                next_alias_id += 1
+                n_aliased_peels += 1
+            # Snapshot pre-blank stats before blanking member orbit(s).
+            # DMK-S1: preserve finite pre-peel estimates and shared 1-df p-value on collinear aliases.
+            shared_p_mod = float(w_cur.p_value[best_row]) if is_alias else float("nan")
+            shared_p_jk = (
+                float(cur_p_jk[best_row]) if (is_alias and cur_p_jk is not None) else float("nan")
+            )
+            for m_row in members:
+                rec_z = float(w_cur.z_score[m_row])
+                rec_g2 = math.copysign(rec_z * rec_z, rec_z) if math.isfinite(rec_z) else float("nan")
+                peeled_records[m_row] = {
+                    "obs": float(w_cur.obs[m_row]),
+                    "exp": float(w_cur.exp[m_row]),
+                    "delta_hat": float(w_cur.delta_hat[m_row]),
+                    "delta_is_boundary": bool(w_cur.delta_is_boundary[m_row]),
+                    "se_delta": float(w_cur.se_delta[m_row]),
+                    "z_score": rec_z,
+                    "g2_1": rec_g2,
+                    "deviance_bound": float(w_cur.deviance_bound[m_row]),
+                    "leverage_1_minus_h": float(w_cur.leverage_1_minus_h[m_row]),
+                    "p_value": shared_p_mod if is_alias else float(w_cur.p_value[m_row]),
+                    "peel_step": int(step),
+                    "test_kind": "T2b_aliased" if is_alias else str(w_cur.test_kind[m_row]),
+                    "alias_group": int(alias_id),
+                    "z_jk": float(cur_z_jk[m_row]) if cur_z_jk is not None else float("nan"),
+                    "p_jk": (shared_p_jk if is_alias else float(cur_p_jk[m_row])) if cur_p_jk is not None else float("nan"),
+                    "se_jk": float(cur_se_jk[m_row]) if cur_se_jk is not None else float("nan"),
+                }
+                for x in _orbit_of(int(sel[m_row])):
+                    blank_flat[x] = False
 
         next_res = _eval_pass(cur_blank, need_cov=True)
         next_mres: MaskTestResult = next_res["mask_result"]  # type: ignore[assignment]
@@ -1382,22 +1512,22 @@ def stratified_cmh_core(
             seen_groups.add(key)
             aid = next_alias_id
             next_alias_id += 1
-            for m_row in members:
-                if m_row not in peeled_records:
-                    final_w_tbl.alias_group[m_row] = aid
-                    final_w_tbl.z_score[m_row] = np.nan
-                    final_w_tbl.p_value[m_row] = np.nan
-                    final_w_tbl.delta_hat[m_row] = np.nan
-                    final_w_tbl.se_delta[m_row] = np.nan
-                    final_w_tbl.g2_1[m_row] = np.nan
-                    final_w_tbl.delta_is_boundary[m_row] = True
-                    final_w_tbl.test_kind[m_row] = "T2b_aliased"
-                    if final_z_jk is not None:
-                        final_z_jk[m_row] = np.nan
-                    if final_p_jk is not None:
-                        final_p_jk[m_row] = np.nan
-                    if final_se_jk is not None:
-                        final_se_jk[m_row] = np.nan
+            # DMK-S1: preserve finite pre-alias stats and share the single 1-df p-value.
+            unp_members = [m_row for m_row in members if m_row not in peeled_records]
+            if not unp_members:
+                continue
+            fin_p_mod = [float(final_w_tbl.p_value[m_row]) for m_row in unp_members if math.isfinite(float(final_w_tbl.p_value[m_row]))]
+            shared_p_mod = min(fin_p_mod) if fin_p_mod else float("nan")
+            shared_p_jk = float("nan")
+            if final_p_jk is not None:
+                fin_p_jk = [float(final_p_jk[m_row]) for m_row in unp_members if math.isfinite(float(final_p_jk[m_row]))]
+                shared_p_jk = min(fin_p_jk) if fin_p_jk else float("nan")
+            for m_row in unp_members:
+                final_w_tbl.alias_group[m_row] = aid
+                final_w_tbl.p_value[m_row] = shared_p_mod
+                final_w_tbl.test_kind[m_row] = "T2b_aliased"
+                if final_p_jk is not None:
+                    final_p_jk[m_row] = shared_p_jk
 
     # Overlay peeled words' pre-peel stats onto the final table and JK arrays.
     for row_i, rec in peeled_records.items():
@@ -1420,6 +1550,9 @@ def stratified_cmh_core(
             final_p_jk[row_i] = rec["p_jk"]
         if final_se_jk is not None:
             final_se_jk[row_i] = rec["se_jk"]
+
+    final_w_tbl.unpeeled_delta_hat = unpeeled_delta_snap
+    final_w_tbl.unpeeled_z_score = unpeeled_z_snap
 
     return StratifiedCMHResult(
         word_table=final_w_tbl,

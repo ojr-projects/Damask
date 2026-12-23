@@ -96,7 +96,6 @@ class ContrastScanResult:
     decomposition_cards: tuple[MaskDecompositionCard, ...] | None = None
     geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
     suppressed_diffuse_mask: np.ndarray | None = None
-    bh_q: np.ndarray | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -201,6 +200,8 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
                 is_self_conjugate=t0.is_self_conjugate,
                 test_kind=t0.test_kind,
                 alias_group=np.full(len(t0), -1, dtype=np.int32),
+                unpeeled_delta_hat=t0.unpeeled_delta_hat,
+                unpeeled_z_score=t0.unpeeled_z_score,
             )
         return t0
     alias_parts: list[np.ndarray] = []
@@ -215,6 +216,36 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
                 ag[pos] += next_alias_offset
                 next_alias_offset = int(np.max(ag[pos])) + 1
             alias_parts.append(ag)
+    has_unp_d = any(t.unpeeled_delta_hat is not None for t in tables)
+    has_unp_z = any(t.unpeeled_z_score is not None for t in tables)
+    unp_d = (
+        np.concatenate(
+            [
+                (
+                    np.asarray(t.unpeeled_delta_hat, dtype=np.float64)
+                    if t.unpeeled_delta_hat is not None
+                    else np.full(len(t), np.nan, dtype=np.float64)
+                )
+                for t in tables
+            ]
+        )
+        if has_unp_d
+        else None
+    )
+    unp_z = (
+        np.concatenate(
+            [
+                (
+                    np.asarray(t.unpeeled_z_score, dtype=np.float64)
+                    if t.unpeeled_z_score is not None
+                    else np.full(len(t), np.nan, dtype=np.float64)
+                )
+                for t in tables
+            ]
+        )
+        if has_unp_z
+        else None
+    )
     return WordScanTable(
         mask_idx=np.concatenate([t.mask_idx for t in tables]),
         order=np.concatenate([t.order for t in tables]),
@@ -235,6 +266,8 @@ def _concat_word_scan_tables(tables: Sequence[WordScanTable]) -> WordScanTable:
         is_self_conjugate=np.concatenate([t.is_self_conjugate for t in tables]),
         test_kind=np.concatenate([t.test_kind for t in tables]),
         alias_group=np.concatenate(alias_parts),
+        unpeeled_delta_hat=unp_d,
+        unpeeled_z_score=unp_z,
     )
 
 
@@ -1552,11 +1585,30 @@ def run_contrast_scan(
             # Flag-only (P4-B17): never mutate rejected!
             contrasts_table.suppressed_diffuse_mask = c1_supp_mask
 
-    bh_q_c1, _, _ = (
-        multiplicity.bh_adjust(contrasts_table.rung3_p, alpha=a)
-        if len(contrasts_table) > 0
-        else (np.empty(0, dtype=np.float64), np.empty(0, dtype=bool), mult_summary)
-    )
+    if perm_res is not None:
+        # DMK-S2: export permutation FWER-calibrated mask p-values directly in mask_results.
+        mask_results_c1 = [
+            MaskTestResult(
+                mask=mr.mask,
+                g2=mr.g2,
+                df=mr.df,
+                p_value=(
+                    float("nan")
+                    if bool(perm_res.mask_excluded_sparse[i_m])
+                    or not math.isfinite(float(perm_res.mask_p_adj[i_m]))
+                    else float(perm_res.mask_p_adj[i_m])
+                ),
+                rs_scale=(
+                    float(perm_res.mask_c_bf[i_m])
+                    if math.isfinite(float(perm_res.mask_c_bf[i_m]))
+                    else None
+                ),
+                df_eff=mr.df_eff,
+                ipf=mr.ipf,
+            )
+            for i_m, mr in enumerate(mask_results_c1)
+        ]
+
     return ContrastScanResult(
         config=cfg,
         masks=resolved_masks,
@@ -1569,7 +1621,6 @@ def run_contrast_scan(
         decomposition_cards=c1_decomp_cards,
         geometry_summaries=c1_geom_summaries,
         suppressed_diffuse_mask=c1_supp_mask,
-        bh_q=bh_q_c1,
     )
 
 

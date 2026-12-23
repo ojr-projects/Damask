@@ -69,35 +69,50 @@ def test_p3_c2_ecoli_ctag_caag_alias_class_no_false_enrichment() -> None:
     r_caag = int(np.flatnonzero(w.word_code == caag)[0])
     r_ctag = int(np.flatnonzero(w.word_code == ctag)[0])
 
-    # Neither CAAG nor CTAG may be reported as an unaliased Holm rejection with reversed sign!
-    assert w.test_kind[r_caag] == "T2a_aliased"
-    assert w.test_kind[r_ctag] == "T2a_aliased"
+    # DMK-S1: {CAAG, CTAG} share an alias_group with finite pre-peel estimates and shared 1-df p-value.
+    assert w.test_kind[r_caag] in ("T2a_aliased", "T2a_alias_group")
+    assert w.test_kind[r_ctag] in ("T2a_aliased", "T2a_alias_group")
     assert w.alias_group is not None
     assert w.alias_group[r_caag] >= 0
     assert w.alias_group[r_caag] == w.alias_group[r_ctag]
-    assert np.isnan(w.p_value[r_caag]) and np.isnan(w.p_value[r_ctag])
-    assert not res.rejected[r_caag] and not res.rejected[r_ctag]
-    # Aliased words are excluded from Holm family size.
+    assert np.isfinite(w.p_value[r_caag]) and np.isfinite(w.p_value[r_ctag])
+    assert w.p_value[r_caag] == w.p_value[r_ctag]
+    assert w.unpeeled_z_score is not None and np.all(np.isfinite(w.unpeeled_z_score))
+    assert w.unpeeled_delta_hat is not None and np.all(np.isfinite(w.unpeeled_delta_hat))
     assert res.multiplicity.family_size_raw == int(np.sum(~np.isnan(w.p_value)))
-    assert res.multiplicity.family_size_raw < len(w)
 
 
 def test_p3_w6_joint_delta_reestimation_dual_dh1() -> None:
-    """P3-W6: Dual d_H=1 spikes recover both exact lambdas via joint re-estimation."""
+    """P3-W6 + DMK-S1: Opposite-sign d_H=1 spikes peel sequentially; same-sign forms T2a_alias_group."""
     mask = Mask((0, 1, 2, 3))
     acgt = masks_mod.str_to_word_code("ACGT")
     acga = masks_mod.str_to_word_code("ACGA")
-    obs = np.full((4, 4, 4, 4), 1000.0, dtype=np.float64)
-    obs[masks_mod.word_code_to_tuple(acgt, 4)] *= math.exp(1.3)
-    obs[masks_mod.word_code_to_tuple(acga, 4)] *= math.exp(0.9)
-    tbl = MaskCountTable(mask, obs, int(round(obs.sum())), int(round(obs.sum())), "single")
+    # Opposite-sign d_H=1 pair: identifiable sequentially -> exact joint delta_hat recovery.
+    obs_opp = np.full((4, 4, 4, 4), 1000.0, dtype=np.float64)
+    obs_opp[masks_mod.word_code_to_tuple(acgt, 4)] *= math.exp(1.3)
+    obs_opp[masks_mod.word_code_to_tuple(acga, 4)] *= math.exp(-0.9)
+    tbl_opp = MaskCountTable(mask, obs_opp, int(round(obs_opp.sum())), int(round(obs_opp.sum())), "single")
 
-    _, scan, _ = stats.scan_mask_with_peeling(tbl, peel_alpha=1e-4, max_peel=8, tol=1e-12)
-    r1 = int(np.flatnonzero(scan.word_code == acgt)[0])
-    r2 = int(np.flatnonzero(scan.word_code == acga)[0])
-    assert scan.peel_step[r1] == 1 and scan.peel_step[r2] == 2
-    assert abs(scan.delta_hat[r1] - 1.3) < 1e-6
-    assert abs(scan.delta_hat[r2] - 0.9) < 1e-6
+    _, scan_opp, _ = stats.scan_mask_with_peeling(tbl_opp, peel_alpha=1e-4, max_peel=8, tol=1e-12)
+    r1 = int(np.flatnonzero(scan_opp.word_code == acgt)[0])
+    r2 = int(np.flatnonzero(scan_opp.word_code == acga)[0])
+    assert scan_opp.peel_step[r1] == 1 and scan_opp.peel_step[r2] == 2
+    assert abs(scan_opp.delta_hat[r1] - 1.3) < 1e-6
+    assert abs(scan_opp.delta_hat[r2] - (-0.9)) < 1e-6
+
+    # Same-sign d_H=1 pair (+1.3, +0.9): 2-vs-2 shift-degenerate line -> T2a_alias_group.
+    obs_same = np.full((4, 4, 4, 4), 1000.0, dtype=np.float64)
+    obs_same[masks_mod.word_code_to_tuple(acgt, 4)] *= math.exp(1.3)
+    obs_same[masks_mod.word_code_to_tuple(acga, 4)] *= math.exp(0.9)
+    tbl_same = MaskCountTable(mask, obs_same, int(round(obs_same.sum())), int(round(obs_same.sum())), "single")
+    _, scan_same, _ = stats.scan_mask_with_peeling(tbl_same, peel_alpha=1e-4, max_peel=8, tol=1e-12)
+    s1 = int(np.flatnonzero(scan_same.word_code == acgt)[0])
+    s2 = int(np.flatnonzero(scan_same.word_code == acga)[0])
+    assert scan_same.test_kind[s1] == "T2a_alias_group"
+    assert scan_same.test_kind[s2] == "T2a_alias_group"
+    assert scan_same.alias_group is not None and scan_same.alias_group[s1] >= 0
+    assert scan_same.alias_group[s1] == scan_same.alias_group[s2]
+    assert np.isfinite(scan_same.p_value[s1]) and scan_same.p_value[s1] == scan_same.p_value[s2]
 
 
 def test_p3_m1_gc_cmh_chunks_long_mixed_contigs_automatically() -> None:

@@ -53,10 +53,12 @@ def test_scan_mask_with_peeling_post_peel_state_and_alias_telescoping() -> None:
     assert state.g2_res_trace[-1] < 1e-6
     assert abs((state.g2_init - state.g2_res_trace[-1]) - float(np.sum(state.peel_g2_trace))) < 1e-6
     assert m_res.g2 == pytest.approx(state.g2_init, rel=1e-12)
-    # Word-level output remains safely aliased (NaN + shared alias_group)
+    # DMK-S1: aliased words retain finite estimates and shared 1-df p-value + alias_group.
     r_aat = int(np.flatnonzero(scan.word_code == aat)[0])
     assert scan.test_kind[r_aat] == "T2a_aliased"
-    assert np.isnan(scan.p_value[r_aat])
+    assert scan.alias_group is not None and scan.alias_group[r_aat] >= 0
+    assert np.isfinite(scan.p_value[r_aat])
+    assert scan.unpeeled_z_score is not None and np.isfinite(scan.unpeeled_z_score[r_aat])
 
 
 def test_block_variance_exposes_v_mat_and_rao_scott_catches_anisotropic_spike() -> None:

@@ -793,8 +793,9 @@ def test_peeling_palindromic_aat_act_alias_class_no_false_sign_flip() -> None:
     assert scan.alias_group is not None
     assert scan.alias_group[r_aat] >= 0
     assert scan.alias_group[r_aat] == scan.alias_group[r_act]
-    assert np.isnan(scan.p_value[r_aat]) and np.isnan(scan.p_value[r_act])
-    assert np.isnan(scan.delta_hat[r_aat]) and np.isnan(scan.delta_hat[r_act])
+    assert np.isfinite(scan.p_value[r_aat]) and scan.p_value[r_aat] == scan.p_value[r_act]
+    assert np.isfinite(scan.delta_hat[r_aat]) and np.isfinite(scan.delta_hat[r_act])
+    assert scan.unpeeled_z_score is not None and np.all(np.isfinite(scan.unpeeled_z_score))
     unaliased_rest = (scan.alias_group < 0) & (scan.peel_step == 0)
     assert float(np.max(np.abs(scan.z_score[unaliased_rest]))) < 1e-5
 

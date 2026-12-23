@@ -533,6 +533,8 @@ class WordScanTable:
     test_kind: np.ndarray             # object/str array
     alias_group: np.ndarray | None = None  # int32 (-1 unaliased, >=0 alias class ID)
     suppressed_diffuse_mask: np.ndarray | None = None  # bool (DC-F4 diffuse-mask word suppression)
+    unpeeled_delta_hat: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive delta_hat)
+    unpeeled_z_score: np.ndarray | None = None  # float64 (step-0 unpeeled descriptive z/t score)
 
     def __len__(self) -> int:
         return int(len(self.word_code))
@@ -563,6 +565,10 @@ class WordScanTable:
             d["alias_group"] = self.alias_group
         if self.suppressed_diffuse_mask is not None:
             d["suppressed_diffuse_mask"] = self.suppressed_diffuse_mask
+        if self.unpeeled_delta_hat is not None:
+            d["unpeeled_delta_hat"] = self.unpeeled_delta_hat
+        if self.unpeeled_z_score is not None:
+            d["unpeeled_z_score"] = self.unpeeled_z_score
         return d
 
     def row(self, i: int, mask: Mask) -> WordTestResult:
@@ -796,12 +802,11 @@ class ScanConfig:
 # Phase 4A — Diffuse Higher-Order Outcome Contracts (Proposal v0.3 §3.5)
 # ---------------------------------------------------------------------------
 RegimeLabel = Literal[
+    "untested",
     "null",
     "below_min_effect",
     "compositional_domain",
-    "focal",
-    "multi_motif",
-    "hybrid",
+    "concentrated",
     "diffuse",
     "uncalibrated",
 ]
@@ -898,8 +903,6 @@ class MaskDecompositionCard:
     sw_all_share: float
     sw_all_sign: float
     top_phys_axis: str | None
-    top_phys_z: float
-    top_phys_p_adj: float
     top_phys_share: float
     regime: RegimeLabel
     diffuse_subtype: DiffuseSubtype
@@ -907,25 +910,27 @@ class MaskDecompositionCard:
     admissibility_flags: dict[str, bool | None]
 
     def to_dict(self) -> dict[str, object]:
-        """JSON-friendly flat dictionary representation."""
+        """JSON-friendly flat dictionary representation (quantitative metrics first)."""
         return {
             "mask": list(self.mask.positions),
             "order": int(self.order),
             "span": int(self.span),
             "gaps": int(self.gaps),
             "geometry_family": self.geometry_family,
+            "epsilon_rms": float(self.epsilon_rms),
+            "f_peel_star_1": float(self.f_peel_star_1),
+            "f_peel_star_kmax": float(self.f_peel_star_kmax),
+            "k_peeled": int(self.k_peeled),
+            "p_mask_adj": float(self.p_mask_adj),
+            "regime": self.regime,
+            "diffuse_subtype": self.diffuse_subtype,
             "g2_init": float(self.g2_init),
             "df_eff": float(self.df_eff),
             "cal_scale": float(self.cal_scale),
             "p_mask_cal": float(self.p_mask_cal),
-            "p_mask_adj": float(self.p_mask_adj),
-            "epsilon_rms": float(self.epsilon_rms),
             "p_min_effect": float(self.p_min_effect),
             "delta0_mask": float(self.delta0_mask),
             "amari_order_kl": [float(x) for x in self.amari_order_kl],
-            "f_peel_star_1": float(self.f_peel_star_1),
-            "f_peel_star_kmax": float(self.f_peel_star_kmax),
-            "k_peeled": int(self.k_peeled),
             "n_aliased_peels": int(self.n_aliased_peels),
             "alias_flag": bool(self.alias_flag),
             "g2_res_kmax": float(self.g2_res_kmax),
@@ -934,11 +939,7 @@ class MaskDecompositionCard:
             "sw_all_share": float(self.sw_all_share),
             "sw_all_sign": float(self.sw_all_sign),
             "top_phys_axis": self.top_phys_axis,
-            "top_phys_z": float(self.top_phys_z),
-            "top_phys_p_adj": float(self.top_phys_p_adj),
             "top_phys_share": float(self.top_phys_share),
-            "regime": self.regime,
-            "diffuse_subtype": self.diffuse_subtype,
             "geometry_concentration": float(self.geometry_concentration),
             "admissibility_flags": dict(self.admissibility_flags),
         }

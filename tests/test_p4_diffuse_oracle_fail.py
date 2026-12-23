@@ -51,7 +51,7 @@ def test_oracle_p4_b1_m16_stratified_focal_recovery() -> None:
             )
             assert r_gc.decomposition_cards is not None
             c_gc = r_gc.decomposition_cards[0]
-            gc_focal += int(c_gc.regime in ("focal", "multi_motif") and c_gc.f_peel_star_1 > 0.70)
+            gc_focal += int(c_gc.regime == "concentrated" and c_gc.f_peel_star_1 > 0.70)
 
             pg = synth.plant_word(base, m_gap, str_to_word_code("ACG"), log_fold_lambda=1.2, seed=_seed(5140 + s))
             r_e4 = pipeline.run_background_scan(
@@ -60,7 +60,7 @@ def test_oracle_p4_b1_m16_stratified_focal_recovery() -> None:
             )
             assert r_e4.decomposition_cards is not None
             c_e4 = r_e4.decomposition_cards[0]
-            e4_focal += int(c_e4.regime in ("focal", "multi_motif") and c_e4.f_peel_star_1 > 0.70)
+            e4_focal += int(c_e4.regime == "concentrated" and c_e4.f_peel_star_1 > 0.70)
 
     assert gc_focal >= 4, f"Expected >=4/5 focal under gc_cmh (kills M16), got {gc_focal}/{n_reps}"
     assert e4_focal >= 4, f"Expected >=4/5 focal under E4 (kills M16), got {e4_focal}/{n_reps}"
@@ -178,7 +178,7 @@ def test_oracle_m07_m14_block_calibrated_peel_and_residual() -> None:
         card_p = decomposition.decompose_background_mask(
             tbl_p, block_tables=blk_p, admissibility_overrides={"calibrated": True}
         )
-        focal_cnt += int(card_p.regime == "focal")
+        focal_cnt += int(card_p.regime == "concentrated")
     assert focal_cnt >= 3, f"M07 killed: expected >=3/5 focal, got {focal_cnt}/5"
 
 
@@ -344,7 +344,7 @@ def test_pass7_critical2_max_span12_ctag_not_starved_by_mc_floor() -> None:
     assert math.isfinite(card_4.p_mask_adj) and card_4.p_mask_adj <= 0.05, (
         f"Expected r=4 CTAG card rejected under max_span=12 FWER, got p_mask_adj={card_4.p_mask_adj}"
     )
-    assert card_4.regime in ("focal", "multi_motif"), f"Expected focal/multi_motif, got {card_4.regime}"
+    assert card_4.regime == "concentrated", f"Expected concentrated, got {card_4.regime}"
 
 
 def test_pass7_critical3_stratified_cmh_decomposition_and_pythagorean() -> None:
@@ -368,7 +368,7 @@ def test_pass7_critical3_stratified_cmh_decomposition_and_pythagorean() -> None:
         )
     assert r_gc.decomposition_cards is not None
     c_gc = r_gc.decomposition_cards[0]
-    assert c_gc.regime in ("focal", "multi_motif", "hybrid") and c_gc.f_peel_star_1 >= 0.80, (
+    assert c_gc.regime == "concentrated" and c_gc.f_peel_star_1 >= 0.80, (
         f"Expected focal-dominant GC-mix+CTAG (f1>=0.80), got {c_gc.regime} (f1={c_gc.f_peel_star_1:.3f})"
     )
     assert c_gc.g2_res_kmax < 0.45 * c_gc.g2_init, (
@@ -406,7 +406,7 @@ def test_pass7_critical3_stratified_cmh_decomposition_and_pythagorean() -> None:
         assert r_e4.decomposition_cards is not None and r_e2_oracle.decomposition_cards is not None
         c_e4 = r_e4.decomposition_cards[0]
         c_e2 = r_e2_oracle.decomposition_cards[0]
-        e4_dom += int(c_e4.regime in ("focal", "multi_motif", "hybrid") and c_e4.f_peel_star_1 > 0.45 and c_e4.g2_init < c_e2.g2_init)
+        e4_dom += int(c_e4.regime == "concentrated" and c_e4.f_peel_star_1 > 0.45 and c_e4.g2_init < c_e2.g2_init)
         e4_null_diff += int(r_e4_null.decomposition_cards is not None and r_e4_null.decomposition_cards[0].regime == "diffuse")
     assert e4_dom >= 4, f"Expected >=4/6 E4 dominant ACG recovery on Markov-2, got {e4_dom}/6"
     assert e4_null_diff <= 2, f"Expected <=2/6 E4 Markov-2 null diffuse flags, got {e4_null_diff}/6"
@@ -473,7 +473,7 @@ def test_pass7_important1_tandem_contrast_forwards_cal_scale() -> None:
         assert res.decomposition_cards is not None
         card = res.decomposition_cards[0]
         assert card.cal_scale > 1.5, f"Expected forwarded cal_scale > 1.5 on 4x tandem, got {card.cal_scale}"
-        n_focal += int(card.regime in ("focal", "multi_motif", "hybrid"))
+        n_focal += int(card.regime == "concentrated")
     assert n_focal >= 4, f"Expected >=4/6 focal-family on 4x tandem+CTAG contrast, got {n_focal}/6"
 
     # P4R-3: behrens_fisher_flag=True MUST fail closed to 'uncalibrated'.
@@ -554,8 +554,8 @@ def test_pass7_important3_nan_budget_and_explore_e4_uncalibrated() -> None:
         epsilon_rms=0.0, p_min_effect=float("nan"), delta0_mask=0.0, amari_order_kl=(0.0, 0.0),
         f_peel_star_1=0.0, f_peel_star_kmax=0.0, k_peeled=0, n_aliased_peels=0, alias_flag=False,
         g2_res_kmax=0.0, p_res_cal=float("nan"), k_max_used=3, sw_all_share=0.0, sw_all_sign=0.0,
-        top_phys_axis=None, top_phys_z=float("nan"), top_phys_p_adj=float("nan"), top_phys_share=0.0,
-        regime="null", diffuse_subtype="none", geometry_concentration=0.0,
+        top_phys_axis=None, top_phys_share=0.0,
+        regime="untested", diffuse_subtype="none", geometry_concentration=0.0,
         admissibility_flags={"calibrated": True},
     )
     c_r3 = decomposition.MaskDecompositionCard(
@@ -564,8 +564,8 @@ def test_pass7_important3_nan_budget_and_explore_e4_uncalibrated() -> None:
         epsilon_rms=0.1, p_min_effect=0.02, delta0_mask=0.0, amari_order_kl=(0.0, 0.0, 0.0),
         f_peel_star_1=0.9, f_peel_star_kmax=0.9, k_peeled=1, n_aliased_peels=0, alias_flag=False,
         g2_res_kmax=10.0, p_res_cal=0.9, k_max_used=4, sw_all_share=0.0, sw_all_sign=0.0,
-        top_phys_axis=None, top_phys_z=float("nan"), top_phys_p_adj=float("nan"), top_phys_share=0.0,
-        regime="focal", diffuse_subtype="none", geometry_concentration=0.0,
+        top_phys_axis=None, top_phys_share=0.0,
+        regime="concentrated", diffuse_subtype="none", geometry_concentration=0.0,
         admissibility_flags={"calibrated": True},
     )
     out = decomposition.apply_decomposition_fwer([c_r2_nan, c_r3], alpha=0.05)

@@ -922,7 +922,7 @@ def test_m3_p4_b3_imbalanced_tandem_repeats_contrast_max_t() -> None:
         corpus = io.corpus_from_sequences(seqs, strand_mode="single", labels=np.array(labels, dtype=np.int32))
         cfg = ScanConfig(max_span=3, orders=(3,), strand_mode="single", seed=1300 + seed)
         res = pipeline.scan_contrast(corpus, cfg, masks=[mask], n_perm=99, stratified=False)
-        assert res.bh_q is not None and res.bh_q.shape == (len(res.contrasts),)
+        assert not hasattr(res, "bh_q")
         fwer += int(np.any(res.rejected))
     assert fwer <= 3, f"Expected imbalanced tandem C1 max-T FWER controlled, got {fwer}/{n_reps}"
 
