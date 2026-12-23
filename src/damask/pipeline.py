@@ -64,7 +64,12 @@ _INV_SQRT2: float = 1.0 / math.sqrt(2.0)
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class BackgroundScanResult:
-    """Complete result of a Damask background scan."""
+    """Complete result of a Damask background scan.
+
+    For ``T2a_alias_group`` / ``T2b_alias_group`` rows, group rejection
+    propagation can mark all 4 members ``rejected=True`` while preserving
+    each member's individual ``p_value`` and ``p_adj``.
+    """
 
     config: ScanConfig
     masks: tuple[Mask, ...]
@@ -456,8 +461,8 @@ def _apply_block_jackknife_to_word_table(
     """Update ``se_delta``, ``z_score``, and ``p_value`` in-place via block-jackknife design effect.
 
     Uses finite-sample Student-t reference ``t_{df_t}`` (``df_t = max(B_eff - 1, 1)``)
-    for both unpeeled and peeled rows (``P3-C1``) and preserves ``NaN`` on
-    non-identifiable and aliased rows (``P3-C2``).
+    for both unpeeled and peeled rows (``P3-C1``). Non-identifiable rows stay
+    ``NaN``; aliased/grouped rows are jackknife-calibrated and harmonized.
     """
     n_rows = len(word_tbl)
     if n_rows == 0:
@@ -489,18 +494,11 @@ def _apply_block_jackknife_to_word_table(
         if no_peels:
             z_cal = float(bvar.z_calibrated[c])
             word_tbl.z_score[i] = z_cal
-            if kind_i == "T2a" and np.isfinite(word_tbl.g2_1[i]):
-                t_cal = math.sqrt(abs(float(word_tbl.g2_1[i])) / deff)
-                word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(t_cal, df=df_t))
-            else:
-                word_tbl.p_value[i] = float(bvar.p_calibrated[c])
+            word_tbl.p_value[i] = float(bvar.p_calibrated[c])
         else:
             z_cal = float(word_tbl.z_score[i]) / sqrt_deff
             word_tbl.z_score[i] = z_cal
-            if kind_i == "T2a" and np.isfinite(word_tbl.g2_1[i]):
-                t_cal = math.sqrt(abs(float(word_tbl.g2_1[i])) / deff)
-                word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(t_cal, df=df_t))
-            elif math.isfinite(z_cal):
+            if math.isfinite(z_cal):
                 word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(abs(z_cal), df=df_t))
 
     # Reconcile alias groups after jackknife scaling (Pass 13 [CRITICAL], DMK-S17).
