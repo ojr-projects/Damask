@@ -21,6 +21,7 @@
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
 | 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `REMEDIATED (Pass 11 & Pass 12 Neon verified, resolved in 00598e6) — v0.1.0-rc2` |
+| 4 (rc2 re-verification, §2.2) | 2026-12-23 | Re-check of all 28 Pass 3 steers at `v0.1.0-rc2` ([`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md)) | `1ee1f52` | Claude Opus 5.6 (read-only) | 7 open: 5 partly fixed (`DMK-S1`, `S3`, `S5`, `S6`, `S10`) + 2 new (`DMK-S17`, `DMK-D13`) | 5 open: 2 partly fixed (`DMK-S12`, `D10`) + 3 new (`DMK-S18`, `S19`, `DMK-D14`) | 0 | `CONDITIONAL GO` — M1 stays closed; 21/28 resolved |
 
 ---
 
@@ -108,6 +109,24 @@
 | `P4-W1..W9` | `[WORDING]` | Unread config fields, vacuous/stale experiments, benchmark provenance, misnamed checks | `dd1f805`–`c8316f1` | `FIXED` (dead config fields removed, `run_contrast_scan` guards/E4 wired, `Beta(5,3)` vs `Beta(30,50)`, committed `max_span=12` `15.22 s` bench w/ stratified CMH peeling, `k_max=max(2,d//3)`, pre-peel subtype, Bonferroni `irreducible_rung`; Pass-7b Carbon `PASS WITH MINOR NOTES`) |
 | `P4-X1..X10` | `[SIMPLIFY]` | Four-label tree, 1 CMH core, 1-pass perm, drop C2/Meinshausen/tie guards/dead code, 3-call API, 3 validation drivers | `dd1f805`–`c8316f1` | `DONE` (corrected per `P4R-7`: **`1,337` net lines removed across `src/`** [`4,715` deleted, `3,378` added, `git diff --numstat 0f7f5bf..33efb8d -- src`]; `calibration.py` `+64` net; sandbox `11` drivers -> `3` + `val_common.py`, `-65,608` deleted lines in `47694db`; dead Rung-1 `seq_presence_counts` & stale docstrings scrubbed in `c8316f1`) |
 
+
+---
+
+## rc2 Re-Verification Pass 4 (`v0.1.0-rc2`, `1ee1f52`)
+
+> Full evidence: [`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md). Where this table differs from the `FIXED` entries in the Pass 3 table above, this table is the later finding.
+
+| ID | Severity | Status | Open point |
+|---|---|---|---|
+| `DMK-S1` | `[BLOCKING]` | `REOPENED (PARTLY)` | Weaker two-letter motifs: runs naming only wrong words 26/200 (`TAG`+`TCG`) and 36/200 (`CACG`+`CATG`); grouping is skipped below the peeling threshold |
+| `DMK-S3` | `[BLOCKING]` | `REOPENED (PARTLY)` | One long sequence plus 7 or more short ones: power 0/60, no warning (`calibration.py:799-801`) |
+| `DMK-S5` | `[BLOCKING]` | `REOPENED (PARTLY)` | Trend test at r=3: false mask calls 51/200 and 48/200 under composition shift |
+| `DMK-S6` | `[BLOCKING]` | `REOPENED (PARTLY)` | `C6`/`C7` with 2-3 sequences: 32-52/400 false calls from missed ties; 0/400 once ties are counted |
+| `DMK-S10` | `[BLOCKING]` | `REOPENED (PARTLY)` | Cycle-0 file is from another library; the matched `ZeroCycle_TGACCT20NGA` is available |
+| `DMK-S17` | `[BLOCKING]` | `OPEN (new)` | Four-word grouping replaces each word's z and p with the group's; *E. coli* `ACGC` own z -1.0, reported -20.7 |
+| `DMK-D13` | `[BLOCKING]` | `OPEN (new)` | `validate_real_data` and B5 return `FAIL` at the tag (DUS check); CS4 numbers also stale |
+| `DMK-S12`, `DMK-D10` | `[WORDING]` | `REOPENED (PARTLY)` | README understates the pseudocount effect; the chance pass rate of the "core in top 10" check is not stated |
+| `DMK-S18`, `DMK-S19`, `DMK-D14` | `[WORDING]` | `OPEN (new)` | Other degenerate motifs; nominal `rung3_p` in `contrasts.tsv`; benchmark and CS1 wording, scan time |
 
 ---
 
