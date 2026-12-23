@@ -2,7 +2,7 @@
 
 **Planning document · 23 December 2026 · Builds on [Astra insights](Astra_insights.md) (`32cd0d0`), with corrections from exploratory checks by Opus 5.6**
 
-**Status.** This is a proposal. It changes nothing in the [safari plan](DATASET_SAFARI_PLAN.md), the [hold-out rules](DATASET_SAFARI_PLAN.md#6-strict-hold-out-chromosome-hygiene-hard-governance-ban) or [governance](GOVERNANCE.md) until O.J.R. accepts it. Every number below is exploratory. It comes from chromosomes that had already been inspected (17, 20, 21, 22), pilot APARENT files, contiguous triplets only, and ad hoc counting code rather than the packaged scan. None of it is confirmatory evidence. The scripts are in the gitignored folder `scratch/astra_check/`.
+**Status.** O.J.R. accepted all four decisions in §9 on 23 December 2026. The gate changes in §5.3 are now in the [safari plan](DATASET_SAFARI_PLAN.md). The [hold-out rules](DATASET_SAFARI_PLAN.md#6-strict-hold-out-chromosome-hygiene-hard-governance-ban) and [governance](GOVERNANCE.md) are unchanged. Every number below is exploratory. It comes from chromosomes that had already been inspected (17, 20, 21, 22), pilot APARENT files, contiguous triplets only, and ad hoc counting code rather than the packaged scan. None of it is confirmatory evidence. The scripts are in the gitignored folder `scratch/astra_check/`.
 
 ## 1. The change in one paragraph
 
@@ -71,7 +71,7 @@ Features remain useful in one place: a frozen signature can score **candidate si
 5. **Beat a lower-order model.** Every transfer or prediction must be compared with an equally trained lower-order-only model (§4 shows lower orders do most of the work per sequence).
 6. **Count exploratory looks.** The checks in §5 are themselves attempted analyses. Log them in `safari_ledger.tsv` when it exists, and treat the triplet reporter direction as already seen on chromosomes 17, 20, 21 and 22.
 
-### 5.3 Gate changes adopted from Astra (pending O.J.R.)
+### 5.3 Gate changes adopted from Astra (accepted by O.J.R., 23 December 2026)
 
 | Gate | Current rule | Change |
 |---|---|---|
@@ -134,7 +134,7 @@ Most items were checked at abstract level only. Add them to the [literature inde
 
 **Defensible novelty.** "Signature distances" and "projecting a frozen signature" both exist. What may be new is calibrated inference on a **pure top-order** signature, $P_r\log p$ (the part no lower-order margin explains, rather than a residual from a Markov fit), with gene-level uncertainty and a decoy null for transfer. A second possible contribution is to use such signatures as an interaction-order baseline for DNA language models. The scout found nothing beyond linear k-mer composition for DNA models, but that gap rests on an absence of search hits and is not verified.
 
-## 9. Decisions for O.J.R.
+## 9. Decisions (all accepted by O.J.R., 23 December 2026)
 
 1. Accept the signature mode (§6) as the primary output of discovery contrasts, with per-word scans kept as exploration.
 2. Accept the decoy rule (§5.2.1) as mandatory for any transfer claim.

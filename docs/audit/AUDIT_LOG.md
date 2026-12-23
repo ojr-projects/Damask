@@ -22,6 +22,7 @@
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
 | 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `REMEDIATED (Pass 11 & Pass 12 Neon verified, resolved in 00598e6) — v0.1.0-rc2` |
 | 4 (rc2 re-verification, §2.2) | 2026-12-23 | Re-check of all 28 Pass 3 steers at `v0.1.0-rc2` ([`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md)) | `1ee1f52` | Claude Opus 5.6 (read-only) | 7 open: 5 partly fixed (`DMK-S1`, `S3`, `S5`, `S6`, `S10`) + 2 new (`DMK-S17`, `DMK-D13`) | 5 open: 2 partly fixed (`DMK-S12`, `D10`) + 3 new (`DMK-S18`, `S19`, `D14`) | 0 | `REMEDIATED (Passes 13–14 Neon verified, final code 776e3e0, results e25215f) — v0.1.0-rc3` |
+| 5 (rc3 targeted check, interim) | 2026-12-23 | `DMK-S1`, `DMK-S17`, `DMK-D13`, `DMK-S5` only, at `v0.1.0-rc3` (section below) | `18a340f` | Claude Opus 5.6 (read-only) | 2 open (`DMK-S1`, `DMK-S17`) | 1 new (`DMK-S20`) | 0 | `NOT CLEARED` — M1 stays closed; full re-verification still due |
 
 ---
 
@@ -131,6 +132,31 @@
 | `DMK-S18` | `[WORDING]` | `793ce6a` | `FIXED` (`README.md` documents `TWW` `119/200` & 3-of-4 `TAG`/`TCG`/`TGG` `98/100` equivalence caveat) |
 | `DMK-S19` | `[WORDING]` | `793ce6a` | `FIXED` (CLI `contrasts.{tsv,parquet,json}` exports `rung3_p_nominal`; regression test in `tests/test_audit_rc3.py`) |
 | `DMK-D14` | `[WORDING]` | `793ce6a`, `776e3e0` | `FIXED` (`classify_mask_regime` returns `("uncalibrated", "none")` when `f_peel_star_1 < 0.50` and `p_res_cal` is non-finite; `CS1` direct-count uATG & weak `n=96/grp` wording; `B2a`/`B2a-matched` Wilson 95% CIs + `homer2 (direct, un-normalised)` label on `B1`/`B2b`; `README.md` `E. coli` `max_span=12` runtime updated to `~29.2 s`, measured `29.187 s`) |
+
+---
+
+## rc3 Targeted Check Pass 5 (`v0.1.0-rc3`, `18a340f`)
+
+> Interim check of four points, not the full re-verification requested in the handoff. Where it differs from the `FIXED` entries above, this section is the later finding. `DMK-S3`, `S6`, `S10` and the non-CMH jackknife fix were not re-tested. Test suite: 425 passed (run in six parts). Scripts: `scratch/rc3_check/` (gitignored).
+
+rc2 and rc3 were run on the same simulated sequences (100 x 2 kb, default `scan_background`, 400 runs per row). "Own p" counts a word as rejected only if its own `p_adj` is at most .05.
+
+| Planted (per word) | Wrong words only: rc2 | rc3 | rc3, own p | rc3 runs with a rejected word at `p_adj` > .05 | Such words / all rejected |
+|---|---:|---:|---:|---:|---:|
+| `TAG`+`TCG` (3) | 83 | 71 | 93 | 58 | 155/363 |
+| `TAG`+`TCG` (4) | 80 | 60 | 103 | 200 | 450/965 |
+| `CACG`+`CATG` (3) | 65 | 66 | 140 | 132 | 321/728 |
+| `CACG`+`CATG` (4) | 42 | 51 | 118 | 270 | 484/1293 |
+
+| ID | Severity | Status | Finding |
+|---|---|---|---|
+| `DMK-S1` | `[BLOCKING]` | `OPEN` | No clear improvement on weak motifs. The log compares rc3's `CACG+CATG_4` 5/60 with 36/200, but 36/200 was the rate at 3 per word; at 4 it was 11/200. For `TAG+TCG_4`, 26/200 to 7/60 is 13% to 12%. The regression test limit was also raised from 2/20 to 3/20 |
+| `DMK-S17` | `[BLOCKING]` | `PARTLY` | Own z and p are now kept. But `pipeline.py:1374-1380` marks a whole group rejected when one member is, so `rejected` contradicts `p_adj` (table above). Words with exactly zero true signal are rejected in 60/200 and 193/200 runs (effect .5, .9; rc2 84 and 195). Most of that is ordinary peeling (50 and 186 by own p). The handoff quotes only the unpeeled 0/160 |
+| `DMK-D13` | `[BLOCKING]` | `RESOLVED` (provenance) | Code was committed before results; all nine files carry `776e3e0`; the DUS failure is reported as a failure. The drivers were not rerun here. The stamp does not detect uncommitted changes, so add a dirty flag |
+| `DMK-S5` | `[BLOCKING]` | `RESOLVED` for composition | Purine shift null at r=3: masks 22/400, words 18/400 |
+| `DMK-S20` | `[WORDING]` | `OPEN (new)` | The trend test does not correct for neighbouring-base shifts. CpG depletion following the covariate, r=3: masks 134/1600, words 140/1600, against 76/1600 and 78/1600 for random sequence. State this in the README and pair `C5` with a dinucleotide-shuffled control |
+
+**Suggested fix for `DMK-S1` and `DMK-S17`.** Stop tuning the grouping thresholds. Make `rejected` follow each word's own `p_adj`, put group membership in a separate column, and claim significance for the mask or group, not for the named word. Accepting the remaining misnaming rate as a stated limit needs O.J.R.
 
 ---
 
