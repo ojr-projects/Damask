@@ -2009,6 +2009,8 @@ def write_benchmark_summary(payload: dict[str, Any], out_path: Path = SUMMARY_OU
         lines.append(f"| `damask_e3` | `{dg['status']}` | {_fmt(dg['has_core_top10'])} | {dg['n_rejected_total']} | {dg['hamming1_non_core_rejected']} | {_fmt(dg['elapsed_sec'], 2)} |")
         lines.append(f"| `rmes_style_mk2_analytical` | `{rg['status']}` | {_fmt(rg['has_core_top10'])} | {rg['n_rejected_total']} | {rg['hamming1_non_core_rejected_shadows']} | {_fmt(rg['elapsed_sec'], 3)} |")
         lines.append("")
+        lines.append("- **Top-10 core-check chance rate (`DMK-D10`):** A random top-10 subset of 136 canonical 4-mers hits a core motif with ~27–42% probability by chance.")
+        lines.append("")
 
     out_path.write_text("\n".join(lines), encoding="utf-8")
 

@@ -1317,7 +1317,7 @@ def stratified_cmh_core(
         use_jk: bool,
         df_t_val: float | None,
         ratio_thresh: float = 1.05,
-        min_member_z: float = 1.96,
+        min_member_z: float = 1.50,
         min_member_z_jk: float = 1.50,
     ) -> tuple[list[int], list[int], list[int], float, float] | None:
         """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1/DMK-S17).
@@ -1376,7 +1376,10 @@ def stratified_cmh_core(
             if min(abs_z_mod_4) < min_member_z:
                 continue
             if use_jk:
-                if not (float(z_cand_arr[p_rows[1]]) > 0.0 and float(z_cand_arr[n_rows[0]]) < 0.0):
+                if not (
+                    all(float(z_cand_arr[ri]) > 0.0 for ri in p_rows)
+                    and all(float(z_cand_arr[ri]) < 0.0 for ri in n_rows)
+                ):
                     continue
                 if min(abs(float(z_cand_arr[ri])) for ri in rows_sorted) < min_member_z_jk:
                     continue

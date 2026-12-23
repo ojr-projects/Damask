@@ -2508,7 +2508,7 @@ def within_sequence_strand_c7(
         raise ValueError(f"within_sequence_strand_c7 requires strand_mode='single', got {corpus.strand_mode!r}")
     mask_list = list(masks)
     if not mask_list:
-        return _within_sequence_rademacher_core((), np.array([1.0, -1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed)
+        return _within_sequence_rademacher_core((), np.array([1.0, -1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed, alpha=alpha)
 
     work_c = corpus
     if block_size is not None and int(block_size) >= 1 and corpus.n_seqs < 10 and int(np.max(corpus.lengths)) > int(block_size):

@@ -1282,7 +1282,7 @@ def scan_mask_with_peeling(
         best_r: int,
         *,
         ratio_thresh: float = 1.05,
-        min_member_z: float = 1.96,
+        min_member_z: float = 1.50,
     ) -> tuple[list[int], list[int], list[int], float, float] | None:
         """Detect a 2-fold degenerate 2-vs-2 split on a coordinate line through ``best_r`` (DMK-S1/DMK-S17)."""
         r_ord = table.mask.order

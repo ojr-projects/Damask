@@ -190,3 +190,24 @@ def test_dmk_s19_cli_renames_rung3_p_nominal_and_dmk_d14_uncal_label(tmp_path: P
         k_peeled=2,
         admissibility_flags={"calibrated": True},
     ) == ("uncalibrated", "none")
+
+
+def test_pass13_non_cmh_block_jackknife_tandem_null_calibrated() -> None:
+    """Pass 13 [CRITICAL]: block_jackknife must calibrate T2a_alias_group rows (not leave nominal)."""
+    m3 = Mask((0, 1, 2))
+    n_fp = 0
+    for rep in range(20):
+        rng = np.random.default_rng(13000 + rep)
+        seqs = [np.tile(rng.integers(0, 4, size=100, dtype=np.uint8), 20) for _ in range(20)]
+        c = io.corpus_from_sequences(seqs, strand_mode="single")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res = pipeline.run_background_scan(
+                c,
+                ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single"),
+                masks=[m3],
+                calibration_mode="block_jackknife",
+            )
+        if np.any(res.rejected):
+            n_fp += 1
+    assert n_fp <= 4, f"Non-CMH block_jackknife tandem null inflated: {n_fp}/20"

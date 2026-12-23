@@ -468,9 +468,7 @@ def _apply_block_jackknife_to_word_table(
 
     for i in range(n_rows):
         kind_i = str(word_tbl.test_kind[i])
-        if kind_i in ("non_identifiable", "T2a_aliased", "T2b_aliased"):
-            continue
-        if word_tbl.alias_group is not None and int(word_tbl.alias_group[i]) >= 0:
+        if kind_i == "non_identifiable":
             continue
         c = int(codes[i])
         v_nom = float(bvar.var_nom[c])
@@ -504,6 +502,68 @@ def _apply_block_jackknife_to_word_table(
                 word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(t_cal, df=df_t))
             elif math.isfinite(z_cal):
                 word_tbl.p_value[i] = float(2.0 * scipy_stats.t.sf(abs(z_cal), df=df_t))
+
+    # Reconcile alias groups after jackknife scaling (Pass 13 [CRITICAL], DMK-S17).
+    if word_tbl.alias_group is not None:
+        uniq_gids = np.unique(word_tbl.alias_group[word_tbl.alias_group >= 0])
+        for gid in uniq_gids.tolist():
+            grp_rows = np.flatnonzero(word_tbl.alias_group == gid)
+            if grp_rows.size == 0:
+                continue
+            kinds_g = {str(word_tbl.test_kind[r_i]) for r_i in grp_rows.tolist()}
+            if kinds_g & {"T2a_alias_group", "T2b_alias_group"}:
+                deffs_g = [
+                    float(bvar.design_effect[int(codes[r_i])])
+                    for r_i in grp_rows.tolist()
+                    if float(bvar.var_nom[int(codes[r_i])]) > 0.0
+                    and math.isfinite(float(bvar.design_effect[int(codes[r_i])]))
+                ]
+                med_deff = max(1.0, float(np.median(deffs_g))) if deffs_g else 1.0
+                ord_g = int(word_tbl.order[grp_rows[0]])
+                if word_tbl.alias_group_z is not None:
+                    new_ag_z = word_tbl.alias_group_z[grp_rows] / math.sqrt(med_deff)
+                    word_tbl.alias_group_z[grp_rows] = new_ag_z
+                    if word_tbl.alias_group_p is not None:
+                        new_ag_p = np.array(
+                            [
+                                min(1.0, float(3 * ord_g) * float(2.0 * scipy_stats.t.sf(abs(zv), df=df_t)))
+                                if math.isfinite(zv)
+                                else float("nan")
+                                for zv in new_ag_z.tolist()
+                            ],
+                            dtype=np.float64,
+                        )
+                        word_tbl.alias_group_p[grp_rows] = new_ag_p
+                # Enforce DMK-S17 JK departure + 2+/2- sign gate on unpeeled post-peel groups.
+                if np.all(word_tbl.peel_step[grp_rows] == 0):
+                    zg = word_tbl.z_score[grp_rows]
+                    n_pos = int(np.count_nonzero(np.isfinite(zg) & (zg > 0.0)))
+                    n_neg = int(np.count_nonzero(np.isfinite(zg) & (zg < 0.0)))
+                    if (
+                        grp_rows.size != 4
+                        or not np.all(np.isfinite(zg))
+                        or float(np.min(np.abs(zg))) < 1.50
+                        or n_pos != 2
+                        or n_neg != 2
+                    ):
+                        word_tbl.alias_group[grp_rows] = -1
+                        if word_tbl.alias_group_z is not None:
+                            word_tbl.alias_group_z[grp_rows] = np.nan
+                        if word_tbl.alias_group_p is not None:
+                            word_tbl.alias_group_p[grp_rows] = np.nan
+                        word_tbl.test_kind[grp_rows] = "T2b"
+            elif kinds_g & {"T2a_aliased", "T2b_aliased"}:
+                fin_p = [
+                    float(word_tbl.p_value[r_i])
+                    for r_i in grp_rows.tolist()
+                    if math.isfinite(float(word_tbl.p_value[r_i]))
+                ]
+                shared_p = min(fin_p) if fin_p else float("nan")
+                word_tbl.p_value[grp_rows] = shared_p
+                if word_tbl.alias_group_p is not None:
+                    word_tbl.alias_group_p[grp_rows] = shared_p
+                if word_tbl.alias_group_z is not None:
+                    word_tbl.alias_group_z[grp_rows] = word_tbl.z_score[grp_rows]
 
 
 def _apply_background_multiplicity(
@@ -1036,7 +1096,8 @@ def run_background_scan(
                     rs_scale=m_res.rs_scale, df_eff=m_res.df_eff, ipf=m_res.ipf,
                 )
                 warnings.warn(
-                    f"Too few jackknife blocks (< 4) for mask {m.positions}; returning NaN p-values (DMK-S3).",
+                    f"Too few effective jackknife blocks (n_blk={0 if block_tbl is None else block_tbl.n_blocks}, "
+                    f"b_eff={b_eff_nc:.2f} < 4) for mask {m.positions}; returning NaN p-values (DMK-S3).",
                     UserWarning,
                     stacklevel=2,
                 )
@@ -1186,6 +1247,7 @@ def run_background_scan(
                 if (
                     block_tbl is not None
                     and block_tbl.n_blocks >= 4
+                    and b_eff_nc >= 4.0
                     and (calibration_mode == "block_jackknife" or rao_scott)
                 ):
                     _tbl_c = tbl
