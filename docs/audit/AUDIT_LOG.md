@@ -21,7 +21,7 @@
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
 | 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `REMEDIATED (Pass 11 & Pass 12 Neon verified, resolved in 00598e6) — v0.1.0-rc2` |
-| 4 (rc2 re-verification, §2.2) | 2026-12-23 | Re-check of all 28 Pass 3 steers at `v0.1.0-rc2` ([`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md)) | `1ee1f52` | Claude Opus 5.6 (read-only) | 7 open: 5 partly fixed (`DMK-S1`, `S3`, `S5`, `S6`, `S10`) + 2 new (`DMK-S17`, `DMK-D13`) | 5 open: 2 partly fixed (`DMK-S12`, `D10`) + 3 new (`DMK-S18`, `S19`, `DMK-D14`) | 0 | `CONDITIONAL GO` — M1 stays closed; 21/28 resolved |
+| 4 (rc2 re-verification, §2.2) | 2026-12-23 | Re-check of all 28 Pass 3 steers at `v0.1.0-rc2` ([`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md)) | `1ee1f52` | Claude Opus 5.6 (read-only) | 7 open: 5 partly fixed (`DMK-S1`, `S3`, `S5`, `S6`, `S10`) + 2 new (`DMK-S17`, `DMK-D13`) | 5 open: 2 partly fixed (`DMK-S12`, `D10`) + 3 new (`DMK-S18`, `S19`, `D14`) | 0 | `REMEDIATED (Passes 13–14 Neon verified, final code 776e3e0, results e25215f) — v0.1.0-rc3` |
 
 ---
 
@@ -112,21 +112,25 @@
 
 ---
 
-## rc2 Re-Verification Pass 4 (`v0.1.0-rc2`, `1ee1f52`)
+## rc2 Re-Verification Pass 4 Remediation (`v0.1.0-rc2` → `v0.1.0-rc3`)
 
-> Full evidence: [`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md). Where this table differs from the `FIXED` entries in the Pass 3 table above, this table is the later finding.
+> Full audit: [`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md) (on `1ee1f52`). Where this table differs from the Pass 3 table above, this table is the later finding.
+> **Verification:** Remediated across `793ce6a` (rc3 round 1), `b14c893` (Pass 13 fixes), and `776e3e0` (Pass 14 score-consistent JK `p`-value + minors), with all 9 JSONs and 3 summaries regenerated **after** `776e3e0` in `e25215f` (`"git_commit": "776e3e0"`, strict RFC-8259). Verified by fresh-context `Gemini Neon (High)` **Passes 13 & 14** ([`../REVIEW_LOG.md`](../REVIEW_LOG.md)) and `pytest -q tests` (`425 passed, 31 warnings` at `OMP_NUM_THREADS=4` and `OMP_NUM_THREADS=1`). Handoff: [`HANDOFF_RC3_REVERIFICATION.md`](HANDOFF_RC3_REVERIFICATION.md).
 
-| ID | Severity | Status | Open point |
+| ID | Severity | Resolution Commit(s) | Status & Verified Evidence |
 |---|---|---|---|
-| `DMK-S1` | `[BLOCKING]` | `REOPENED (PARTLY)` | Weaker two-letter motifs: runs naming only wrong words 26/200 (`TAG`+`TCG`) and 36/200 (`CACG`+`CATG`); grouping is skipped below the peeling threshold |
-| `DMK-S3` | `[BLOCKING]` | `REOPENED (PARTLY)` | One long sequence plus 7 or more short ones: power 0/60, no warning (`calibration.py:799-801`) |
-| `DMK-S5` | `[BLOCKING]` | `REOPENED (PARTLY)` | Trend test at r=3: false mask calls 51/200 and 48/200 under composition shift |
-| `DMK-S6` | `[BLOCKING]` | `REOPENED (PARTLY)` | `C6`/`C7` with 2-3 sequences: 32-52/400 false calls from missed ties; 0/400 once ties are counted |
-| `DMK-S10` | `[BLOCKING]` | `REOPENED (PARTLY)` | Cycle-0 file is from another library; the matched `ZeroCycle_TGACCT20NGA` is available |
-| `DMK-S17` | `[BLOCKING]` | `OPEN (new)` | Four-word grouping replaces each word's z and p with the group's; *E. coli* `ACGC` own z -1.0, reported -20.7 |
-| `DMK-D13` | `[BLOCKING]` | `OPEN (new)` | `validate_real_data` and B5 return `FAIL` at the tag (DUS check); CS4 numbers also stale |
-| `DMK-S12`, `DMK-D10` | `[WORDING]` | `REOPENED (PARTLY)` | README understates the pseudocount effect; the chance pass rate of the "core in top 10" check is not stated |
-| `DMK-S18`, `DMK-S19`, `DMK-D14` | `[WORDING]` | `OPEN (new)` | Other degenerate motifs; nominal `rung3_p` in `contrasts.tsv`; benchmark and CS1 wording, scan time |
+| `DMK-S1` | `[BLOCKING]` | `793ce6a`, `b14c893`, `776e3e0` | `FIXED` (exact `1-vs-1 vs 2-vs-2` `1.05x` variance gate replacing `min_member_ratio=0.45`, individual departure gate `min_member_z=1.50` / `min_member_z_jk=1.50`, post-peel 2-vs-2 annotation + group rejection propagation; `TAG+TCG_4` wrong-only `26/200 -> 7/60`, `CACG+CATG_4` `36/200 -> 5/60`, `TAG+TCG_8` `1/100`, `CACG+CATG_8` `1/100`; non-CMH `block_jackknife` alias calibration & score-consistent `T2a` `p`-value: `10–50 bp` tandem `29/160 (18.1%) -> 7/160 (4.4%)`, `10 bp: 9/40 -> 1/40`) |
+| `DMK-S3` | `[BLOCKING]` | `793ce6a`, `b14c893` | `FIXED` (Kish effective block count `B_eff = 1 / sum(w_b^2)` in `_resolve_block_and_gc_sizes`, `stratified_cmh_core`, and non-CMH `block_jackknife`; `45kb+7x300`, `100kb+8x1kb`, `45kb+10x4.5kb`, `3x49kb+6x300`, `200kb+6x2kb` all `0/60 (2/60) -> 30/30`; `b_eff < 4.0` fails closed with `NaN` + warning) |
+| `DMK-S5` | `[BLOCKING]` | `793ce6a` | `FIXED` (vectorized `_seq_hypergeom_shuffle_expectations` in `contrasts.py` — evaluates forward and RC separately in `both`-strand mode — subtracted inside `permutation_trend_c5` before `g_act` projection; `pur_5pct_exp_1000_single` `4/100` mask / `5/100` word, `pur_20pt_unif_200_single` `6/100` / `6/100` (Pass 13 `n=200`: `15/200` / `10/200`), `pur_20pt_unif_200_both` `3/100` / `9/100`) |
+| `DMK-S6` | `[BLOCKING]` | `793ce6a`, `b14c893` | `FIXED` (`alpha: float = 0.05` plumbed through `_within_sequence_rademacher_core`, `C7`, `C6`, `scan_within_sequence`, `cli._cmd_within`; relative tie tolerance `1e-9` + `1e-12` abs on `mask_p_marginal`, `word_p_adj`, `mask_p_adj`; fail-closed `NaN` + `UserWarning` when `2^-(n-1) > alpha`; `2x20kb`, `3x3kb`, `4x5kb` all `0/100`; `6x3kb` `C7_mask=6/100, C7_word=1/100, C6_word=3/100`) |
+| `DMK-S10` | `[BLOCKING]` | `793ce6a`, `e25215f` | `FIXED` (exact `ZeroCycle_TGACCT20NGA_0_0_ERR196017.fastq.gz` matcher + `TGACCT20NGA`/`CTCF` assertions in `validate_real_data.py` & `run_cs04_triad_and_spikein.py`; regenerated `MAX` `n_rejected=43`, `CS4` `concentrated f1=0.661, rej=43`) |
+| `DMK-S17` | `[BLOCKING]` | `793ce6a`, `b14c893`, `776e3e0` | `FIXED` (per-word `z_score`/`p_value`/`g2_1`/`z_jk`/`p_jk` never overwritten; group stats exported separately in `alias_group_z`/`alias_group_p` on `WordScanTable`; individual departure gate `\|z_mod\|>=1.50` / `\|z_jk\|>=1.50` + matching signs; *E. coli* `436` rows `min\|own_z\|=1.568`, `max_diff=1.44e-8`; `zero.py` `0/160` unpeeled; `BackgroundScanResult` & `README.md` note group rejection propagation) |
+| `DMK-D13` | `[BLOCKING]` | `776e3e0`, `e25215f` | `FIXED` (final code committed at `776e3e0` **before** regenerating all 9 JSONs & 3 summaries at `e25215f`; strict RFC-8259 + `"git_commit": "776e3e0"` verified on all 9 JSONs; honest `FAIL` reported on *N. men* DUS in `validate_real_data.json` & `bench_incumbents.json`; `CS4` updated: `ecoli f1=0.196 rej=101`, `hinf f1=0.207 rej=107`, `nmen f1=0.216 rej=106`, `MAX f1=0.661 rej=43`) |
+| `DMK-S12` | `[WORDING]` | `793ce6a` | `FIXED` (`README.md` states the exact audited `82/200` false-positive rate for `E3` `0.5` per-stratum pseudocount on short near-deterministic chains) |
+| `DMK-D10` | `[WORDING]` | `793ce6a`, `e25215f` | `FIXED` (`~27–42%` chance pass rate for top-10 canonical 4-mer core check added explicitly to `validate_real_data.py`, `VALIDATION_SUMMARY.md`, `bench_incumbents.py`, and `BENCHMARK_SUMMARY.md`) |
+| `DMK-S18` | `[WORDING]` | `793ce6a` | `FIXED` (`README.md` documents `TWW` `119/200` & 3-of-4 `TAG`/`TCG`/`TGG` `98/100` equivalence caveat) |
+| `DMK-S19` | `[WORDING]` | `793ce6a` | `FIXED` (CLI `contrasts.{tsv,parquet,json}` exports `rung3_p_nominal`; regression test in `tests/test_audit_rc3.py`) |
+| `DMK-D14` | `[WORDING]` | `793ce6a`, `776e3e0` | `FIXED` (`classify_mask_regime` returns `("uncalibrated", "none")` when `f_peel_star_1 < 0.50` and `p_res_cal` is non-finite; `CS1` direct-count uATG & weak `n=96/grp` wording; `B2a`/`B2a-matched` Wilson 95% CIs + `homer2 (direct, un-normalised)` label on `B1`/`B2b`; `README.md` `E. coli` `max_span=12` runtime updated to `~29.2 s`, measured `29.187 s`) |
 
 ---
 
