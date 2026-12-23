@@ -1220,6 +1220,8 @@ def permutation_max_t_c1(
     auto_gc_strata: bool = False,
     n_gc_strata: int = 8,
     min_expected_cell: float = 5.0,
+    allow_r2_inference: bool = False,
+    alpha: float = 0.05,
 ) -> PermutationContrastResult:
     """Unified one-pass Westfall-Young max-T permutation engine for ``K >= 2`` ``C1`` (P4-X3).
 
@@ -1280,6 +1282,15 @@ def permutation_max_t_c1(
         # and apply Bonferroni correction (faster AND higher power under repeats).
         pairs = [(i, j) for i in range(k_levels) for j in range(i + 1, k_levels)]
         n_pairs = len(pairs)
+        if float(n_pairs) / float(n_perm_i + 1) > float(alpha):
+            import warnings
+            warnings.warn(
+                f"K={k_levels} pairwise C3 contrast has n_pairs={n_pairs} and n_perm={n_perm_i}: "
+                f"minimum possible Bonferroni-adjusted p-value is {n_pairs / (n_perm_i + 1):.4g} > alpha={alpha}. "
+                f"Increase n_perm >= {int(math.ceil(n_pairs / max(alpha, 1e-6)))} (DMK-S15).",
+                UserWarning,
+                stacklevel=2,
+            )
         pair_results: list[PermutationContrastResult] = []
         for p_idx, (lv_i, lv_j) in enumerate(pairs):
             q_idx = np.flatnonzero((labels_compact == lv_i) | (labels_compact == lv_j))
@@ -1307,6 +1318,8 @@ def permutation_max_t_c1(
                     auto_gc_strata=auto_gc_strata,
                     n_gc_strata=n_gc_strata,
                     min_expected_cell=min_expected_cell,
+                    allow_r2_inference=allow_r2_inference,
+                    alpha=alpha,
                 )
             )
 
@@ -1404,6 +1417,7 @@ def permutation_max_t_c1(
     mask_excluded_sparse = np.zeros(n_masks, dtype=bool)
     n_seqs_c = perm_labels_u8.shape[0]
     min_exp = float(min_expected_cell)
+    r2_warned = False
 
     for m_i, mask in enumerate(mask_list):
         r = mask.order
@@ -1420,6 +1434,23 @@ def permutation_max_t_c1(
             else (3 ** r) * (k_levels - 1)
         )
         mask_df[m_i] = df_s
+
+        # DMK-S5: r=2 contrasts are descriptive unless allow_r2_inference=True.
+        if r == 2 and not allow_r2_inference:
+            if not r2_warned:
+                import warnings
+                warnings.warn(
+                    "r=2 contrast masks are excluded from calibrated FWER inference (p=NaN, descriptive only) "
+                    "because between-sequence base-composition variance causes Simpson's-paradox inflation "
+                    "even after GC stratification (DMK-S5). Pass allow_r2_inference=True only when paired "
+                    "with a within-sequence base-shuffled control.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                r2_warned = True
+            mask_excluded_sparse[m_i] = True
+            word_obs_list.append(np.full(n_rows, np.nan, dtype=np.float64))
+            continue
 
         seq_offsets, word_codes = counting.extract_sparse_seq_windows(
             corpus, mask, use_cpp=use_cpp
@@ -1525,6 +1556,9 @@ def permutation_max_t_c1(
                 max_iter=max_iter,
                 use_cpp=use_cpp,
             )
+            # DMK-S7: per-cell min_expected_cell floor on observed mask omnibus test.
+            if p0 == 0 and min_exp > 0.0 and float(np.min(exp_b[0])) < min_exp:
+                mask_excluded_sparse[m_i] = True
 
             # Mask-level G^2 for all columns in chunk
             pos = counts_batch > 0.0
@@ -1918,12 +1952,13 @@ def permutation_trend_c5(
     n_perm: int = 500,
     seed: int = 0,
     stratified: bool = True,
-    auto_gc_strata: bool = False,
+    auto_gc_strata: bool = True,
     n_gc_strata: int = 8,
     tol: float = 1e-10,
     max_iter: int = 2000,
     use_cpp: bool = True,
     min_expected_cell: float = 5.0,
+    allow_r2_inference: bool = False,
 ) -> TrendContrastResult:
     """1-df HC0-studentized trend score permuting ``y`` within strata (``C5`` / ``C9``).
 
@@ -2017,6 +2052,7 @@ def permutation_trend_c5(
     mask_p_marg = np.full(n_masks, np.nan, dtype=np.float64)
     mask_excl = np.zeros(n_masks, dtype=bool)
     mask_max_null = np.full(n_perm_i, -np.inf, dtype=np.float64)
+    r2_trend_warned = False
 
     for m_i, mask in enumerate(mask_list):
         r = mask.order
@@ -2026,6 +2062,20 @@ def permutation_trend_c5(
         codes_all = np.arange(n_words, dtype=np.intp)
         sel = np.flatnonzero(codes_all <= rc_w) if is_pal_both else codes_all
         word_codes_l.append(sel.astype(np.int32))
+        if r == 2 and not allow_r2_inference:
+            if not r2_trend_warned:
+                import warnings
+                warnings.warn(
+                    "r=2 trend contrast masks are excluded from calibrated FWER inference (p=NaN, descriptive only) "
+                    "due to between-sequence base-composition variance (DMK-S5). Pass allow_r2_inference=True "
+                    "only with a within-sequence base-shuffled control.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                r2_trend_warned = True
+            mask_excl[m_i] = True
+            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
+            continue
         b0 = np.asarray(
             stats_mod._cached_default_symmetric_basis((ALPHABET_SIZE,) * r)
             if is_pal_both
@@ -2100,6 +2150,9 @@ def permutation_trend_c5(
             np.maximum(word_max_null, t_w[:, 1:].max(axis=0), out=word_max_null)
         word_obs_l.append(t_obs_w)
 
+        # DMK-S7: per-cell floor on mask omnibus test.
+        if min_exp > 0.0 and float(np.min(exp_sum)) < min_exp:
+            mask_excl[m_i] = True
         # Mask-level studentized quadratic form Q / tr(V).
         u_m = z_seq @ y_mat
         q_m = np.einsum("ij,ij->j", u_m, u_m)
@@ -2269,36 +2322,27 @@ def _within_sequence_rademacher_core(
         c_flat = np.transpose(bc, (0, 2, 1)).reshape(n_u, n_words * m_bins)
         u_seq = g_act @ c_flat[:, act].T  # (d0, N_units)
         u_obs = u_seq.sum(axis=1)
-        sl = c_flat.sum(axis=1)
-        w_s = sl / max(float(sl.sum()), 1e-300)
-        sw2 = float(np.dot(w_s, w_s))
-        if 1.0 - sw2 <= 1e-12:
+        if min_exp > 0.0 and float(np.min(exp_2d)) < min_exp:
             mask_excl[m_i] = True
-            word_obs_l.append(np.full(sel.size, np.nan, dtype=np.float64))
-            continue
-        c_w = 1.0 / (1.0 - sw2)
-        u_c = u_seq - np.outer(u_obs, w_s)
 
-        # Word-level exact re-centered studentized Rademacher wild bootstrap.
+        # DMK-S6 + signed C7: flip raw uncentered sequence scores without recentring,
+        # and store signed word_obs_t so C7 reports strand direction.
         r_obs = (b0 @ u_obs)[sel]
-        r_c = (b0 @ u_c)[sel, :]
-        r2_sum = np.einsum("ij,ij->i", r_c, r_c)
+        r_seq = (b0 @ u_seq)[sel, :]
+        r2_sum = np.einsum("ij,ij->i", r_seq, r_seq)
         min_bin_exp = exp_2d.min(axis=1)[sel]
         ok_w = (~is_self_conj) & (min_bin_exp >= min_exp) & (r2_sum > 1e-30)
         t_obs_w = np.full(sel.size, np.nan, dtype=np.float64)
         if np.any(ok_w):
-            rc_ok = r_c[ok_w, :]
-            r2_ok = r2_sum[ok_w, None]
-            se_ok = np.sqrt(c_w * r2_ok[:, 0])
-            t_obs_w[ok_w] = np.abs(r_obs[ok_w]) / se_ok
-            r_star = rc_ok @ signs
-            cross = ((rc_ok * w_s[None, :]) @ signs) * r_star
-            v_star = c_w * np.maximum(r2_ok - 2.0 * cross + sw2 * (r_star * r_star), 1e-30)
-            t_star_max = (np.abs(r_star) / np.sqrt(v_star)).max(axis=0)
+            rseq_ok = r_seq[ok_w, :]
+            se_ok = np.sqrt(r2_sum[ok_w])
+            t_obs_w[ok_w] = r_obs[ok_w] / se_ok
+            r_star = rseq_ok @ signs
+            t_star_max = (np.abs(r_star) / se_ok[:, None]).max(axis=0)
             np.maximum(word_max_null, t_star_max, out=word_max_null)
         word_obs_l.append(t_obs_w)
 
-        # Mask-level studentized Rademacher wild bootstrap with shared signs across masks.
+        # Mask-level uncentered studentized Rademacher wild bootstrap with shared signs.
         p_s = la.solve_triangular(f0.chol_inv_fisher, f0.eff_basis.T @ phi_a, lower=True, check_finite=False)
         sig_mod = p_s.T @ p_s
         ev, ec = la.eigh(0.5 * (sig_mod + sig_mod.T))
@@ -2311,19 +2355,14 @@ def _within_sequence_rademacher_core(
         z_obs = (ec[:, kp].T @ u_obs) * inv_sev
         q_obs = float(np.dot(z_obs, z_obs))
         mask_g2_obs[m_i] = q_obs
-        z_c = (ec[:, kp].T @ u_c) * inv_sev[:, None]
-        tr_raw = float(np.sum(z_c * z_c))
-        tr_k = c_w * tr_raw
-        if tr_k <= 0.0:
+        z_seq = (ec[:, kp].T @ u_seq) * inv_sev[:, None]
+        tr_raw = float(np.sum(z_seq * z_seq))
+        if tr_raw <= 0.0:
             mask_excl[m_i] = True
             continue
-        t_obs_m = q_obs / tr_k
-        u_star = z_c @ signs
-        u2 = np.sum(u_star * u_star, axis=0)
-        q_star = u2
-        cross_m = np.sum(((z_c * w_s[None, :]) @ signs) * u_star, axis=0)
-        tr_k_star = c_w * np.maximum(tr_raw - 2.0 * cross_m + sw2 * u2, 1e-30)
-        t_star_m = q_star / tr_k_star
+        t_obs_m = q_obs / tr_raw
+        u_star = z_seq @ signs
+        t_star_m = np.sum(u_star * u_star, axis=0) / tr_raw
         mask_p_marg[m_i] = (1.0 + float(np.count_nonzero(t_star_m >= t_obs_m))) / float(1 + n_boot_i)
         all_t = np.concatenate([[t_obs_m], t_star_m])
         sd_t = max(float(np.std(all_t)), 1e-12)
@@ -2335,7 +2374,7 @@ def _within_sequence_rademacher_core(
     word_p_l: list[np.ndarray] = []
     for w_obs in word_obs_l:
         is_nan = np.isnan(w_obs)
-        safe = np.where(is_nan, 0.0, w_obs)
+        safe = np.where(is_nan, 0.0, np.abs(w_obs))
         ge = n_boot_i - np.searchsorted(sorted_w, safe, side="left")
         word_p_l.append(np.where(is_nan, np.nan, (ge + 1.0) / float(n_boot_i + 1)))
 
@@ -2379,13 +2418,15 @@ def within_sequence_strand_c7(
 
     Requires ``corpus.strand_mode == 'single'``. Uses sequence/block Rademacher
     sign flips so within-sequence tandem repeats and strong single-strand G-skew
-    cannot inflate the null.
+    cannot inflate the null. Returned ``word_obs_t`` values are signed:
+    ``+t`` indicates forward-strand enrichment and ``-t`` indicates
+    reverse-complement-strand enrichment.
     """
     if corpus.strand_mode != "single":
         raise ValueError(f"within_sequence_strand_c7 requires strand_mode='single', got {corpus.strand_mode!r}")
     mask_list = list(masks)
     if not mask_list:
-        return _within_sequence_rademacher_core((), np.array([-1.0, 1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed)
+        return _within_sequence_rademacher_core((), np.array([1.0, -1.0]), (), "single", mode="C7_strand", n_boot=n_boot, seed=seed)
 
     work_c = corpus
     if block_size is not None and int(block_size) >= 1 and corpus.n_seqs < 10 and int(np.max(corpus.lengths)) > int(block_size):
@@ -2422,7 +2463,7 @@ def within_sequence_strand_c7(
 
     return _within_sequence_rademacher_core(
         bc_list,
-        np.array([-1.0, 1.0], dtype=np.float64),
+        np.array([1.0, -1.0], dtype=np.float64),
         mask_list,
         "single",
         mode="C7_strand",

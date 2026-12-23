@@ -577,6 +577,8 @@ class StratifiedCMHResult:
     n_aliased_peels: int = 0
     blank_mask_post: np.ndarray | None = None
     b0_basis: np.ndarray | None = None
+    n_ipf_nonconverged: int = 0
+    insufficient_blocks: bool = False
 
 
 def _sequence_gc_fractions(corpus: Corpus) -> np.ndarray:
@@ -776,13 +778,41 @@ def _count_chunk_tables(
     return out, weights
 
 
+def _resolve_block_and_gc_sizes(
+    corpus: Corpus,
+    mask: Mask,
+    block_size: int | None,
+    gc_window_bp: int | None,
+    *,
+    min_blocks: int = 8,
+    target_blocks: int = 30,
+    min_block_bp: int = 500,
+) -> tuple[int | None, int | None]:
+    """Auto-scale block_size and gc_window_bp to corpus length on short corpora (DMK-S3)."""
+    if block_size is None:
+        return None, gc_window_bp
+    bs = int(block_size)
+    gw = None if gc_window_bp is None else int(gc_window_bp)
+    if corpus.n_seqs == 0 or corpus.total_bases <= 0:
+        return bs, gw
+    lens = corpus.lengths
+    est_blocks = int(np.sum(np.maximum(1, (lens + bs - 1) // bs)))
+    floor_bp = max(int(min_block_bp), mask.span * 8)
+    if est_blocks < int(min_blocks) and corpus.total_bases >= int(min_blocks) * floor_bp:
+        scaled = max(floor_bp, min(bs, int(corpus.total_bases) // int(target_blocks)))
+        bs = scaled
+        if gw is not None and gw > scaled:
+            gw = scaled
+    return bs, gw
+
+
 def stratified_cmh_core(
     corpus: Corpus,
     mask: Mask,
     *,
     mode: Literal["gc_cmh", "e4", "e4_gc_cmh"] = "gc_cmh",
     n_strata: int = 8,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     use_existing_strata: bool = True,
     prior_mode: Literal["E2", "E3"] = "E2",
     pseudocount: float = 0.5,
@@ -863,18 +893,24 @@ def stratified_cmh_core(
     d0 = int(b0.shape[1])
 
     eff_block_size = block_size if compute_blocks else None
+    eff_gc_window_bp = gc_window_bp
+    if eff_block_size is not None:
+        eff_block_size, eff_gc_window_bp = _resolve_block_and_gc_sizes(
+            corpus, mask, eff_block_size, gc_window_bp
+        )
     work_c, gc_bin, blk_of_c, n_blk = _assign_chunk_strata_and_blocks(
         corpus,
         mask,
         use_gc=use_gc,
         n_strata=int(n_strata),
-        gc_window_bp=gc_window_bp,
+        gc_window_bp=eff_gc_window_bp,
         use_existing_strata=use_existing_strata,
         block_size=eff_block_size,
         max_blocks=max_blocks,
     )
     chunk_counts, chunk_w = _count_chunk_tables(work_c, mask, use_e4=use_e4)
-    use_blocks = (eff_block_size is not None) and (n_blk >= 2)
+    insufficient_blks = (eff_block_size is not None) and (n_blk < 4)
+    use_blocks = (eff_block_size is not None) and (n_blk >= 2) and (not insufficient_blks)
     m_ord = priors.markov_order_for_mask(mask) if (prior_mode == "E3" and not use_e4) else 0
     kappa_pal = 2.0 if is_pal_both else 1.0
     test_kind_str = (
@@ -939,6 +975,7 @@ def stratified_cmh_core(
         u_blocks = np.zeros((d0, n_blk), dtype=np.float64) if use_blocks else None
         n_used = 0
         n_dropped = 0
+        n_ipf_nc = 0
 
         for c_idx, gc_tot_counts, q_gc, local_blks, uniq_blks in gc_entries:
             n_gap = gc_tot_counts.shape[0]
@@ -961,6 +998,8 @@ def stratified_cmh_core(
                     compute_diagnostics=False,
                     return_log_potentials=False,
                 )
+                if not m_s.converged:
+                    n_ipf_nc += 1
                 zero_tol_s = (
                     1e-11 * tot_s / max(1, n_active_design)
                     if (m_s.has_boundary_zeros and tot_s > 0.0)
@@ -1153,6 +1192,21 @@ def stratified_cmh_core(
                         v_emp_s[ok_se] / v_mod_s[ok_se]
                     )
 
+        # DMK-S7: apply per-cell min_expected_cell floor to mask omnibus test.
+        if (
+            min_expected_cell > 0.0
+            and n_used > 0
+            and float(np.min(exp_sum)) < float(min_expected_cell)
+        ):
+            p_mask = float("nan")
+        # DMK-S3: fail closed (NaN + warning) instead of silently falling back to nominal.
+        if insufficient_blks:
+            p_mask = float("nan")
+            word_z_jk = np.full(len(w_tbl), np.nan, dtype=np.float64)
+            word_p_jk = np.full(len(w_tbl), np.nan, dtype=np.float64)
+            word_se_jk = np.full(len(w_tbl), np.nan, dtype=np.float64)
+            w_tbl.p_value[:] = np.nan
+
         return {
             "word_table": w_tbl,
             "mask_result": MaskTestResult(
@@ -1181,6 +1235,7 @@ def stratified_cmh_core(
             "r_words": r_words,
             "r_blk_c": (b0 @ u_c) if (use_blocks and u_blocks is not None and w_b is not None and denom_wb > 0.0) else None,
             "c_w": (1.0 / denom_wb) if (use_blocks and denom_wb > 0.0) else None,
+            "n_ipf_nonconverged": n_ipf_nc,
         }
 
     def _find_collinear_members(
@@ -1307,7 +1362,22 @@ def stratified_cmh_core(
     )
     w0_tbl.unpeeled_delta_hat = unpeeled_delta_snap.copy()
     w0_tbl.unpeeled_z_score = unpeeled_z_snap.copy()
+    if insufficient_blks:
+        warnings.warn(
+            f"Too few jackknife blocks (n_blk={n_blk} < 4) for mask {mask.positions} "
+            f"(total_bases={corpus.total_bases}); returning NaN p-values instead of "
+            "silently falling back to nominal inference (DMK-S3).",
+            UserWarning,
+            stacklevel=2,
+        )
     if max_peel_i == 0:
+        if int(res0.get("n_ipf_nonconverged", 0)) > 0:
+            warnings.warn(
+                f"IPF failed to converge in {int(res0['n_ipf_nonconverged'])} stratum solve(s) "
+                f"for mask {mask.positions} (DMK-S16).",
+                UserWarning,
+                stacklevel=2,
+            )
         return StratifiedCMHResult(
             word_table=res0["word_table"],  # type: ignore[arg-type]
             mask_result=res0["mask_result"],  # type: ignore[arg-type]
@@ -1329,6 +1399,8 @@ def stratified_cmh_core(
             n_aliased_peels=0,
             blank_mask_post=cur_blank.copy(),
             b0_basis=b0,
+            n_ipf_nonconverged=int(res0.get("n_ipf_nonconverged", 0)),
+            insufficient_blocks=insufficient_blks,
         )
 
     # Sequential orbit peeling under the unified stratified CMH model.
@@ -1575,6 +1647,8 @@ def stratified_cmh_core(
         n_aliased_peels=int(n_aliased_peels),
         blank_mask_post=cur_blank.copy(),
         b0_basis=b0,
+        n_ipf_nonconverged=int(res0.get("n_ipf_nonconverged", 0)),
+        insufficient_blocks=insufficient_blks,
     )
 
 

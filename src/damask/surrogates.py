@@ -371,6 +371,16 @@ def generate_local_block_markov_surrogate(
     if not math.isfinite(mass) or mass <= 0.0:
         raise ValueError(f"mass must be finite and > 0, got {mass}")
     bsize = None if block_bp is None else _check_pos_int(block_bp, "block_bp", min_val=1)
+    # DMK-S14: automatically pool short reads whose max length is below block_bp.
+    if bsize is not None and corpus.n_seqs > 1 and int(np.max(corpus.lengths)) < bsize:
+        import warnings
+        warnings.warn(
+            f"generate_local_block_markov_surrogate: max sequence length ({int(np.max(corpus.lengths))} bp) "
+            f"< block_bp ({bsize} bp); pooling sequences into one Markov-{m} fit to avoid per-read overfitting (DMK-S14).",
+            UserWarning,
+            stacklevel=2,
+        )
+        bsize = None
     rng = np.random.default_rng(seed)
 
     out_concat = corpus.concat_bases.copy()
@@ -1193,12 +1203,22 @@ def lsgkm_two_sample_test(
     gkm_bin_dir: str | None = None,
     timeout_sec: int = 120,
     jaccard_threshold: float = 0.20,
+    cluster_ids: Sequence[int | str] | None = None,
+    dedup_mode: Literal["auto", "exact", "kmer_jaccard"] = "auto",
+    allow_high_drop: bool = False,
 ) -> dict[str, object]:
     """Run similarity-cluster-split 50/50 hold-out ``lsgkm`` + Mann-Whitney U test (P4-B21, P4R-4).
 
     - Clusters exact and near-duplicate sequences via k-mer Jaccard similarity
       (default ``0.20``), dropping any cluster spanning both classes so zero
-      near-duplicate leakage can occur across train/test splits.
+      near-duplicate leakage can occur across train/test splits. Note: k-mer
+      Jaccard clustering does not catch families with >= ~5% sequence divergence
+      (DMK-S13); supply ``cluster_ids`` directly when family/gene/chrom IDs are known.
+    - When ``dedup_mode="auto"`` (default), short random/SELEX libraries and
+      motif windows (``min_seq_len <= 25``) use canonical exact deduplication
+      because k-mer Jaccard chaining collapses unrelated short reads (DMK-S9).
+    - Raises ``ValueError`` if mixed-class clusters drop > 50% of sequences
+      unless ``allow_high_drop=True``.
     - Splits pure-class clusters 50/50 and runs exact two-sided
       ``scipy.stats.mannwhitneyu`` on **per-cluster mean scores**.
     - Raises ``ValueError`` if any predicted score or AUC is non-finite / ``NaN``.
@@ -1206,6 +1226,8 @@ def lsgkm_two_sample_test(
       ``PATH`` (no hard-coded home directory). Returns ``{"available": False, ...}``
       if absent.
     """
+    if dedup_mode not in ("auto", "exact", "kmer_jaccard"):
+        raise ValueError(f"dedup_mode must be 'auto', 'exact', or 'kmer_jaccard', got {dedup_mode!r}")
     gkmtrain_path = _locate_gkm_binary("gkmtrain", gkm_bin_dir)
     gkmpredict_path = _locate_gkm_binary("gkmpredict", gkm_bin_dir)
     if gkmtrain_path is None or gkmpredict_path is None:
@@ -1217,6 +1239,8 @@ def lsgkm_two_sample_test(
             "n_clusters_train": 0,
             "n_clusters_test": 0,
             "n_dedup_dropped": 0,
+            "frac_dedup_dropped": 0.0,
+            "clustering_mode": "unavailable",
             "available": False,
             "backend": "lsgkm",
         }
@@ -1236,19 +1260,43 @@ def lsgkm_two_sample_test(
         raise ValueError(f"lsgkm_two_sample_test requires exactly 2 label classes, got {uniq}")
     y_raw = (corpus.labels == uniq[1]).astype(np.int8)
 
-    # Cluster exact and near-duplicate sequences; drop mixed-class clusters (P4R-4).
+    # Cluster exact and near-duplicate sequences; drop mixed-class clusters (P4R-4, DMK-S9, DMK-S13).
     min_seq_len = int(np.min(corpus.lengths))
-    clustering_mode = "exact_short_seq" if min_seq_len < 15 else "kmer_jaccard"
-    if min_seq_len < 15:
-        import warnings
-        warnings.warn(
-            f"lsgkm_two_sample_test received short sequences (min_len={min_seq_len} < 15 bp): "
-            "using canonical exact deduplication only because similarity chaining percolates "
-            "on ultra-short motif windows.",
-            UserWarning,
-            stacklevel=2,
-        )
-    all_clusters = _cluster_similar_sequences(corpus, jaccard_threshold=float(jaccard_threshold))
+    if cluster_ids is not None:
+        if len(cluster_ids) != corpus.n_seqs:
+            raise ValueError(f"cluster_ids length {len(cluster_ids)} != corpus.n_seqs {corpus.n_seqs}")
+        clustering_mode = "user_cluster_ids"
+        by_cid: dict[int | str, list[int]] = {}
+        for i_s, cid in enumerate(cluster_ids):
+            by_cid.setdefault(cid, []).append(i_s)
+        all_clusters = [sorted(v) for v in by_cid.values()]
+    elif dedup_mode == "exact" or (dedup_mode == "auto" and min_seq_len <= 25):
+        clustering_mode = "exact_short_seq" if dedup_mode == "auto" else "exact"
+        if dedup_mode == "auto":
+            import warnings
+            warnings.warn(
+                f"lsgkm_two_sample_test received short sequences (min_len={min_seq_len} <= 25 bp): "
+                "using canonical exact deduplication only because k-mer Jaccard chaining collapses "
+                "unrelated short reads/windows (DMK-S9).",
+                UserWarning,
+                stacklevel=2,
+            )
+        canonical_d = corpus.strand_mode != "single"
+        groups_ex: dict[bytes, list[int]] = {}
+        for i_s in range(corpus.n_seqs):
+            sv = corpus.seq_view(i_s)
+            b_fwd = sv.tobytes()
+            if canonical_d:
+                rc_sv = np.where(sv < ALPHABET_SIZE, (ALPHABET_SIZE - 1) - sv, sv).astype(np.uint8)[::-1]
+                b_rc = rc_sv.tobytes()
+                key_ex = b_fwd if b_fwd <= b_rc else b_rc
+            else:
+                key_ex = b_fwd
+            groups_ex.setdefault(key_ex, []).append(i_s)
+        all_clusters = [sorted(v) for v in groups_ex.values()]
+    else:
+        clustering_mode = "kmer_jaccard"
+        all_clusters = _cluster_similar_sequences(corpus, jaccard_threshold=float(jaccard_threshold))
     pure_clusters: list[list[int]] = []
     cluster_labels_l: list[int] = []
     n_dropped_seqs = 0
@@ -1259,6 +1307,15 @@ def lsgkm_two_sample_test(
             cluster_labels_l.append(next(iter(ls)))
         else:
             n_dropped_seqs += len(cl)
+
+    frac_dropped = float(n_dropped_seqs) / float(max(corpus.n_seqs, 1))
+    if frac_dropped > 0.50 and not allow_high_drop:
+        raise ValueError(
+            f"lsgkm_two_sample_test dropped {n_dropped_seqs}/{corpus.n_seqs} "
+            f"({100.0 * frac_dropped:.1f}% > 50%) sequences in mixed-class clusters under "
+            f"clustering_mode={clustering_mode!r}. Pass dedup_mode='exact' for short random/SELEX "
+            "libraries, supply cluster_ids=..., or set allow_high_drop=True (DMK-S9)."
+        )
 
     n_pure_cl = len(pure_clusters)
     if n_pure_cl < 4:
@@ -1350,10 +1407,47 @@ def lsgkm_two_sample_test(
         "n_clusters_train": int(tr_cl_idx.size),
         "n_clusters_test": int(te_cl_idx.size),
         "n_dedup_dropped": int(n_dropped_seqs),
+        "frac_dedup_dropped": float(frac_dropped),
         "clustering_mode": clustering_mode,
         "available": True,
         "backend": "lsgkm",
     }
+
+
+def generate_within_seq_base_shuffle_surrogate(
+    corpus: Corpus,
+    *,
+    seed: int = 0,
+) -> Corpus:
+    """Shuffle valid A/C/G/T bases independently within each sequence (DMK-S5).
+
+    Preserves exact per-sequence length, ``N``/ambiguous positions, exact
+    per-sequence base composition, labels, covariates, and strata. Use as a
+    composition-only negative control alongside every contrast or case study.
+    """
+    rng = np.random.default_rng(seed)
+    out_concat = corpus.concat_bases.copy()
+    for i in range(corpus.n_seqs):
+        o0 = int(corpus.offsets[i])
+        o1 = int(corpus.offsets[i + 1])
+        if o1 <= o0:
+            continue
+        seg = out_concat[o0:o1]
+        valid = seg < ALPHABET_SIZE
+        if np.count_nonzero(valid) > 1:
+            vals = seg[valid].copy()
+            rng.shuffle(vals)
+            seg[valid] = vals
+    labels, cov, strata = _copy_meta(corpus)
+    return Corpus(
+        concat_bases=out_concat,
+        offsets=corpus.offsets.copy(),
+        seq_ids=corpus.seq_ids,
+        strand_mode=corpus.strand_mode,
+        labels=labels,
+        covariates=cov,
+        strata=strata,
+    )
 
 
 __all__ = [
@@ -1367,6 +1461,7 @@ __all__ = [
     "generate_importance_resampled_spike_in",
     "generate_local_block_markov_surrogate",
     "generate_synonymous_codon_shuffle",
+    "generate_within_seq_base_shuffle_surrogate",
     "lsgkm_two_sample_test",
     "split_corpus_halves",
 ]

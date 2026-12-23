@@ -757,10 +757,10 @@ def test_oracle_fail_s10_gc_mismatch_contrast() -> None:
             strata=strata,
         )
         pr_unstrat = contrasts.permutation_max_t_c1(
-            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=False
+            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=False, allow_r2_inference=True
         )
         pr_strat = contrasts.permutation_max_t_c1(
-            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=True
+            corpus, masks_list, n_perm=39, seed=100 + rep, stratified=True, allow_r2_inference=True
         )
         if float(np.min(pr_unstrat.mask_p_adj)) < 0.05:
             unstrat_fp += 1

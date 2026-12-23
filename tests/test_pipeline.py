@@ -136,7 +136,7 @@ def test_contrast_hypothesis_count_matches_family_size_both_strand() -> None:
         20, 300, mask, code, interaction_delta=0.5, seed=7, strand_mode="both"
     )
     cfg = ScanConfig(max_span=5, orders=(2, 3), strand_mode="both")
-    res = run_contrast_scan(corpus, cfg, mode="C1", compute_rungs=False)
+    res = run_contrast_scan(corpus, cfg, mode="C1", compute_rungs=False, allow_r2_inference=True)
     assert isinstance(res, ContrastScanResult)
     expected_n = family_size(5, (2, 3), strand_mode="both")
     assert len(res.contrasts) == expected_n

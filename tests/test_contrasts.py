@@ -561,9 +561,9 @@ def test_permutation_max_t_c1_determinism_and_stats() -> None:
     )
     test_masks = [Mask((0, 1)), Mask((0, 1, 2)), Mask((0, 1, 3))]
 
-    pr1 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False)
-    pr2 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False)
-    pr3 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=456, stratified=False)
+    pr1 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False, allow_r2_inference=True)
+    pr2 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=123, stratified=False, allow_r2_inference=True)
+    pr3 = contrasts.permutation_max_t_c1(corpus, test_masks, n_perm=16, seed=456, stratified=False, allow_r2_inference=True)
     assert pr1.n_perm == 16
     assert pr1.n_levels == 2
     assert len(pr1.word_obs_stat) == len(test_masks)
@@ -688,10 +688,10 @@ def test_permutation_max_t_c1_stratified_vs_unstratified_gc_mismatch() -> None:
     # 2. Run unified one-pass permutation_max_t_c1 with both stratified=True and False
     masks_list = [Mask((0, 1)), Mask((0, 2))]
     pr_strat = contrasts.permutation_max_t_c1(
-        corpus, masks_list, n_perm=40, seed=7, stratified=True
+        corpus, masks_list, n_perm=40, seed=7, stratified=True, allow_r2_inference=True
     )
     pr_unstrat = contrasts.permutation_max_t_c1(
-        corpus, masks_list, n_perm=40, seed=7, stratified=False
+        corpus, masks_list, n_perm=40, seed=7, stratified=False, allow_r2_inference=True
     )
     assert np.all(np.isfinite(pr_strat.mask_max_null))
     assert np.all(np.isfinite(pr_unstrat.mask_max_null))

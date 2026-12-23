@@ -729,7 +729,7 @@ class ScanConfig:
     max_span: int = 12
     orders: tuple[int, ...] = (2, 3, 4, 5)
     explainer: ExplainerMode = "E3"
-    strand_mode: StrandMode = "both"
+    strand_mode: StrandMode | None = None
     prior_pseudocount: float = 0.5
     t2a_screen_z: float = 2.5
     max_blocks: int = 256
@@ -760,7 +760,7 @@ class ScanConfig:
             raise ValueError(f"max_span={self.max_span} exceeds 64-bit 2-bit register capacity (32)")
         if self.explainer not in ("E1", "E2", "E3", "E4"):
             raise ValueError(f"Invalid explainer: {self.explainer}")
-        if self.strand_mode not in ("single", "both"):
+        if self.strand_mode is not None and self.strand_mode not in ("single", "both"):
             raise ValueError(f"Invalid strand_mode: {self.strand_mode}")
         for name, val in (
             ("prior_pseudocount", self.prior_pseudocount),

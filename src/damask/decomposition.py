@@ -976,14 +976,27 @@ def apply_decomposition_fwer(
     # Run G8 SW-majority check using adjusted mask rejection status (P4-B13).
     g8_cards = apply_scan_g8_exchangeability(adj_cards, alpha=eff_alpha)
 
-    # Classify each card under the four-label tree.
+    # Holm-adjust p_min_effect across testable masks with delta0_mask > 0 (DMK-S16).
+    me_indices = [
+        i for i, c in enumerate(g8_cards)
+        if c.delta0_mask > 0.0 and is_testable[i] and math.isfinite(float(c.p_min_effect))
+    ]
+    p_me_adj_map: dict[int, float] = {}
+    if me_indices:
+        raw_me = np.array([float(g8_cards[i].p_min_effect) for i in me_indices], dtype=np.float64)
+        adj_me, _, _ = multiplicity.holm_adjust(raw_me, alpha=eff_alpha)
+        for i, pa_me in zip(me_indices, adj_me.tolist()):
+            p_me_adj_map[i] = float(pa_me)
+
+    # Classify each card under the simplified two-active-label tree.
     updated: list[MaskDecompositionCard] = []
-    for c, p_res_adj in zip(g8_cards, p_res_adjs):
+    for idx_u, (c, p_res_adj) in enumerate(zip(g8_cards, p_res_adjs)):
         flags_g = dict(c.admissibility_flags)
         flags_g["post_peel_residual_sig"] = bool(math.isfinite(p_res_adj) and p_res_adj <= eff_alpha)
+        p_me_use = p_me_adj_map.get(idx_u, float(c.p_min_effect))
         flags_g["min_effect_passed"] = bool(
             c.delta0_mask <= 0.0
-            or (math.isfinite(c.p_min_effect) and c.p_min_effect <= eff_alpha)
+            or (math.isfinite(p_me_use) and p_me_use <= eff_alpha)
         )
         is_comp = flags_g.get("compositional_domain") is True
         if c.diffuse_subtype != "none":
@@ -999,7 +1012,7 @@ def apply_decomposition_fwer(
         regime, subtype = classify_mask_regime(
             p_mask_adj=c.p_mask_adj,
             alpha_m=eff_alpha,
-            p_min_effect=c.p_min_effect,
+            p_min_effect=p_me_use,
             delta0_mask=c.delta0_mask,
             g8_is_compositional_domain=is_comp,
             p_res_cal=p_res_adj,

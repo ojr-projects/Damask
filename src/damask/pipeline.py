@@ -79,6 +79,7 @@ class BackgroundScanResult:
     decomposition_cards: tuple[MaskDecompositionCard, ...] | None = None
     geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
     bh_q: np.ndarray | None = None
+    n_ipf_nonconverged: int = 0
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,7 @@ class ContrastScanResult:
     decomposition_cards: tuple[MaskDecompositionCard, ...] | None = None
     geometry_summaries: tuple[GeometryFamilySummary, ...] | None = None
     suppressed_diffuse_mask: np.ndarray | None = None
+    n_ipf_nonconverged: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -631,7 +633,7 @@ def run_background_scan(
     compute_exact_fibre: bool = False,
     max_peel: int = 8,
     n_strata: int = 8,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     decomposition: DecompositionConfig | None = None,
 ) -> BackgroundScanResult:
     """Run a full Damask background scan across canonical masks and orders.
@@ -653,7 +655,15 @@ def run_background_scan(
     else:
         if not isinstance(config, ScanConfig):
             raise TypeError(f"config must be a ScanConfig instance or None, got {type(config).__name__}")
-        cfg = config
+        cfg = dataclasses.replace(config, strand_mode=corpus.strand_mode) if config.strand_mode is None else config
+
+    if cfg.explainer == "E1":
+        warnings.warn(
+            "Explainer 'E1' exact 1D fibre test is uncalibrated on overlapping/correlated or "
+            "palindromic sequences (DMK-S4). Use explainer='E2', 'E3', or 'E4' for calibrated scans.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     if calibration_mode is None:
         calibration_mode = "none" if cfg.explainer == "E1" else "gc_block_jackknife"
@@ -756,6 +766,8 @@ def run_background_scan(
     sparse_warned = False
     r2_gc_warned = False
     n_sparse_masked_total = 0
+    n_ipf_nc_total = 0
+    any_insufficient_blocks = False
 
     # Adaptive Besag-Clifford MC cap so multi-mask decomposition FWER is never
     # starved by a 5e-4 floor (CRITICAL-2).
@@ -835,6 +847,9 @@ def run_background_scan(
             )
             w_tbl = cmh_res.word_table
             m_res = cmh_res.mask_result
+            n_ipf_nc_total += int(getattr(cmh_res, "n_ipf_nonconverged", 0))
+            if bool(getattr(cmh_res, "insufficient_blocks", False)):
+                any_insufficient_blocks = True
             if calibration_mode == "gc_block_jackknife" and cmh_res.word_p_jk is not None and cmh_res.word_z_jk is not None:
                 w_tbl.z_score[:] = cmh_res.word_z_jk
                 w_tbl.p_value[:] = cmh_res.word_p_jk
@@ -886,10 +901,13 @@ def run_background_scan(
             block_tbl: BlockCountTables | None = None
             bvar: calibration.BlockVarianceResult | None = None
             if (calibration_mode == "block_jackknife" or rao_scott) and tbl.n_windows > 0:
+                eff_bs_nc, _ = calibration._resolve_block_and_gc_sizes(
+                    work_corpus, m, cfg.block_size, None
+                )
                 block_tbl = counting.count_mask_blocks(
                     work_corpus,
                     m,
-                    block_size=cfg.block_size,
+                    block_size=int(eff_bs_nc if eff_bs_nc is not None else cfg.block_size),
                     max_blocks=cfg.max_blocks,
                 )
 
@@ -959,6 +977,31 @@ def run_background_scan(
                 m_res = calibration.rao_scott_scale_t1(
                     m_res, tbl, block_tbl, fisher0, max_boot=decomp_max_boot
                 )
+            if calibration_mode == "block_jackknife" and (block_tbl is None or block_tbl.n_blocks < 4):
+                # DMK-S3: fail closed on insufficient blocks for non-CMH block jackknife too.
+                any_insufficient_blocks = True
+                w_tbl.p_value[:] = np.nan
+                w_tbl.z_score[:] = np.nan
+                m_res = MaskTestResult(
+                    mask=m_res.mask, g2=m_res.g2, df=m_res.df, p_value=float("nan"),
+                    rs_scale=m_res.rs_scale, df_eff=m_res.df_eff, ipf=m_res.ipf,
+                )
+                warnings.warn(
+                    f"Too few jackknife blocks (< 4) for mask {m.positions}; returning NaN p-values (DMK-S3).",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            # DMK-S7: per-cell floor on non-CMH mask omnibus test.
+            if (
+                cfg.min_expected_cell > 0.0
+                and cfg.sparse_policy != "none"
+                and m_res.ipf is not None
+                and float(np.min(m_res.ipf.expected)) < float(cfg.min_expected_cell)
+            ):
+                m_res = MaskTestResult(
+                    mask=m_res.mask, g2=m_res.g2, df=m_res.df, p_value=float("nan"),
+                    rs_scale=m_res.rs_scale, df_eff=m_res.df_eff, ipf=m_res.ipf,
+                )
 
         # Sparse-cell guard for asymptotic E2/E3/E4 scans (P3-C3, P4-B9).
         # If the whole mask violates Cochran's mean-cell-count floor (n_windows / 4^r
@@ -1016,8 +1059,9 @@ def run_background_scan(
         # Phase 4A: optional mask-level diffuse/focal decomposition card (P4-B1, B16, X1).
         if decomposition is not None:
             is_calibrated_bg = bool(
-                calibration_mode in ("block_jackknife", "gc_cmh", "gc_block_jackknife")
-                or rao_scott
+                (calibration_mode in ("block_jackknife", "gc_cmh", "gc_block_jackknife") or rao_scott)
+                and not (use_unified_cmh and bool(getattr(cmh_res, "insufficient_blocks", False)))
+                and not (calibration_mode == "block_jackknife" and any_insufficient_blocks)
             )
             overrides_bg: dict[str, bool | None] = {
                 "calibrated": is_calibrated_bg,
@@ -1120,8 +1164,8 @@ def run_background_scan(
         warnings.warn(
             f"Masked {n_sparse_masked_total} sparse word test(s) with expected count "
             f"< min_expected_cell={cfg.min_expected_cell} under explainer={cfg.explainer!r} "
-            "(excluded from multiplicity family). Use explainer='E1' for exact sparse "
-            "inference, or min_expected_cell=0.0 to disable.",
+            "(excluded from multiplicity family). Set min_expected_cell=0.0 to disable "
+            "(or collect more sequence data; DMK-S4/DMK-S7).",
             UserWarning,
             stacklevel=2,
         )
@@ -1193,6 +1237,9 @@ def run_background_scan(
         strand_mode=cfg.strand_mode,
     )
 
+    if any_insufficient_blocks:
+        cal_label = "insufficient_blocks"
+
     return BackgroundScanResult(
         config=cfg,
         masks=resolved_masks,
@@ -1207,6 +1254,7 @@ def run_background_scan(
         decomposition_cards=decomp_cards_out,
         geometry_summaries=geom_summaries_out,
         bh_q=bh_q_bg,
+        n_ipf_nonconverged=n_ipf_nc_total,
     )
 
 
@@ -1225,8 +1273,9 @@ def run_contrast_scan(
     n_perm: int = 0,
     stratified_perm: bool = True,
     n_strata: int = 8,
-    max_peel: int = 8,
+    max_peel: int | None = None,
     decomposition: DecompositionConfig | None = None,
+    allow_r2_inference: bool = False,
 ) -> ContrastScanResult:
     """Run a full Damask extra-coordinate contrast scan (``C1`` / ``C3``).
 
@@ -1247,10 +1296,16 @@ def run_contrast_scan(
     else:
         if not isinstance(config, ScanConfig):
             raise TypeError(f"config must be a ScanConfig instance or None, got {type(config).__name__}")
-        cfg = config
+        cfg = dataclasses.replace(config, strand_mode=corpus.strand_mode) if config.strand_mode is None else config
 
     if mode != "C1":
         raise ValueError(f"Invalid contrast mode={mode!r}; only 'C1' is supported (C2 removed per P4-X4)")
+    if max_peel is not None:
+        warnings.warn(
+            f"max_peel={max_peel} is unused in run_contrast_scan and deprecated (DMK-S16).",
+            UserWarning,
+            stacklevel=2,
+        )
     if cfg.min_effect_delta0 > 0.0:
         raise ValueError(
             "run_contrast_scan does not support min_effect_delta0 > 0 (P4-W1); "
@@ -1258,7 +1313,8 @@ def run_contrast_scan(
         )
     a = _validate_alpha(alpha)
     n_perm_i = _validate_nonneg_int(n_perm, "n_perm")
-    max_peel_i = _validate_nonneg_int(max_peel, "max_peel")
+    if max_peel is not None:
+        _validate_nonneg_int(max_peel, "max_peel")
 
     if corpus.labels is None:
         raise ValueError("corpus.labels must not be None for run_contrast_scan")
@@ -1514,6 +1570,8 @@ def run_contrast_scan(
             tol=cfg.ipf_tol,
             max_iter=cfg.ipf_max_iter,
             min_expected_cell=cfg.min_expected_cell,
+            allow_r2_inference=allow_r2_inference,
+            alpha=a,
         )
         p_adj = (
             np.concatenate(perm_res.word_p_adj)
@@ -1635,16 +1693,24 @@ def scan_background(
     alpha: float = 0.05,
     gc_stratify: bool = True,
     n_strata: int = 8,
-    gc_window_bp: int | None = 5_000,
+    gc_window_bp: int | None = 1_000,
     max_peel: int = 8,
     decomposition: DecompositionConfig | None = None,
 ) -> BackgroundScanResult:
     """Calibrated background scan (default GC-stratified block jackknife + Holm FWER)."""
-    cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
-    cal_mode: CalibrationMode = (
-        "none" if cfg.explainer == "E1" else ("gc_block_jackknife" if gc_stratify else "block_jackknife")
+    cfg = (
+        ScanConfig(strand_mode=corpus.strand_mode)
+        if config is None
+        else (dataclasses.replace(config, strand_mode=corpus.strand_mode) if config.strand_mode is None else config)
     )
-    mult_mode: BackgroundMultiplicityMode = "tarone" if cfg.explainer == "E1" else "holm"
+    if cfg.explainer == "E1":
+        raise ValueError(
+            "explainer='E1' is uncalibrated on overlapping/correlated or palindromic sequences "
+            "and is not permitted in scan_background() (DMK-S4). Use explainer='E2', 'E3', or 'E4' "
+            "for calibrated scans, or explore() / damask.fibre for diagnostic exact 1D fibre output."
+        )
+    cal_mode: CalibrationMode = "gc_block_jackknife" if gc_stratify else "block_jackknife"
+    mult_mode: BackgroundMultiplicityMode = "holm"
     return run_background_scan(
         corpus,
         cfg,
@@ -1652,7 +1718,7 @@ def scan_background(
         calibration_mode=cal_mode,
         multiplicity_mode=mult_mode,
         alpha=alpha,
-        rao_scott=(cfg.explainer != "E1"),
+        rao_scott=True,
         max_peel=max_peel,
         n_strata=n_strata,
         gc_window_bp=gc_window_bp,
@@ -1669,9 +1735,10 @@ def scan_contrast(
     n_perm: int = 500,
     stratified: bool = True,
     n_strata: int = 8,
-    max_peel: int = 8,
+    max_peel: int | None = None,
     decomposition: DecompositionConfig | None = None,
     compute_rungs: bool = False,
+    allow_r2_inference: bool = False,
 ) -> ContrastScanResult:
     """Calibrated K>=2 contrast scan (default one-pass Westfall-Young max-T permutation)."""
     return run_contrast_scan(
@@ -1687,6 +1754,7 @@ def scan_contrast(
         max_peel=max_peel,
         compute_rungs=compute_rungs,
         decomposition=decomposition,
+        allow_r2_inference=allow_r2_inference,
     )
 
 
@@ -1738,9 +1806,14 @@ def scan_trend(
     stratified: bool = True,
     n_strata: int = 8,
     min_expected_cell: float | None = None,
+    allow_r2_inference: bool = False,
 ) -> contrasts.TrendContrastResult:
     """Calibrated 1-df trend contrast scan for continuous covariates (``C5``) or rounds (``C9``)."""
-    cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
+    cfg = (
+        ScanConfig(strand_mode=corpus.strand_mode)
+        if config is None
+        else (dataclasses.replace(config, strand_mode=corpus.strand_mode) if config.strand_mode is None else config)
+    )
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
     resolved_masks = _resolve_masks(cfg, masks)
     return contrasts.permutation_trend_c5(
@@ -1755,6 +1828,7 @@ def scan_trend(
         tol=cfg.ipf_tol,
         max_iter=cfg.ipf_max_iter,
         min_expected_cell=cfg.min_expected_cell if min_expected_cell is None else min_expected_cell,
+        allow_r2_inference=allow_r2_inference,
     )
 
 
@@ -1776,7 +1850,11 @@ def scan_within_sequence(
     across position bins can cause pooled Simpson's-paradox inflation
     (especially at ``r=2``).
     """
-    cfg = ScanConfig(strand_mode=corpus.strand_mode) if config is None else config
+    cfg = (
+        ScanConfig(strand_mode=corpus.strand_mode)
+        if config is None
+        else (dataclasses.replace(config, strand_mode=corpus.strand_mode) if config.strand_mode is None else config)
+    )
     work_corpus = _corpus_with_strand(corpus, cfg.strand_mode)
     resolved_masks = _resolve_masks(cfg, masks)
     me = cfg.min_expected_cell if min_expected_cell is None else min_expected_cell

@@ -346,8 +346,14 @@ def _cmd_background(args: argparse.Namespace) -> int:
     if args.explore:
         res = pipeline.explore(corp, cfg, alpha=args.alpha, max_peel=args.max_peel, decomposition=dcfg)
     else:
-        cal_mode = "none" if cfg.explainer == "E1" else args.calibration
-        mult_mode = "tarone" if cfg.explainer == "E1" else "holm"
+        if cfg.explainer == "E1":
+            raise ValueError(
+                "explainer='E1' is uncalibrated on overlapping/correlated or palindromic sequences "
+                "and is forbidden in calibrated `damask background` (DMK-S4). Pass --explore for "
+                "diagnostic E1 output, or use --explainer E2/E3/E4."
+            )
+        cal_mode = args.calibration
+        mult_mode = "holm"
         res = pipeline.run_background_scan(
             corp,
             cfg,
@@ -357,6 +363,7 @@ def _cmd_background(args: argparse.Namespace) -> int:
             rao_scott=(cal_mode != "none"),
             max_peel=args.max_peel,
             n_strata=args.n_strata,
+            gc_window_bp=args.gc_window_bp,
             decomposition=dcfg,
         )
 
@@ -394,6 +401,7 @@ def _cmd_background(args: argparse.Namespace) -> int:
             "orders": list(orders),
             "max_span": cfg.max_span,
             "alpha": args.alpha,
+            "n_ipf_nonconverged": int(getattr(res, "n_ipf_nonconverged", 0)),
             "elapsed_sec": time.perf_counter() - t0,
             "files": written,
         },
@@ -456,9 +464,9 @@ def _cmd_contrast(args: argparse.Namespace) -> int:
         n_perm=args.n_perm,
         stratified=not args.unstratified,
         n_strata=args.n_strata,
-        max_peel=args.max_peel,
         decomposition=dcfg,
         compute_rungs=args.compute_rungs,
+        allow_r2_inference=args.allow_r2,
     )
 
     out_dir: Path = args.out_dir
@@ -494,6 +502,7 @@ def _cmd_contrast(args: argparse.Namespace) -> int:
             "orders": list(orders),
             "max_span": cfg.max_span,
             "alpha": args.alpha,
+            "n_ipf_nonconverged": int(getattr(res, "n_ipf_nonconverged", 0)),
             "elapsed_sec": time.perf_counter() - t0,
             "files": written,
         },
@@ -758,14 +767,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_scan_args(p_bg)
     p_bg.add_argument("--explainer", choices=("E1", "E2", "E3", "E4"), default="E3", help="Null explainer (default: E3).")
     p_bg.add_argument("--calibration", choices=("gc_block_jackknife", "gc_cmh", "block_jackknife", "none"), default="gc_block_jackknife", help="Calibration mode (default: gc_block_jackknife).")
-    p_bg.add_argument("--block-size", type=int, default=50_000, help="Block size in bp for jackknife/Rao-Scott (default: 50000).")
+    p_bg.add_argument("--block-size", type=int, default=50_000, help="Block size in bp for jackknife/Rao-Scott (auto-scaled on short corpora; default: 50000).")
     p_bg.add_argument("--n-strata", type=int, default=8, help="Number of GC strata (default: 8).")
+    p_bg.add_argument("--gc-window-bp", type=int, default=1_000, help="GC stratification window in bp (default: 1000).")
     p_bg.add_argument("--min-effect", type=float, default=0.0, help="Word-level minimum log-odds effect delta0 (default: 0.0).")
     p_bg.add_argument("--max-peel", type=int, default=8, help="Maximum sequential peel depth (default: 8).")
     p_bg.add_argument("--peel-alpha", type=float, default=1e-4, help="Sequential peeling alpha (default: 1e-4).")
-    p_bg.add_argument("--decompose", action="store_true", help="Compute mask-level focal/hybrid/diffuse decomposition cards.")
+    p_bg.add_argument("--decompose", action="store_true", help="Compute mask-level concentrated/diffuse decomposition cards.")
     p_bg.add_argument("--min-effect-mask", type=float, default=0.0, help="Mask-level RMS minimum effect delta0 (default: 0.0).")
-    p_bg.add_argument("--explore", action="store_true", help="Run explicitly uncalibrated nominal exploratory scan.")
+    p_bg.add_argument("--explore", action="store_true", help="Run explicitly uncalibrated nominal exploratory scan (allows E1).")
     p_bg.set_defaults(handler=_cmd_background)
 
     p_ct = sub.add_parser("contrast", help="Run a C1/C3/C4 extra-coordinate contrast scan.")
@@ -779,9 +789,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ct.add_argument("--unstratified", action="store_true", help="Disable GC/strata-restricted permutation.")
     p_ct.add_argument("--n-strata", type=int, default=8, help="Number of auto GC strata (default: 8).")
     p_ct.add_argument("--compute-rungs", action="store_true", help="Compute Rung 1/2 comparison p-values.")
-    p_ct.add_argument("--max-peel", type=int, default=8, help="Maximum sequential peel depth (default: 8).")
-    p_ct.add_argument("--peel-alpha", type=float, default=1e-4, help="Sequential peeling alpha (default: 1e-4).")
-    p_ct.add_argument("--decompose", action="store_true", help="Compute mask-level focal/hybrid/diffuse decomposition cards.")
+    p_ct.add_argument("--allow-r2", action="store_true", help="Opt in to inferential p-values on r=2 contrast masks (use with shuffled-base control).")
+    p_ct.add_argument("--peel-alpha", type=float, default=1e-4, help="Sequential peeling alpha for --decompose (default: 1e-4).")
+    p_ct.add_argument("--decompose", action="store_true", help="Compute mask-level concentrated/diffuse decomposition cards.")
     p_ct.add_argument("--min-effect-mask", type=float, default=0.0, help="Mask-level RMS minimum effect delta0 (default: 0.0).")
     p_ct.set_defaults(handler=_cmd_contrast)
 
