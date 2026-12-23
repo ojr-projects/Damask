@@ -169,8 +169,13 @@ def _markov2_stationary_and_mask_prob(
     vals, vecs = np.linalg.eig(M.T)
     idx = int(np.argmin(np.abs(vals - 1.0)))
     pi2 = np.real(vecs[:, idx])
+    if float(pi2.sum()) < 0.0:
+        pi2 = -pi2
     pi2 = np.maximum(pi2, 0.0)
-    pi2 /= float(pi2.sum())
+    pi2_sum = float(pi2.sum())
+    if not (math.isfinite(pi2_sum) and pi2_sum > 0.0):
+        raise ValueError(f"Failed to normalize stationary Markov-2 eigenvector: sum={pi2_sum}")
+    pi2 /= pi2_sum
 
     # Exact distribution of length span window (for span <= 5).
     span = mask.span
@@ -703,10 +708,18 @@ def _run_case8_large_target_unrelated_source(seed_base: int) -> dict[str, Any]:
     u_dir = _unit_vec(q @ rng.standard_normal(q.shape[1]))
     p_base = _indep_base_probs((0.25, 0.25, 0.25, 0.25), 3)
     px = _tilted_probs(p_base, 1.2 * u_dir)
-    # Source corpus: shares partial projection with u_dir (so p is tiny!) but no better than unrelated assays.
-    src_seqs = [rng.choice(4, size=800, p=px).astype(np.uint8) for _ in range(30)]
+    # Convert exact 64-word distributions to stationary Markov-2 chains so sampled sequences carry u_dir.
+    tx = px.reshape(16, 4)
+    tx = tx / tx.sum(axis=1, keepdims=True)
+    pi2_x, _ = _markov2_stationary_and_mask_prob(tx, m3)
+    tb = p_base.reshape(16, 4)
+    tb = tb / tb.sum(axis=1, keepdims=True)
+    pi2_b, _ = _markov2_stationary_and_mask_prob(tb, m3)
+    lens30 = np.full(30, 800, dtype=np.int64)
+    lens40 = np.full(40, 800, dtype=np.int64)
+
     c_src = io.corpus_from_sequences(
-        src_seqs + [rng.choice(4, size=800, p=p_base).astype(np.uint8) for _ in range(30)],
+        _sample_markov2_seqs(tx, pi2_x, 30, lens30, rng) + _sample_markov2_seqs(tb, pi2_b, 30, lens30, rng),
         strand_mode="single",
         labels=np.array([1] * 30 + [0] * 30, dtype=np.int32),
     )
@@ -714,17 +727,14 @@ def _run_case8_large_target_unrelated_source(seed_base: int) -> dict[str, Any]:
     # Unrelated assays (N=20 so 1/(1+N) = 0.0476 < 0.05 — rejection reflects real decoy failure, not small N!).
     unrel_sigs = []
     for k in range(20):
-        uk_p = _tilted_probs(p_base, 1.2 * u_dir)
         cs = io.corpus_from_sequences(
-            [rng.choice(4, size=800, p=uk_p).astype(np.uint8) for _ in range(30)]
-            + [rng.choice(4, size=800, p=p_base).astype(np.uint8) for _ in range(30)],
+            _sample_markov2_seqs(tx, pi2_x, 30, lens30, rng) + _sample_markov2_seqs(tb, pi2_b, 30, lens30, rng),
             strand_mode="single",
             labels=np.array([1] * 30 + [0] * 30, dtype=np.int32),
         )
         unrel_sigs.append(signature.build_signature(cs, [m3], name=f"unrel_{k}", kind="contrast", n_decoys=5, seed=seed_base + 100 + k))
     c_tgt = io.corpus_from_sequences(
-        [rng.choice(4, size=800, p=px).astype(np.uint8) for _ in range(40)]
-        + [rng.choice(4, size=800, p=p_base).astype(np.uint8) for _ in range(40)],
+        _sample_markov2_seqs(tx, pi2_x, 40, lens40, rng) + _sample_markov2_seqs(tb, pi2_b, 40, lens40, rng),
         strand_mode="single",
         labels=np.array([1] * 40 + [0] * 40, dtype=np.int32),
     )
