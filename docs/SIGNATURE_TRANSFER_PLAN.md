@@ -140,3 +140,15 @@ Most items were checked at abstract level only. Add them to the [literature inde
 2. Accept the decoy rule (§5.2.1) as mandatory for any transfer claim.
 3. Accept the three gate changes (§5.3) before Gate 0 is run.
 4. Make the mutation comparison co-primary with the reporter hypothesis (§5.2.3).
+
+## 10. Reduced programme (approved by O.J.R., 23 December 2026)
+
+O.J.R. approved replacing the three-wave safari with the reduced programme in [`SAFARI_SIGNATURE_REVIEW.md`](SAFARI_SIGNATURE_REVIEW.md). [`DATASET_SAFARI_PLAN.md`](DATASET_SAFARI_PLAN.md) is to be rewritten around it, with the old version archived. The hold-out rules, ledger and multiplicity rules stay. Conditions:
+
+1. **Decoy count fixed in advance:** at least 19 (best possible p = 0.05), and at least 99 for any claim at 0.01.
+2. **Reproducibility of at least 0.7**, judged by its lower confidence limit, on data not used in the pilot.
+3. **The competing explanation's transformation is fixed before the target is opened.** "Both contribute" and "unresolved" are allowed outcomes.
+4. **A small control gate** replaces the six-way veto: false-positive control plus one known-answer real test. Either can stop the programme.
+5. **One backup source and target pair** is named in advance.
+
+The decoy comparison runs before any functional validation. No real data is opened until the release candidate and the `signature`/`project` tools have cleared external checks.
