@@ -22,7 +22,7 @@
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
 | 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `REMEDIATED (Pass 11 & Pass 12 Neon verified, resolved in 00598e6) — v0.1.0-rc2` |
 | 4 (rc2 re-verification, §2.2) | 2026-12-23 | Re-check of all 28 Pass 3 steers at `v0.1.0-rc2` ([`RC2_REVERIFICATION_OPUS56.md`](RC2_REVERIFICATION_OPUS56.md)) | `1ee1f52` | Claude Opus 5.6 (read-only) | 7 open: 5 partly fixed (`DMK-S1`, `S3`, `S5`, `S6`, `S10`) + 2 new (`DMK-S17`, `DMK-D13`) | 5 open: 2 partly fixed (`DMK-S12`, `D10`) + 3 new (`DMK-S18`, `S19`, `D14`) | 0 | `REMEDIATED (Passes 13–14 Neon verified, final code 776e3e0, results e25215f) — v0.1.0-rc3` |
-| 5 (rc3 targeted check, interim) | 2026-12-23 | `DMK-S1`, `DMK-S17`, `DMK-D13`, `DMK-S5` only, at `v0.1.0-rc3` (section below) | `18a340f` | Claude Opus 5.6 (read-only) | 2 open (`DMK-S1`, `DMK-S17`) | 1 new (`DMK-S20`) | 0 | `NOT CLEARED` — M1 stays closed; full re-verification still due |
+| 5 (rc3 targeted check, interim) | 2026-12-23 | `DMK-S1`, `DMK-S17`, `DMK-D13`, `DMK-S5` only, at `v0.1.0-rc3` (section below) | `18a340f` | Claude Opus 5.6 (read-only) | 1 open (`DMK-S17`) | 1 new (`DMK-S20`) | 1 (`DMK-S1`) | `NOT CLEARED` — M1 stays closed; full re-verification still due |
 
 ---
 
@@ -150,11 +150,13 @@ rc2 and rc3 were run on the same simulated sequences (100 x 2 kb, default `scan_
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
-| `DMK-S1` | `[BLOCKING]` | `OPEN` | No clear improvement on weak motifs. The log compares rc3's `CACG+CATG_4` 5/60 with 36/200, but 36/200 was the rate at 3 per word; at 4 it was 11/200. For `TAG+TCG_4`, 26/200 to 7/60 is 13% to 12%. The regression test limit was also raised from 2/20 to 3/20 |
+| `DMK-S1` | `[BLOCKING]` | `OPEN` at this pass; since `[WAIVED — O.J.R.]` (below) | No clear improvement on weak motifs. The log compares rc3's `CACG+CATG_4` 5/60 with 36/200, but 36/200 was the rate at 3 per word; at 4 it was 11/200. For `TAG+TCG_4`, 26/200 to 7/60 is 13% to 12%. The regression test limit was also raised from 2/20 to 3/20 |
 | `DMK-S17` | `[BLOCKING]` | `PARTLY` | Own z and p are now kept. But `pipeline.py:1374-1380` marks a whole group rejected when one member is, so `rejected` contradicts `p_adj` (table above). Words with exactly zero true signal are rejected in 60/200 and 193/200 runs (effect .5, .9; rc2 84 and 195). Most of that is ordinary peeling (50 and 186 by own p). The handoff quotes only the unpeeled 0/160 |
 | `DMK-D13` | `[BLOCKING]` | `RESOLVED` (provenance) | Code was committed before results; all nine files carry `776e3e0`; the DUS failure is reported as a failure. The drivers were not rerun here. The stamp does not detect uncommitted changes, so add a dirty flag |
 | `DMK-S5` | `[BLOCKING]` | `RESOLVED` for composition | Purine shift null at r=3: masks 22/400, words 18/400 |
 | `DMK-S20` | `[WORDING]` | `OPEN (new)` | The trend test does not correct for neighbouring-base shifts. CpG depletion following the covariate, r=3: masks 134/1600, words 140/1600, against 76/1600 and 78/1600 for random sequence. State this in the README and pair `C5` with a dinucleotide-shuffled control |
+
+**`DMK-S1` disposition: `[WAIVED — O.J.R.]` (23 December 2026, decided by O.J.R., recorded here by the overseer).** Rationale: weak two-letter-degenerate motifs often cannot be told apart from counts alone, so Damask claims structure at mask level and lists words as leads. The waiver covers naming of weak degenerate motifs only. False-positive control, strong-motif naming and `DMK-S17` are not waived. With `rejected` following each word's own `p_adj`, wrong-words-only runs on the weak pairs are 93, 103, 140 and 118 of 400 ("own p" above). A follow-up run of 400 each gave 11 and 9 at 6 per word, 0 and 0 at 8 per word (`TAG`+`TCG`, `CACG`+`CATG`), and 8 and 6 for `TAG` or `CACG` alone at 4. Fixes are assigned in [`HANDOFF_NEON_RC4_AND_SIGNATURES.md`](HANDOFF_NEON_RC4_AND_SIGNATURES.md).
 
 **Suggested fix for `DMK-S1` and `DMK-S17`.** Stop tuning the grouping thresholds. Make `rejected` follow each word's own `p_adj`, put group membership in a separate column, and claim significance for the mask or group, not for the named word. Accepting the remaining misnaming rate as a stated limit needs O.J.R.
 

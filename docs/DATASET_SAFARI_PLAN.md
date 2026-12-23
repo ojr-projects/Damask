@@ -5,7 +5,7 @@
 > [Carbon swarm report](archive/DATASET_TRIAGE_CARBON_SWARM_REPORT.md) (`D2.1`–`D5.8`, deferred runner-ups, `PC1`–`PC6`, `M1`–`M10`),
 > [discovery archive](archive/DATASET_DISCOVERY_ARCHIVE.md), and
 > [annotation input plan](archive/ANNOTATION_INPUT_PLAN.md).
-> **Audit dependency:** Frozen `v0.1.0-rc1` (`0c67360`) received **`CONDITIONAL GO`** in the [feature-complete external audit](audit/FEATURE_COMPLETE_EXTERNAL_AUDIT.md). **No Wave 1–3 publication run may start until Gate 0 completes on `v0.1.0-rc2`.**
+> **Audit dependency:** Frozen `v0.1.0-rc1` (`0c67360`) received **`CONDITIONAL GO`** in the [feature-complete external audit](audit/FEATURE_COMPLETE_EXTERNAL_AUDIT.md). **No Wave 1–3 publication run may start until Gate 0 completes on the release candidate that clears external re-verification.**
 
 **Bottom line.** Across **40** triaged datasets (39 archive entries + promoted zebrafish `GSE106677`), only **`2` (`5%`)** survive unmodified (**`KEEP`**), **`16` (`40%`)** require structural surgery (**`KEEP-SIMPLIFIED`**), **`7` (`17.5%`)** are **`PARK`ed**, and **`15` (`37.5%`)** are hard **`KNOCK OUT`s** (plus **`0 / 5`** Appendix runner-ups promoted). The portfolio allocates **~25%** of effort and manuscript space to one frozen validation scorecard plus one fair incumbent-advantage crucible, and **~75%** to genuine biological novelty across Waves 1–3 and a pre-registered, append-only genomic safari.
 
@@ -114,7 +114,7 @@ Covers **all 39 entries** in [archive/DATASET_DISCOVERY_ARCHIVE.md](archive/DATA
 
 ## 3. Unified Minimal Control Gate (`CG1`–`CG6`, Fixed Pass/Fail Rules)
 
-Merges Opus's clean biological controls (`D1.4` APARENT `TGTA`, *E. coli* codon pairs, and `SuaI`/REBASE avoided restriction sites) with Carbon `gaps`'s `PC1`–`PC6`. **Hard stopping rule:** run this gate **once** on `v0.1.0-rc2`; if all six gates pass simultaneously, **freeze all statistical defaults and stop adding positive controls**. Any failure halts novelty work until fixed.
+Merges Opus's clean biological controls (`D1.4` APARENT `TGTA`, *E. coli* codon pairs, and `SuaI`/REBASE avoided restriction sites) with Carbon `gaps`'s `PC1`–`PC6`. **Hard stopping rule:** run this gate **once** on the release candidate that clears external re-verification; if all six gates pass simultaneously, **freeze all statistical defaults and stop adding positive controls**. Any failure halts novelty work until fixed.
 
 > **Amended 23 December 2026 (accepted by O.J.R., [signature plan §5.3](SIGNATURE_TRANSFER_PLAN.md)), before any gate run:** `CG1`(a) and `CG5`(b) below, plus a permutation floor: any Holm confirmation over $m$ hypotheses needs $B \ge \lceil m/\alpha \rceil - 1$ permutations (at least 599 for six hypotheses at 0.01). The gate runs on the release candidate that clears external re-verification, not on `v0.1.0-rc2`.
 
@@ -180,7 +180,7 @@ Total external download across all Waves 1–3 is **`~500 MB`** (`~250 MB` exclu
 
 ### 5.2 Wave 1 — Control Gate, Incumbent Crucible & Immediate Low-Download Flagships
 
-1. **Unified Control Gate (`CG1`–`CG6`, §3):** Run on `v0.1.0-rc2`; freeze defaults on simultaneous pass (`~330 MB` incl. `RBFOX2` & `D2.5` slice; `45 KB` for local stage-0).
+1. **Unified Control Gate (`CG1`–`CG6`, §3):** Run on the release candidate that clears external re-verification; freeze defaults on simultaneous pass (`~330 MB` incl. `RBFOX2` & `D2.5` slice; `45 KB` for local stage-0).
 2. **Fair Incumbent-Advantage Crucible (§4):** `D3.1` (+ `PC4b`), `D2.2` wide-spacer `CAP-SELEX`, `D1.4` APARENT downstream hits, and `CTCF` boundary (`~132 MB` net).
 3. **Opus Idea 1 — 27-Species Word-Length Saturation Atlas (`0 MB` local):** *"At what word length does each genome stop surprising us?"* Re-run post-`[DMK-S1]`/`[DMK-S8]` with **block-jackknife error bars**, **CDS separated from non-coding DNA**, and companion **Opus Idea 5** quantification (fraction of long-gap structure missed by a 5th-order Markov model). Primary candidate for the paper's signature atlas figure.
 4. **Opus Lead 1 — Human Intron Strand Asymmetry Beyond 2-mers (`0 MB` local `hg38`):** Re-run with fixed signed raw-score `C7` (`[DMK-S6]`), **capped intron lengths**, `1 intron/gene`, `RepeatMasker`/`sdust`-masked, `>5 kb` from exons, dinucleotide-shuffle null, and **exclusively on the §6 Lead-1 fresh chromosome split** (never `chr1–4` or `chr17, 20–22` in confirmation). Follow replicated calls with variant/expression stratification separating transcription-coupled mutagenesis from splicing selection. *(Opus Lead 3 prokaryotic `TA...T` in CDS remains unpromoted until a full literature check + GC-stratified `C10` codon-shuffle verification completes.)*

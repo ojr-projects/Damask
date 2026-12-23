@@ -94,7 +94,7 @@ Out of scope for now: per-sequence feature models (§4), and learned regularised
 
 | Step | Work | Stop if |
 |---|---|---|
-| 0 | rc2 blocking items closed (see the [rc2 re-verification](audit/RC2_REVERIFICATION_OPUS56.md)); gate fixes §5.3 agreed | — |
+| 0 | Blocking items closed and rc4 cleared by external re-verification ([handoff](audit/HANDOFF_NEON_RC4_AND_SIGNATURES.md)); gate fixes §5.3 agreed. Step 1 may be built in parallel on synthetic data | — |
 | 1 | Build and validate `signature`/`project` against the adversarial panel in Astra §4: lower-order shifts with zero projection, strong orthogonal interaction, weak aligned and reversed effects, reverse-complement and duplicate handling, choosing among several directions on a null target, sparse support and a dominant gene. Each deliberately flawed comparison must fail its challenge | Size is not controlled under the broad null (lower-order differences and orthogonal interactions allowed) |
 | 2 | Source replication: a second APARENT downstream scaffold or held-out constructs; four-position masks as well as triplets | Split-half or cross-scaffold antisymmetric cosine < 0.7, or the antisymmetric share is negligible |
 | 3 | Head-to-head on discovery introns: reporter signature against mutation-spectrum signature against decoys, plus the UTR-half check | The reporter signature fails to beat the decoy panel; or the mutation signature explains the asymmetry equally well (then the mutation result becomes the lead) |
