@@ -1,7 +1,7 @@
-"""Mask-level diffuse vs. focal higher-order decomposition (Opus 5.6 P4-X1).
+"""Mask-level diffuse vs. concentrated higher-order decomposition.
 
-Implements the simplified four-label regime tree and remediation of
-``P4-B1``, ``P4-B13``–``P4-B18``:
+Implements the simplified two-active-label regime decision tree (``DMK-S8``,
+``DMK-D6``) and remediation of ``P4-B1``, ``P4-B13``–``P4-B18``:
 
 - Corrected RMS effect size ``epsilon_rms = sqrt(max(0, (G^2 - c * df) / N_phys))``
   and non-central chi-square minimum-effect test with ``n_eff = N_phys / c``
@@ -13,10 +13,11 @@ Implements the simplified four-label regime tree and remediation of
   within each order, flags ``compositional_domain`` iff ``>= 3`` rejected masks
   exist, a strict majority have debiased pre-peel ``SW_all`` share ``>= 0.50``,
   and all dominant masks share a single sign.
-- Minimal four-label tree (``P4-X1``, ``P4-B18``):
-  ``null`` -> ``uncalibrated`` -> ``below_min_effect`` -> ``compositional_domain``
-  -> residual n.s.: ``focal`` (``k <= 1``) / ``multi_motif`` (``k >= 2``)
-  -> residual sig.: ``diffuse`` (``f_peel_star_1 < 0.50``) / ``hybrid`` (else).
+- Minimal two-active-label tree (``DMK-S8``, ``DMK-D6``):
+  ``untested`` (non-finite ``p_mask_adj``) -> ``null`` -> ``uncalibrated``
+  -> ``below_min_effect`` -> ``compositional_domain``
+  -> residual sig. & ``f_peel_star_1 < 0.50``: ``diffuse``
+  -> else: ``concentrated``.
 - Pre-peel subtype classification (largest debiased share among WH axes and
   WC/ID/GU/stack/CpG templates, cut ``0.50``) for both background and contrast.
 - True post-peel residual testing on stratified CMH / E4 scans via optional

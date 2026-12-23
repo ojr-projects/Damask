@@ -35,9 +35,9 @@ Generated programmatically by `sandbox/summarize_case_studies.py`.
 - e6 null screen (100 modules): 10/200 = 0.050
 
 ### CS4: Focal/Hybrid/Diffuse triad + spike-in recovery (`PASS`)
-- CS4 genome ecoli: regime=concentrated, f1=0.196, rej=112 (expected diffuse at r=4)
-- CS4 genome hinf: regime=concentrated, f1=0.207, rej=119 (expected diffuse at r=4)
-- CS4 genome nmen: regime=concentrated, f1=0.216, rej=88 (expected diffuse at r=4)
+- CS4 genome ecoli: regime=diffuse, f1=0.196, rej=112 (expected diffuse at r=4)
+- CS4 genome hinf: regime=diffuse, f1=0.207, rej=119 (expected diffuse at r=4)
+- CS4 genome nmen: regime=diffuse, f1=0.216, rej=88 (expected diffuse at r=4)
 - CS4 MAX HT-SELEX focal contrast: regime=concentrated, f1=0.646, rej=49, top=['CACG', 'ACGT', 'CGCG', 'CGCA']
 - CS4 CDS vs intergenic: rej=16, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}
 - CS4 RegulonDB promoters vs intergenic: rej=4, regimes={'[0, 1, 2]': 'diffuse', '[0, 1, 2, 3]': 'diffuse'}

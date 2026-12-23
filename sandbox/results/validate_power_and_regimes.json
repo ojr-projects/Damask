@@ -92,8 +92,8 @@
     "X1 accuracy=0.895 (94/105), subtype=1.000 (34/34)",
     "P4-B13 G8: motif_flagged=0, gcdomain_flagged=4"
   ],
-  "elapsed_sec": 4.287284629001078,
+  "elapsed_sec": 4.265538428000582,
   "omp_num_threads": "4",
   "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
-  "timestamp_utc": "2026-12-23T11:55:15Z"
+  "timestamp_utc": "2026-12-23T11:59:29Z"
 }

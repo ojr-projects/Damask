@@ -1192,11 +1192,13 @@ def stratified_cmh_core(
                         v_emp_s[ok_se] / v_mod_s[ok_se]
                     )
 
-        # DMK-S7: apply per-cell min_expected_cell floor to mask omnibus test.
+        # DMK-S7: apply per-cell min_expected_cell floor to mask omnibus test
+        # over active (unpeeled) cells only; peeled cells have structural exp=0.
+        active_exp = exp_sum[cur_blank.ravel()] if cur_blank is not None else exp_sum
         if (
             min_expected_cell > 0.0
             and n_used > 0
-            and float(np.min(exp_sum)) < float(min_expected_cell)
+            and (active_exp.size == 0 or float(np.min(active_exp)) < float(min_expected_cell))
         ):
             p_mask = float("nan")
         # DMK-S3: fail closed (NaN + warning) instead of silently falling back to nominal.

@@ -92,6 +92,36 @@ def test_dmk_s7_sparse_r5_mask_omnibus_untested() -> None:
     assert r5.decomposition_cards is not None and r5.decomposition_cards[0].regime == "untested"
 
 
+def test_dmk_s7_post_peel_residual_ignores_structural_zero_peeled_cells() -> None:
+    """Peeled cells have structural exp=0; DMK-S7 floor must apply only to active cells."""
+    rng = np.random.default_rng(77)
+    n = 120_000
+    seq = rng.integers(0, 4, size=n, dtype=np.uint8)
+    m4 = Mask((0, 1, 2, 3))
+    # Plant a strong focal spike (ACGT) plus a diffuse cloud of 24 distinct 4-mers
+    # so peeling removes >= 1 cell while leaving a significant diffuse residual.
+    corp = io.corpus_from_sequences([seq], strand_mode="single")
+    corp = synth.plant_word(corp, m4, masks.str_to_word_code("ACGT"), log_fold_lambda=1.1, seed=78)
+    cloud_codes = rng.choice(np.delete(np.arange(256), masks.str_to_word_code("ACGT")), size=24, replace=False)
+    for j, wc in enumerate(cloud_codes):
+        corp = synth.plant_word(corp, m4, int(wc), log_fold_lambda=0.45, seed=100 + j)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res = pipeline.scan_background(
+            corp,
+            ScanConfig(max_span=4, orders=(4,), explainer="E2", strand_mode="single"),
+            masks=[m4],
+            decomposition=DecompositionConfig(min_effect_mask_delta0=0.0, peel_alpha_decomp=1e-4),
+        )
+    assert res.decomposition_cards is not None
+    card = res.decomposition_cards[0]
+    assert card.k_peeled >= 1
+    assert math.isfinite(card.p_res_cal)
+    assert card.p_res_cal <= 0.05
+    assert card.f_peel_star_1 < 0.50
+    assert card.regime == "diffuse"
+
+
 def test_dmk_s14_s15_s16_surrogate_pool_c3_warn_and_strand_inherit() -> None:
     rng = np.random.default_rng(55)
     # DMK-S14: short reads < block_bp auto-pool with warning.
