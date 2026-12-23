@@ -20,7 +20,43 @@
 | — (Design review, advisory) | 2026-12-21 | Second external review of diffuse contrast outcomes proposal v0.1 ([`DIFFUSE_OUTCOMES_REVIEW_FABLE.md`](DIFFUSE_OUTCOMES_REVIEW_FABLE.md), `fed5149`); proposal only, no library code audited | `f9e5e0a` (repo at `2aee1a1`) | Claude Fable 5.2 | 0 (advisory `DC-F1..F11`, not promoted) | 0 (advisory `DC-A1..A9`) | 0 | `INTEGRATED INTO v0.2 / PLAN v1.3` — Fable §3 order of work adopted; promotion pending O.J.R. |
 | 1 (Interim, advisory) | 2026-12-22 | Phase 3 + 4A audit with simplification focus ([`PHASE4A_OPUS56_AUDIT.md`](PHASE4A_OPUS56_AUDIT.md)) | `2eb8c64` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 23 (`P4-B1..B23`) | 9 (`P4-W1..W9`) | 0 | `REMEDIATED (Pass 7b: PASS WITH MINOR NOTES; 2 reopened by Pass 2)` — `dd1f805`–`c8316f1` |
 | 2 (Interim, advisory) | 2026-12-22 | Pass 2 re-check of `P4-*` fixes & Phase 4B readiness ([`PHASE4A_OPUS56_PASS2.md`](PHASE4A_OPUS56_PASS2.md)) | `33efb8d` | Claude Opus 5.6 (read-only) | 5 (`P4R-1..P4R-5`) | 2 (`P4R-6..P4R-7`) | 0 | `REMEDIATED (Pass 8b Neon: PASS)` — `bf384ad`–`f267baf` |
-| 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `OPEN` — **CONDITIONAL GO**: M0 may start; M1 closed until the blocking steers are re-verified on a new release candidate |
+| 3 (Feature-complete, §2.2) | 2026-12-23 | Full external audit of `v0.1.0-rc1` ([`FEATURE_COMPLETE_EXTERNAL_AUDIT.md`](FEATURE_COMPLETE_EXTERNAL_AUDIT.md)) | `0c67360` | 6× Claude Opus 5.6 (read-only) + coordinator re-tests | 17 (`DMK-S1..S10`, `DMK-D1..D7`) | 11 (`DMK-S11..S16`, `DMK-D8..D12`) | 0 | `REMEDIATED (Pass 11 & Pass 12 Neon verified, resolved in 00598e6) — v0.1.0-rc2` |
+
+---
+
+## Feature-Complete External Audit Pass 3 Remediation (`DMK-*`, `v0.1.0-rc1` → `v0.1.0-rc2`)
+
+> **Verification:** All 17 `[BLOCKING]` steers, 11 `[WORDING]` steers, and signed `C7` were remediated across `a5932eb` (Wave A), `d451354` (Wave B), `544357f` (Wave C), `5f02e55` (Wave D), `9fd9574` (post-peel `active_exp` fix + `CS4` rerun), `1a8206b` (Pass 11 fixes), and `00598e6` (Pass 12 one-line fixes), audited by fresh-context `Gemini Neon (High)` (**Pass 11** & **Pass 12** in [`../REVIEW_LOG.md`](../REVIEW_LOG.md)), and passed `pytest -q tests` (`419 passed, 31 warnings` at `OMP_NUM_THREADS=4` and `OMP_NUM_THREADS=1`). Handoff summary: [`HANDOFF_RC2_REVERIFICATION.md`](HANDOFF_RC2_REVERIFICATION.md).
+
+| ID | Severity | Resolution Commit(s) | Status & Verified Evidence |
+|---|---|---|---|
+| `DMK-S1` | `[BLOCKING]` | `a5932eb`, `1a8206b` | `FIXED` (unpeeled stats exported; model-covariance 2-vs-2 tie-line detection + JK group test; collinear alias finite estimates + shared `p`; 100-rep default `scan_background()`: `TAG` `0/100` wrong-only / `0/100` grp, `TAG+TCG_mod` `0/100` / `100/100`, `TAG+TCG_str` `0/100` / `100/100`, `CACG+CATG` `0/100` / `100/100`; `NULL_peel1e-2` `alias_group=0/200`, `any_rej=7/200 = 3.5%`; *E. coli* `CCAG` `unpeeled_z=+48.80`, `p=5.14e-24`) |
+| `DMK-S2` | `[BLOCKING]` | `a5932eb` | `FIXED` (permutation `mask_p_adj` exported in `ContrastScanResult.mask_results`; contrast `bh_q`, `top_phys_z`, `top_phys_p_adj` removed) |
+| `DMK-S3` | `[BLOCKING]` | `d451354`, `1a8206b`, `00598e6` | `FIXED` (`_resolve_block_and_gc_sizes` auto-scale; `n_blk < 4` fails closed `NaN`/`insufficient_blocks`/warning on CMH & non-CMH incl. `<4 kb` `n_blocks=1`; 45 kb 7–12 bp tandem `3/60 = 5.0%`, 75 kb `ACGT` `40/40`) |
+| `DMK-S4` | `[BLOCKING]` | `d451354` | `FIXED` (`E1` raises `ValueError` in `scan_background()` & calibrated CLI; warns in `run_background_scan()`; removed `E1` sparse advice) |
+| `DMK-S5` | `[BLOCKING]` | `d451354`, `1a8206b` | `FIXED` (`gc_window_bp=1_000` across `calibration.py` + `pipeline.py`; `r=2` contrasts/trends descriptive by default, `--allow-r2` on `contrast` & `trend`; `auto_gc_strata=True` in `C5`; `generate_within_seq_base_shuffle_surrogate` run across `CS1`–`CS5`; `r=3` GC islands `1/40 = 2.5%`) |
+| `DMK-S6` | `[BLOCKING]` | `d451354` | `FIXED` (`_within_sequence_rademacher_core` flips raw uncentered sequence scores; `C7` `3×3 kb` `5/100`, `1×20 kb+30×400 nt` `3/100`; Pass 11 check: `7/100`, `5/100`, `C6` `2/100`) |
+| `DMK-S7` | `[BLOCKING]` | `d451354`, `9fd9574`, `1a8206b` | `FIXED` (per-cell `min_expected_cell` floor on mask omnibus over active/unpeeled cells only in CMH & non-CMH post-peel callback; sparse-excluded masks guarded out of `mask_max_null` in `C1`/`C5`/`C6`/`C7`; `r=5` GC=0.20 `0/20` non-`"untested"`) |
+| `DMK-S8` | `[BLOCKING]` | `a5932eb` | `FIXED` (`"untested"` added to `RegimeLabel`; non-finite `p_mask_adj` -> `("untested", "none")`; excluded from `n_rejected`) |
+| `DMK-S9` | `[BLOCKING]` | `d451354`, `544357f` | `FIXED` (`dedup_mode="auto"` exact dedup `<=25 bp`, `>50%` drop `ValueError` guard; `B3` MAX `lsgkm` `AUC=0.922, dropped=0`) |
+| `DMK-S10` | `[BLOCKING]` | `544357f` | `FIXED` (`ZeroCycle_TAGCGA20NCG_0_0_ERR195858.fastq.gz` explicit matcher + `CTCF` assertion in `validate_real_data.py` & `run_cs04_triad_and_spikein.py`) |
+| `DMK-S11`–`S12` | `[WORDING]` | `5f02e55` | `FIXED` (documented small skewed-corpus ~7% FP & `E3` per-stratum `0.5` pseudocount bias in `README.md:85`) |
+| `DMK-S13` | `[WORDING]` | `d451354`, `5f02e55` | `FIXED` (`cluster_ids` param in `lsgkm_two_sample_test`; `>=~5%` divergence caveat documented) |
+| `DMK-S14` | `[WORDING]` | `d451354` | `FIXED` (`generate_local_block_markov_surrogate` auto-pools short reads with warning; `0/60` false `r=2` hits) |
+| `DMK-S15` | `[WORDING]` | `d451354` | `FIXED` (`permutation_max_t_c1` warns on `K>=3` when `n_pairs/(n_perm+1) > alpha`) |
+| `DMK-S16` | `[WORDING]` | `d451354`, `1a8206b`, `00598e6` | `FIXED` (`ScanConfig.strand_mode=None` inherit; deprecated `max_peel`; `n_ipf_nonconverged` + warning across CMH, non-CMH bg, `explore()`, and contrasts; Holm `p_min_effect` persisted onto cards; CLI `--orders 2,3,4,5`, `--max-span 12`, `damask trend --allow-r2`) |
+| `DMK-D1` | `[BLOCKING]` | `544357f` | `FIXED` (`B4` bidirectional `STREME`: `fg>bg sig=0`, `bg>fg CCATBNYB E=2.70e-35`) |
+| `DMK-D2` | `[BLOCKING]` | `544357f` | `FIXED` (`B2a` GC-norm `findMotifs.pl` `0/12`, `n_fast=100` + Wilson 95% CIs; `B2a-matched` `9/100` confirmed binomial noise by Pass 11 400-rep check: `21/400 = 0.0525`, two-sided `p = 0.8180`) |
+| `DMK-D3` | `[BLOCKING]` | `544357f` | `FIXED` (`CS1` `uATG` `98.4%` low vs `25.4%` high; `uATG`-filtered `r=4` `0` rej, `d=4,5` `0/2`; RNA base-pairing claim retracted) |
+| `DMK-D4` | `[BLOCKING]` | `544357f` | `FIXED` (`CS5` column-permuted PWM control: `5'SS` obs `r3 G2=137.5` vs colperm `132.7`, `5` rej; `3'SS` `161.1` vs `61.0`, `0` rej; unpermuted `5'SS` claim retracted) |
+| `DMK-D5` | `[BLOCKING]` | `544357f` | `FIXED` (default-scan `CTAG`/`CAAG` advantage claim withdrawn; honest post-`DMK-S1` output reported) |
+| `DMK-D6` | `[BLOCKING]` | `a5932eb`, `9fd9574`, `1a8206b`, `00598e6` | `FIXED` (active labels simplified to `concentrated`/`diffuse`; quantitative metrics first; stale `four-label` comments scrubbed; `CS4` `ecoli`/`hinf`/`nmen` `diffuse` `f1=0.196–0.216`, `MAX` `concentrated` `f1=0.646`) |
+| `DMK-D7` | `[BLOCKING]` | `5f02e55` | `FIXED` (`LITERATURE_INDEX.md`: `O1`/`O2`/`O4`/`O5` narrowed, `O3`/`O6` dropped, `O7` merged into `O5`) |
+| `DMK-D8`–`D9` | `[WORDING]` | `5f02e55`, `1a8206b` | `FIXED` (`README.md`: exact `E3` order `min(r-1, span-2)`, dispersed repeats/duplicates warning; label typo fixed) |
+| `DMK-D10` | `[WORDING]` | `544357f`, `1a8206b` | `FIXED` (USS/DUS raw count ratios clarified; exploratory runs `"COMPLETED"`; strict RFC-8259 JSON across all 9 `sandbox/results/*.json`) |
+| `DMK-D11` | `[WORDING]` | `544357f` | `FIXED` (`CS2` `75.6%` reads in multi-seq clusters; one-per-family `n=3289`, `79` rej) |
+| `DMK-D12` | `[WORDING]` | `5f02e55`, `1a8206b` | `FIXED` (refs `[10]`, `[30]`, `[40]`, `[42]`, `[43]` fixed; `HANDOFF_FEATURE_COMPLETE_AUDIT.md` `15.3 s` typo fixed; `IMPLEMENTATION_PLAN.md:307` updated to `scratch/literature/notes.md`; `DMK-D12` tags fixed) |
+| Signed `C7` | Enhancement | `d451354` | `FIXED` (`bin_scores=[+1.0, -1.0]`, signed `word_obs_t`: `+t` fwd enriched, `-t` rev-comp enriched; two-sided p-value on `|t|`) |
 
 ---
 
