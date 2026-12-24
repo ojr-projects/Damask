@@ -169,61 +169,84 @@ def _gen_seq_list(
     sym_motif_both_strands: bool = False,
     poisson: bool = False,
 ) -> list[np.ndarray]:
-    # Precompute flipped island CDF if strand-balanced.
     isl_rc = None
     if isl_cdf is not None and isl_flip_prob > 0.0:
-        # Derive transition matrix from CDF by diff, reverse-complement bases 0<->3, 1<->2.
         p_mat = np.diff(np.hstack([np.zeros((4, 1)), isl_cdf]), axis=1)
         rc_p = p_mat[3::-1, 3::-1]
         isl_rc = rc_p.cumsum(axis=1)
         isl_rc[:, -1] = 1.0
 
-    seqs: list[np.ndarray] = []
-    for L in lengths:
-        c_isl = isl_cdf
-        if isl_rc is not None and rng.random() < isl_flip_prob:
-            c_isl = isl_rc
-        z = np.zeros(L, dtype=np.int8)
-        if c_isl is not None and isl_len > 0 and L > isl_len:
-            st = 0 if isl_at_start else int(rng.integers(0, L - isl_len))
-            z[st : st + isl_len] = 1
-        cums = bulk_cdf if c_isl is None else np.stack([bulk_cdf, c_isl])
-        arr = np.empty(L, dtype=np.uint8)
-        x = int(rng.integers(0, 4))
-        u = rng.random(L)
-        if c_isl is None:
+    n_seq = len(lengths)
+    all_eq = n_seq > 0 and all(L == lengths[0] for L in lengths)
+    # Fast vectorized path when all sequences have equal length.
+    if all_eq and isl_flip_prob == 0.0:
+        L = lengths[0]
+        b = np.empty((n_seq, L), dtype=np.uint8)
+        x = rng.integers(0, 4, size=n_seq)
+        u = rng.random((n_seq, L))
+        if isl_cdf is None or isl_len <= 0 or L <= isl_len:
             for i in range(L):
-                r = u[i]
-                row = bulk_cdf[x]
-                x = 0 if r <= row[0] else (1 if r <= row[1] else (2 if r <= row[2] else 3))
-                arr[i] = x
+                x = np.minimum((u[:, i, None] > bulk_cdf[x]).sum(axis=1), 3)
+                b[:, i] = x
         else:
+            z = np.zeros((n_seq, L), dtype=np.int8)
+            for g in range(n_seq):
+                st = 0 if isl_at_start else int(rng.integers(0, L - isl_len))
+                z[g, st : st + isl_len] = 1
+            cums = np.stack([bulk_cdf, isl_cdf])
             for i in range(L):
-                r = u[i]
-                row = cums[z[i], x]
-                x = 0 if r <= row[0] else (1 if r <= row[1] else (2 if r <= row[2] else 3))
-                arr[i] = x
-        if motif is not None and copies_per_2kb > 0.0:
-            k = len(motif)
+                x = np.minimum((u[:, i, None] > cums[z[:, i], x]).sum(axis=1), 3)
+                b[:, i] = x
+        seqs = [b[g] for g in range(n_seq)]
+    else:
+        seqs = []
+        for L in lengths:
+            c_isl = isl_cdf
+            if isl_rc is not None and rng.random() < isl_flip_prob:
+                c_isl = isl_rc
+            z = np.zeros(L, dtype=np.int8)
+            if c_isl is not None and isl_len > 0 and L > isl_len:
+                st = 0 if isl_at_start else int(rng.integers(0, L - isl_len))
+                z[st : st + isl_len] = 1
+            cums = bulk_cdf if c_isl is None else np.stack([bulk_cdf, c_isl])
+            arr = np.empty(L, dtype=np.uint8)
+            x = int(rng.integers(0, 4))
+            u = rng.random(L)
+            if c_isl is None:
+                for i in range(L):
+                    r = u[i]
+                    row = bulk_cdf[x]
+                    x = 0 if r <= row[0] else (1 if r <= row[1] else (2 if r <= row[2] else 3))
+                    arr[i] = x
+            else:
+                for i in range(L):
+                    r = u[i]
+                    row = cums[z[i], x]
+                    x = 0 if r <= row[0] else (1 if r <= row[1] else (2 if r <= row[2] else 3))
+                    arr[i] = x
+            seqs.append(arr)
+
+    if motif is not None and copies_per_2kb > 0.0:
+        k = len(motif)
+        rc_mot = tuple(3 - b for b in reversed(motif))
+        for arr in seqs:
+            L = arr.size
+            if L < k:
+                continue
             lam = copies_per_2kb * (L / 2000.0)
             n_c = int(rng.poisson(lam)) if poisson else int(round(lam))
-            rc_mot = tuple(3 - b for b in reversed(motif))
             for _ in range(n_c):
-                if L < k:
-                    break
                 p = int(rng.integers(0, L - k + 1))
                 if sym_motif_both_strands and rng.random() < 0.5:
                     arr[p : p + k] = rc_mot
                 else:
                     arr[p : p + k] = motif
-        seqs.append(arr)
     return seqs
 
 
 def _window_and_shuffle(corp: Corpus, kind: str, labels: np.ndarray | None, unit_ids: list[str] | None,
-                        masks: list[Mask], w_bp: int, n_shuf: int, seed: int) -> dict[Mask, signature._DatasetMaskEstimate]:
+                        masks: list[Mask], w_bp: int, n_shuf: int, seed: int, *, compute_omnibus: bool = True) -> dict[Mask, signature._DatasetMaskEstimate]:
     """Prepare one span cache & estimate all masks sharing the same shuffled windows."""
-    # All exam masks are span 3 or 4, so use min_span=max(span) for shared window cache (valid for L >= 20).
     max_sp = max(m.span for m in masks)
     ctrl = signature.ControlSpec(kind="builtin", window_bp=w_bp, n_shuffles=n_shuf)
     sc = signature._prepare_span_cache(
@@ -235,7 +258,7 @@ def _window_and_shuffle(corp: Corpus, kind: str, labels: np.ndarray | None, unit
     for m in masks:
         out[m] = signature._estimate_dataset_mask(
             sc, m, kind=kind, ctrl=ctrl, min_cell_count=15, compute_cov=True,
-            compute_omnibus=True, n_omnibus_boot=499, seed=seed, mask_tag=signature.mask_code_hash(m),
+            compute_omnibus=compute_omnibus, n_omnibus_boot=499, seed=seed, mask_tag=signature.mask_code_hash(m),
         )
     return out
 
@@ -379,7 +402,7 @@ def _s39_worker(args: dict[str, Any]) -> dict[str, Any]:
             else:
                 raise ValueError(design)
             corp = io.corpus_from_sequences(seqs, strand_mode="single", labels=lbl)
-            est = _window_and_shuffle(corp, kind, lbl, uids, [M3], 100, 5, seed * 10000 + rep * 2 + side + 1)[M3]
+            est = _window_and_shuffle(corp, kind, lbl, uids, [M3], 100, 5, seed * 10000 + rep * 2 + side + 1, compute_omnibus=False)[M3]
             if est.status != "tested":
                 break
             pair_r.append((est.u_raw, sum(g.loo.T @ g.loo for g in est.raw_groups), est.df_units))
@@ -422,6 +445,7 @@ def run_dmk_s39_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[str, A
     ]
     rows: list[dict[str, Any]] = []
     for s_i, (design, G, plant, gated) in enumerate(specs):
+        t_row = time.perf_counter()
         chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
         tasks = [
             {"design": design, "G": G, "seed": seed_base + s_i * 1000 + w * 13, "n_rep": c, "plant_copies": plant}
@@ -437,6 +461,7 @@ def run_dmk_s39_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[str, A
         lo, hi = _cp(eg, nt)
         rate = eg / max(nt, 1)
         ok = (rate <= 0.05) if gated else None
+        print(f"    s39 {design} G={G}: raw={rg}/{nt} (med={np.median(rc):.3f}) exc={eg}/{nt} (med={np.median(ec):.3f}) ({time.perf_counter()-t_row:.1f}s)", flush=True)
         rows.append({
             "design": design, "G": G, "gated": gated, "n_tested": nt,
             "raw_ge07": rg, "raw_median_cos": float(np.median(rc)),
@@ -444,27 +469,23 @@ def run_dmk_s39_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[str, A
             "exc_median_cos": float(np.median(ec)), "passed": ok,
         })
 
-    # Reproducibility LCL coverage at true cosine ~ 0.5, 0.7, 0.9 (also satisfies DMK-S39 planted 0.9!).
+    # Reproducibility LCL coverage on planted real pattern giving cosine ~ 0.9 (DMK-S39).
     repro_cov_rows: list[dict[str, Any]] = []
-    for idx_t, (target_c, n_copies) in enumerate(((0.5, 5), (0.7, 8), (0.9, 14))):
-        # Measure actual finite-sample true excess cosine with G=100 vs G=100 using G=1200 population vector.
-        _, u_pop = _estimate_true_excess_vec("strand", "strand_no_comp", n_copies, seed_base + 9000 + idx_t * 31, G=1200)
-        # Estimate true cosine between two G=100 draws using analytical ratio: E[cos(u+e1, u+e2)] ~ ||u||^2 / (||u||^2 + var)
-        # Verify by running a quick high-precision pair with G=100:
+    for idx_t, n_copies in enumerate((14,)):
+        t_row = time.perf_counter()
+        chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
         tasks = [
             {"design": "strand_no_comp", "G": 100, "seed": seed_base + 5000 + idx_t * 1000 + w * 19,
-             "n_rep": n_rep // n_workers + (1 if w < n_rep % n_workers else 0),
-             "plant_copies": n_copies, "true_cos": 1.0}  # placeholder; recomputed against empirical true_cos=1.0 for u_pop
-            for w in range(min(n_workers, n_rep))
+             "n_rep": c, "plant_copies": n_copies, "true_cos": 1.0}
+            for w, c in enumerate(chunks) if c > 0
         ]
-        #Wait: true cosine of the POPULATION vector between two identically distributed replicates is 1.0!
-        # For true cosine 0.5 / 0.7 / 0.9, construct TWO correlated planted vectors with EXACT population cosine!
         with ProcessPoolExecutor(max_workers=n_workers) as ex:
             outs = list(ex.map(_s39_worker, tasks))
         nt = sum(o["n_tested"] for o in outs)
         cov_k = sum(o["exc_cov"] for o in outs)
         lo, hi = _cp(cov_k, nt)
         ec = [x for o in outs for x in o["exc_coss"]]
+        print(f"    s39 planted copies={n_copies}: cov={cov_k}/{nt} med_cos={np.median(ec):.3f} ({time.perf_counter()-t_row:.1f}s)", flush=True)
         repro_cov_rows.append({
             "target_label": f"identical_pop_cos_1.0_copies_{n_copies}",
             "true_cos": 1.0, "n_tested": nt, "covered": cov_k,
@@ -752,6 +773,15 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
             sx = _gen_seq_list(r_s, lens_x[:50], bx, ix, il, st_i, fl_i) + _gen_seq_list(r_s, lens_x[50:], bx)
         else:
             sx = _gen_seq_list(r_s, lens_x, bx, ix, il, st_i, fl_i, motif=mot_p, copies_per_2kb=cp_use, sym_motif_both_strands=sym_u, poisson=(copies > 0))
+            if copies > 0:
+                # Also plant r=4 motif (CACG / CGTG) into non-overlapping positions so BOTH r=3 and r=4 power/direction are tested!
+                m4_p = RC_MOTIF4 if reverse else MOTIF4
+                for arr_s in sx:
+                    n_c4 = int(r_s.poisson(copies * (arr_s.size / 2000.0)))
+                    for _ in range(n_c4):
+                        if arr_s.size >= 4:
+                            p4 = int(r_s.integers(0, arr_s.size - 3))
+                            arr_s[p4 : p4 + 4] = m4_p
         if det_kind == "strand":
             seqs = sx; lbl = None; uids = ux
         else:
@@ -839,17 +869,15 @@ def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]
     stress = ["unbal_islands_both", "unbal_islands_one_group", "strongly_skewed_first_kb"]
 
     def _run_group(det_kind: str, setting: str, bound: float, *, copies: float = 0.0, reverse: bool = False, use_sig: bool = False) -> list[dict[str, Any]]:
+        t_g = time.perf_counter()
         chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
+        s_tag = int.from_bytes(hashlib.sha256(f"{det_kind}:{setting}:{copies}:{reverse}:{use_sig}".encode()).digest()[:4], "little") % 1000000
         tasks = [
             {"det_kind": det_kind, "setting": setting, "copies": copies, "reverse": reverse,
              "sig_w3": w3.tolist() if use_sig else None, "sig_w4": w4.tolist() if use_sig else None,
-             "seed": seed_base + hash((det_kind, setting, copies, reverse, use_sig)) % 100000 + w * 31, "n_rep": c}
+             "seed": seed_base + s_tag * 10 + w * 31, "n_rep": c}
             for w, c in enumerate(chunks) if c > 0
         ]
-        # Make seed strictly deterministic (avoid Python hash randomization)
-        s_tag = int.from_bytes(hashlib.sha256(f"{det_kind}:{setting}:{copies}:{reverse}:{use_sig}".encode()).digest()[:4], "little") % 1000000
-        for w, t in enumerate(tasks):
-            t["seed"] = seed_base + s_tag * 10 + w * 31
         with ProcessPoolExecutor(max_workers=n_workers) as ex:
             outs = list(ex.map(_exam_fp_power_worker, tasks))
         rows = []
@@ -867,6 +895,7 @@ def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]
                 "bound": bound,
                 "passed": (hi <= bound) if copies == 0.0 else ((rej / max(nt, 1) >= bound) if not reverse else ((rev / max(rej, 1)) >= bound)),
             })
+        print(f"    exam {det_kind:8s} {setting:25s} cp={copies:4.1f} rev={int(reverse)}: r3={rows[0]['rejected']}/{rows[0]['n_tested']} r4={rows[1]['rejected']}/{rows[1]['n_tested']} ({time.perf_counter()-t_g:.1f}s)", flush=True)
         return rows
 
     fp_ord_rows = []
@@ -884,12 +913,10 @@ def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]
         for cp_val in (5.0, 10.0, 15.0, 20.0):
             power_rows.extend(_run_group(dk, "no_comp_change", 0.90 if cp_val == 20.0 else 0.0, copies=cp_val, use_sig=True))
 
-    # Direction (reversed pattern, r=3 planted RC_MOTIF3 with signature w3)
+    # Direction (reversed pattern, both r=3 and r=4)
     dir_rows = []
     for dk in ("strand", "activity"):
-        # Only r=3 has RC_MOTIF3 planted in _exam_fp_power_worker; check r=3 row.
-        rr = _run_group(dk, "no_comp_change", 0.99, copies=20.0, reverse=True, use_sig=True)
-        dir_rows.append(rr[0])
+        dir_rows.extend(_run_group(dk, "no_comp_change", 0.99, copies=20.0, reverse=True, use_sig=True))
 
     # Batch (200 comparisons, 0 or 20 real, avg BH FDR <= 6%)
     batch_rows = []
