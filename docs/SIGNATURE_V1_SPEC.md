@@ -57,7 +57,7 @@ The user supplies control sequences, and Damask reports target minus control. Th
 | Needs | Sequences with a known direction | The same, for both groups |
 | Cannot see | Patterns equal on both strands | The same |
 
-**Calibrated scope:** 3 and 4 letters; at least 30 units per group, effective number at least 20, largest unit at most 20%; every word count at or above 15; family labels supplied. Results inside it are labelled `calibrated`. Outside it, or with a custom control, the detector still runs and says `outside calibrated scope`, with the reason. Counts that are too sparse give `untested`.
+**Calibrated scope:** 3 and 4 letters, contiguous or with **symmetric** gaps (spacing that reads the same in both directions, such as positions 0,2,4 or 0,1,5,6). Strand mode cannot use asymmetric gaps such as 0,1,3, because the reverse complement falls on a different pattern; these return `untested`; at least 30 units per group, effective number at least 20, largest unit at most 20%; every word count at or above 15; family labels supplied. Results inside it are labelled `calibrated`. Outside it, or with a custom control, the detector still runs and says `outside calibrated scope`, with the reason. Counts that are too sparse give `untested`.
 
 **Why the activity detector uses strand differences.** False results of 400, 100 genes per group, built-in control, no real pattern (about 20 expected):
 
@@ -122,7 +122,13 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 3. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
 4. The open interface, with one worked example of a user-supplied control.
 
-**Novelty.** The test is practical: *could someone get the same result easily with another tool?* A survey is under way. The calculation itself is short, so the claim is likely to rest on what surrounds it: gene-level uncertainty, control subtraction, frozen comparable signatures, and detectors with known error rates. No novelty claim is made until the survey is in.
+**Novelty** (survey, 24 December 2026; no paper read in full). *Could someone get the same result easily with another tool?* **Partly, yes.** A short script of about 56 lines reproduced the core calculation, and an existing package gives the lower-order-removed vector. What the survey did not find is the whole workflow in one place: a frozen signature tested on new data with whole-gene uncertainty, composition control and decoy ranking. Not finding it does not prove it is absent.
+
+- **We may say**, after the exam and after reading the closest papers: "to our knowledge, the first packaged and calibrated workflow for testing whether a frozen, lower-order-removed word signature recurs in independent sequence sets".
+- **We must not say** that the estimator is new, that we are first to remove lower orders, or that others could not do this.
+- **The paper compares against** the short script, MutationMotif (the closest published software) and a Markov-corrected profile method. It shows what each reports on the same awkward data, and on the main study.
+
+The case for the tool is that easy versions give wrong answers. In the survey's simulation of repeats within genes, treating words as independent gave 38% false results, and MutationMotif's model 100%, against 4% with whole-gene uncertainty.
 
 ## 8. Order of work
 

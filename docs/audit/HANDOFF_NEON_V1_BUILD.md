@@ -41,6 +41,8 @@ Correct error bars do not help: the composition pattern really is reproducible. 
 5. **Batch table:** many signatures against many datasets in one call, with false discovery rates for exploring and Holm for confirming.
 6. **Documentation:** the statement on pooled composition at the top, then one worked example each for the core, both detectors and a user-supplied control. Synthetic examples only.
 
+7. **Pattern scope.** Strand mode supports contiguous patterns and symmetric gaps only (spec §3). Asymmetric gaps return `untested` with a plain reason. Include symmetric gapped patterns in every exam setting.
+
 Reuse what exists. Add no statistic that the spec does not name.
 
 ## 3. Acceptance before the exam
