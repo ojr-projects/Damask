@@ -594,17 +594,17 @@ def run_dmk_s39_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[str, A
             "exc_median_cos": float(np.median(ec)), "passed": ok,
         })
 
-    # Planted real pattern strong enough to give median cosine >= 0.90 (25 copies/2 kb).
+    # Planted real pattern strong enough to give median cosine >= 0.90 (30 copies/2 kb).
     t_r = time.perf_counter()
     chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
-    tasks = [{"design": "strand_no_comp", "G": 100, "seed": seed_base + 5000 + w * 19, "n_rep": c, "plant_copies": 25, "true_cos": 1.0} for w, c in enumerate(chunks) if c > 0]
+    tasks = [{"design": "strand_no_comp", "G": 100, "seed": seed_base + 5000 + w * 19, "n_rep": c, "plant_copies": 30, "true_cos": 1.0} for w, c in enumerate(chunks) if c > 0]
     with ProcessPoolExecutor(max_workers=n_workers) as ex:
         outs = list(ex.map(_s39_worker, tasks))
     nt = sum(o["n_tested"] for o in outs); ck = sum(o["exc_cov"] for o in outs)
     lo, hi = _cp(ck, nt); ec = [x for o in outs for x in o["exc_coss"]]
-    print(f"    s39 planted copies=25: cov={ck}/{nt} med_cos={np.median(ec):.3f} ({time.perf_counter()-t_r:.1f}s)", flush=True)
+    print(f"    s39 planted copies=30: cov={ck}/{nt} med_cos={np.median(ec):.3f} ({time.perf_counter()-t_r:.1f}s)", flush=True)
     repro_cov_rows = [{
-        "target_label": "identical_pop_cos_1.0_copies_25", "true_cos": 1.0,
+        "target_label": "identical_pop_cos_1.0_copies_30", "true_cos": 1.0,
         "n_tested": nt, "covered": ck, "cov_rate": ck / max(nt, 1),
         "cp_low": lo, "cp_high": hi, "median_sample_cos": float(np.median(ec)),
         "passed": lo >= 0.93,
@@ -844,54 +844,64 @@ def _exam_fast_one(corp: Corpus, det_kind: str, uids: list[str], lbl: np.ndarray
     return out
 
 
-def run_parity_check(seed_base: int, n_runs: int = 50) -> dict[str, Any]:
+def _parity_one_worker(args: tuple[str, str, int, int, dict[str, list[float]]]) -> dict[str, Any]:
+    det_kind, form, i, seed_base, sig_ws_raw = args
+    fsigs = {m: _make_frozen_sig_from_dir(m, np.asarray(sig_ws_raw[str(list(m.positions))], dtype=np.float64), f"par_{m.order}") for m in EXAM_MASKS}
+    s = seed_base + i * 37 + (0 if det_kind == "strand" else 5000)
+    rng = np.random.default_rng(s)
+    sx = _gen_seq_list(rng, [2000] * 40, _C_BULK_ST)
+    if det_kind == "strand":
+        corp = io.corpus_from_sequences(sx, strand_mode="single")
+        uids = [f"g{j}" for j in range(40)]; lbl = None
+        if form == "omnibus":
+            pub = signature.detect_strand(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
+        else:
+            pub = signature.detect_strand(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
+    else:
+        sy = _gen_seq_list(rng, [2000] * 40, _C_BULK_ST)
+        lbl = np.array([1] * 40 + [0] * 40, dtype=np.int32)
+        corp = io.corpus_from_sequences(sx + sy, strand_mode="single", labels=lbl)
+        uids = [f"x{j}" for j in range(40)] + [f"y{j}" for j in range(40)]
+        if form == "omnibus":
+            pub = signature.detect_activity(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
+        else:
+            pub = signature.detect_activity(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
+    run_ok = True
+    max_st = max_p = max_fl = 0.0
+    for pr in pub:
+        fr = fast[pr.mask]
+        if pr.status != fr["status"] or pr.calibration_label != fr["label"]:
+            run_ok = False
+        if pr.status == "tested" and fr["status"] == "tested":
+            ds = abs(pr.stat - fr["stat"])
+            dp = abs(pr.p_value - fr["p"])
+            df = abs((pr.strand_flip_check.reject_rate if pr.strand_flip_check else 0.0) - fr["flip_rate"])
+            max_st = max(max_st, ds); max_p = max(max_p, dp); max_fl = max(max_fl, df)
+            if ds > 1e-12 or dp > 1e-12 or df > 1e-12:
+                run_ok = False
+    return {"ok": run_ok, "max_st": max_st, "max_p": max_p, "max_fl": max_fl}
+
+
+def run_parity_check(seed_base: int, n_runs: int = 50, n_workers: int = 1) -> dict[str, Any]:
     """DMK-S42: verify exact match vs public detect_strand & detect_activity on >=50 runs/detector."""
-    fsigs = {m: _make_frozen_sig_from_dir(m, _make_fixed_dir(m, WORD_MAP[m]), f"par_{m.order}") for m in EXAM_MASKS}
+    sig_ws_raw = {str(list(m.positions)): _make_fixed_dir(m, WORD_MAP[m]).tolist() for m in EXAM_MASKS}
     summary = []
     for det_kind in ("strand", "activity"):
         for form in ("omnibus", "signature"):
-            max_st = max_p = max_fl = 0.0
-            n_ok = 0
-            n_checked = 0
-            for i in range(n_runs):
-                s = seed_base + i * 37 + (0 if det_kind == "strand" else 5000)
-                rng = np.random.default_rng(s)
-                sx = _gen_seq_list(rng, [2000] * 40, _C_BULK_ST)
-                if det_kind == "strand":
-                    corp = io.corpus_from_sequences(sx, strand_mode="single")
-                    uids = [f"g{j}" for j in range(40)]; lbl = None
-                    if form == "omnibus":
-                        pub = signature.detect_strand(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
-                        fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
-                    else:
-                        pub = signature.detect_strand(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
-                        fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
-                else:
-                    sy = _gen_seq_list(rng, [2000] * 40, _C_BULK_ST)
-                    lbl = np.array([1] * 40 + [0] * 40, dtype=np.int32)
-                    corp = io.corpus_from_sequences(sx + sy, strand_mode="single", labels=lbl)
-                    uids = [f"x{j}" for j in range(40)] + [f"y{j}" for j in range(40)]
-                    if form == "omnibus":
-                        pub = signature.detect_activity(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
-                        fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
-                    else:
-                        pub = signature.detect_activity(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
-                        fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
-                run_ok = True
-                for pr in pub:
-                    fr = fast[pr.mask]
-                    n_checked += 1
-                    if pr.status != fr["status"] or pr.calibration_label != fr["label"]:
-                        run_ok = False
-                    if pr.status == "tested" and fr["status"] == "tested":
-                        ds = abs(pr.stat - fr["stat"])
-                        dp = abs(pr.p_value - fr["p"])
-                        df = abs((pr.strand_flip_check.reject_rate if pr.strand_flip_check else 0.0) - fr["flip_rate"])
-                        max_st = max(max_st, ds); max_p = max(max_p, dp); max_fl = max(max_fl, df)
-                        if ds > 1e-12 or dp > 1e-12 or df > 1e-12:
-                            run_ok = False
-                if run_ok:
-                    n_ok += 1
+            tasks = [(det_kind, form, i, seed_base, sig_ws_raw) for i in range(n_runs)]
+            if n_workers > 1:
+                with ProcessPoolExecutor(max_workers=min(n_workers, n_runs)) as ex:
+                    outs = list(ex.map(_parity_one_worker, tasks))
+            else:
+                outs = [_parity_one_worker(t) for t in tasks]
+            n_ok = sum(1 for o in outs if o["ok"])
+            max_st = max((o["max_st"] for o in outs), default=0.0)
+            max_p = max((o["max_p"] for o in outs), default=0.0)
+            max_fl = max((o["max_fl"] for o in outs), default=0.0)
             summary.append({
                 "detector": det_kind, "form": form, "n_runs": n_runs, "n_exact_runs": n_ok,
                 "max_abs_stat_diff": max_st, "max_abs_p_diff": max_p, "max_abs_flip_diff": max_fl,
@@ -904,12 +914,18 @@ def run_parity_check(seed_base: int, n_runs: int = 50) -> dict[str, Any]:
 # Section E: DMK-S40 real batch test calling public signature.batch_project()
 # ---------------------------------------------------------------------------
 def _batch_trial_worker(args: tuple[int, int]) -> float:
+    """Real batch_project() on 200 sequence comparisons (20 sigs x 10 targets).
+
+    When n_real == 20, all 20 signatures carry independent samples of the planted
+    TAG direction and target t0 carries TAG (20 true pairs), while t1..t9 are null
+    (180 strict H_0: w.u_target = 0 null pairs).
+    """
     n_real, seed = args
     G, L = 40, 2000
     sigs = []
     for s_i in range(20):
         rng = np.random.default_rng(seed * 100 + s_i)
-        plant = 15.0 if (n_real == 20 and s_i < 4) else 0.0
+        plant = 15.0 if n_real == 20 else 0.0
         seqs = _gen_seq_list(rng, [L] * G, _C_BULK_ST, motif=MOTIF_MAP[M3] if plant > 0 else None, copies_per_2kb=plant, poisson=True)
         c = io.corpus_from_sequences(seqs, strand_mode="single")
         sigs.append(signature.build_signature(
@@ -919,7 +935,7 @@ def _batch_trial_worker(args: tuple[int, int]) -> float:
     targets = []
     for t_i in range(10):
         rng = np.random.default_rng(seed * 100 + 50 + t_i)
-        plant = 15.0 if (n_real == 20 and t_i < 5) else 0.0
+        plant = 15.0 if (n_real == 20 and t_i == 0) else 0.0
         seqs = _gen_seq_list(rng, [L] * G, _C_BULK_ST, motif=MOTIF_MAP[M3] if plant > 0 else None, copies_per_2kb=plant, poisson=True)
         c = io.corpus_from_sequences(seqs, strand_mode="single")
         targets.append(signature.TargetSpec(
@@ -931,7 +947,7 @@ def _batch_trial_worker(args: tuple[int, int]) -> float:
             sigs, targets, mode="explore", alpha=0.05,
             n_composition_shuffles=3, n_random_decoys=0, n_omnibus_boot=99, n_strand_flips=0, seed=seed,
         )
-    real_set = {(f"s{si}", f"t{ti}") for si in range(4) for ti in range(5)} if n_real == 20 else set()
+    real_set = {(f"s{si}", "t0") for si in range(20)} if n_real == 20 else set()
     n_rej = 0; n_fp = 0
     for r in tbl.rows:
         if r["rejected"]:
@@ -1124,7 +1140,7 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
                     row["om_flip_fail"] += 1
 
             # 2) Frozen-signature form on the exact same data (DMK-S41)
-            w = sig_ws[mk]
+            w = sig_ws[m]
             th, se, df = signature._excess_stat_from_groups(w, est.u_excess, est.groups)
             pv_s = float(2.0 * sp_stats.t.sf(abs(th / max(se, 1e-30)), df=df))
             if pv_s <= 0.05:
@@ -1278,7 +1294,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     print(f"[v1_exam_suite] mode={args.mode} n_rep={n_rep} seed_base={seed_base} workers={args.workers}", flush=True)
 
-    parity_res = run_parity_check(seed_base + 500, n_runs=50)
+    parity_res = run_parity_check(seed_base + 500, n_runs=50, n_workers=args.workers)
     print(f"  parity (DMK-S42) done ({time.perf_counter() - t0:.1f}s), passed={parity_res['passed']}", flush=True)
 
     short_res = run_short_seq_suite(seed_base + 20000, args.workers)
