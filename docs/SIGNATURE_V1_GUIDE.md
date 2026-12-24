@@ -46,7 +46,7 @@ print(f"theta_excess={proj.theta_excess:.4f} (raw={proj.theta_raw:.4f}, ctrl={pr
 
 ## 2. Strand Detector (`detect_strand`)
 
-Tests `sense - rc` inside calibrated scope (`3`/`4`-letter masks, built-in control, family labels supplied, `n_units >= 30`, `effective_n_units >= 20`, `max_unit_share <= 0.20`, every cell `>= 15`) with an automatic 1,000-flip strand-flip self-check (`> 8%` rejection marks the row `"failed self-check"`).
+Tests `sense - rc` inside calibrated scope (`3`/`4`-letter masks, built-in control, family labels supplied, `n_units >= 30`, `effective_n_units >= 20`, `max_unit_share <= 0.20`, every cell `>= 15`) with an automatic 1,000-flip strand-flip self-check (`> 8%` rejection marks the row `"failed self-check"`). In omnibus mode the strand-flip check detects only mislabelled families (labelled copies not grouped by unit/family ID); neither form (omnibus nor frozen-signature) detects unlabelled copies or composition bias. Published exam power is for a frozen signature matching the planted pattern exactly, with ungated omnibus power reported alongside.
 
 Strand mode supports contiguous patterns and **symmetric** gaps only (e.g., `0,2,4` or `0,1,5,6`); asymmetric gaps (e.g., `0,1,3`) return `untested` with reason `asymmetric_gap_not_supported_in_strand_mode`. **Known limit:** very strong local GC strand skew in 300-bp islands can elevate false positives; Damask emits a `UserWarning` (`"strong_local_strand_skew"`) when `>= 15%` of sequences contain a 300-bp window with `G+C >= 165` and `|G-C|/(G+C) >= 0.25`.
 
@@ -65,7 +65,7 @@ print(f"signature p={det_sig.p_value:.3g}, dir={det_sig.direction}, label={det_s
 
 ## 3. Activity Detector (`detect_activity`)
 
-Tests `(sense - rc)_X - (sense - rc)_Y` between two groups (e.g., active vs inactive genes). Uses strand differences so composition islands in one group stay controlled. Resamples units independently within each group, or deletes shared units from both groups when `unit_ids` overlap completely.
+Tests `(sense - rc)_X - (sense - rc)_Y` between two groups (e.g., active vs inactive genes). Uses strand differences so composition islands in one group stay controlled. Resamples units independently within each group, or deletes shared units from both groups when `unit_ids` overlap completely. As in `detect_strand`, the omnibus strand-flip self-check detects only mislabelled families, and neither form detects unlabelled copies or composition bias; published exam power is for a frozen signature matching the planted pattern exactly.
 
 ```python
 from damask import detect_activity

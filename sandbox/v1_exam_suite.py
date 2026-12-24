@@ -75,6 +75,23 @@ ORTHO_MOTIF3 = (0, 2, 3)  # AGT (non-CpG, RC ACT, distinct from TAG/CTA in V_3^-
 REHEARSE_OUT = Path(__file__).resolve().parent / "results" / "rehearse_v1_exam.json"
 FINAL_OUT = Path(__file__).resolve().parent / "results" / "v1_final_exam.json"
 
+RETRY_N_REP_FINAL = 10_000
+RETRY_SEED_OFFSET = 50_000_000
+BATCH_TRIALS_FINAL = 2_000
+
+COMP_SETTINGS: tuple[str, ...] = (
+    "constant_skew",
+    "balanced_islands",
+    "unbal_islands_200_both",
+    "unbal_islands_200_one_group",
+    "unbal_islands_300_both",
+    "unbal_islands_300_one_group",
+    "strongly_skewed_first_kb",
+    "comb_unbal_uneven_families",
+    "known_limit_300_skew_0.20",
+    "known_limit_300_skew_0.30",
+)
+
 
 # ---------------------------------------------------------------------------
 # Provenance & Clopper-Pearson helpers
@@ -741,64 +758,223 @@ def _high_precision_theta_pop(kind: str, ctrl_kind: str, w_dir: np.ndarray, seed
     return float(np.mean(vals))
 
 
-def run_core_accuracy_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]:
+def _finalize_row(row: dict[str, Any], *, gated: bool = True) -> dict[str, Any]:
+    """Attach DMK-S44 retry provenance fields to a row before any retry runs."""
+    ip = row["passed"]
+    row["gated"] = gated
+    row["initial_passed"] = ip
+    row["final_passed"] = ip
+    row["decided_by"] = "initial"
+    row["retry"] = None
+    return row
+
+
+def _build_comp_bias_one(args: tuple[str, int, dict[str, list[float]]]) -> tuple[str, dict[str, list[float]]]:
+    """Build unit raw-strand bias direction from an independent 1,500-gene corpus (DMK-S43)."""
+    setting, seed, sig_ws_raw = args
+    r_s = np.random.default_rng(seed)
+    n_genes = 1500
+    lens = [2000] * n_genes
+    bx, ix, il, st_i, fl_i = _C_BULK_ST, None, 0, False, 0.0
+    uids = [f"cb{i}" for i in range(n_genes)]
+
+    if setting == "constant_skew":
+        bx = _C_CONST_SK
+    elif setting == "balanced_islands":
+        ix, il, fl_i = _C_ISL_BAL, 200, 0.5
+    elif setting in ("unbal_islands_200_both", "unbal_islands_200_one_group"):
+        ix, il = _C_ISL_UNB_10, 200
+    elif setting in ("unbal_islands_300_both", "unbal_islands_300_one_group"):
+        ix, il = _C_ISL_UNB_10, 300
+    elif setting == "strongly_skewed_first_kb":
+        bx, ix, il, st_i = _C_KB_BG, _C_KB_FG, 1000, True
+    elif setting == "comb_unbal_uneven_families":
+        lens = np.clip(r_s.lognormal(math.log(2800), 0.65, size=n_genes).astype(int), 600, 9000).tolist()
+        ix, il = _C_ISL_UNB_10, 200
+        uids = [f"cbf{i // 2}" for i in range(n_genes)]
+    elif setting == "known_limit_300_skew_0.20":
+        ix, il = _C_ISL_UNB_20, 300
+    elif setting == "known_limit_300_skew_0.30":
+        ix, il = _C_ISL_UNB_30, 300
+    else:
+        raise ValueError(f"Unknown composition setting: {setting!r}")
+
+    seqs = _gen_seq_list(r_s, lens, bx, ix, il, st_i, fl_i)
+    if setting == "comb_unbal_uneven_families":
+        mut = []
+        for i in range(0, len(seqs), 2):
+            base = seqs[i]
+            c2 = base.copy()
+            fl = r_s.random(c2.size) < 0.02
+            c2[fl] = r_s.integers(0, 4, size=int(fl.sum()), dtype=np.uint8)
+            mut.extend([base, c2])
+        seqs = mut
+
+    corp = io.corpus_from_sequences(seqs, strand_mode="single")
+    ctrl_none = signature.ControlSpec(kind="none")
+    cmap: dict[tuple[int, int, bytes], signature._PreparedSpanCache] = {}
+    out: dict[str, list[float]] = {}
+    for m in EXAM_MASKS:
+        sc = signature._get_or_prepare_span_cache(
+            cmap, corp, kind="strand", ctrl=ctrl_none, unit_ids=uids, unit_mode="sequence",
+            block_size=50_000, max_blocks=256, labels=None, label_x=1, label_y=0,
+            min_span=m.span, seed=seed, warn_comp=False,
+        )
+        est = signature._estimate_dataset_mask(
+            sc, m, kind="strand", ctrl=ctrl_none, min_cell_count=15,
+            compute_cov=False, compute_omnibus=False, seed=seed,
+            mask_tag=signature._derive_seed(300, *m.positions),
+        )
+        if est.status == "tested":
+            v_anti = signature._antisymmetric_part(est.u_raw, m.order)
+            nrm = float(np.linalg.norm(v_anti))
+            if nrm > 1e-15:
+                out[str(list(m.positions))] = (v_anti / nrm).tolist()
+                continue
+        out[str(list(m.positions))] = list(sig_ws_raw[str(list(m.positions))])
+    return setting, out
+
+
+def _build_comp_bias_signatures(seed_base: int, n_workers: int, sig_ws_raw: dict[str, list[float]]) -> dict[str, dict[str, list[float]]]:
+    tasks = [(s, seed_base + 777000 + i * 97, sig_ws_raw) for i, s in enumerate(COMP_SETTINGS)]
+    if n_workers > 1:
+        with ProcessPoolExecutor(max_workers=min(n_workers, len(tasks))) as ex:
+            res = list(ex.map(_build_comp_bias_one, tasks))
+    else:
+        res = [_build_comp_bias_one(t) for t in tasks]
+    return dict(res)
+
+
+def _run_core_cell(kind: str, ctrl_kind: str, w_dir: np.ndarray, theta_pop: float, seed_base: int, n_rep: int, n_workers: int, *, mixture: bool = False) -> dict[str, Any]:
+    chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
+    tasks = [{
+        "kind": kind, "ctrl_kind": ctrl_kind, "mixture": mixture,
+        "w_dir": w_dir.tolist(), "theta_pop": theta_pop,
+        "seed": seed_base + w * 7, "n_rep": c,
+    } for w, c in enumerate(chunks) if c > 0]
+    with ProcessPoolExecutor(max_workers=n_workers) as ex:
+        outs = list(ex.map(_core_acc_worker, tasks))
+    nt = sum(o["nt"] for o in outs)
+    ck = sum(o["cov_k"] for o in outs)
+    rj = sum(o["rej_k"] for o in outs)
+    lo, hi = _cp(ck, nt)
+    if mixture:
+        row = {"kind": "contrast_mixture", "control": "none", "theta_pop_pooled": theta_pop, "n_rep": n_rep,
+               "n_tested": nt, "covered": ck, "cov_rate": ck / max(nt, 1), "cp_low": lo, "cp_high": hi,
+               "sig_rejections": rj, "passed": lo >= 0.93}
+    else:
+        row = {"kind": kind, "control": ctrl_kind, "theta_pop": theta_pop, "n_rep": n_rep,
+               "n_tested": nt, "covered": ck, "cov_rate": ck / max(nt, 1), "cp_low": lo, "cp_high": hi,
+               "passed": lo >= 0.93}
+    return _finalize_row(row, gated=True)
+
+
+def _run_repro_seq_target(label_t: str, c1: float, c2: float, true_cos: float, seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]:
+    chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
+    rt = [{"c1": c1, "c2": c2, "true_cos": true_cos, "seed": seed_base + w * 23, "n_rep": c} for w, c in enumerate(chunks) if c > 0]
+    with ProcessPoolExecutor(max_workers=n_workers) as ex:
+        ro = list(ex.map(_repro_seq_worker, rt))
+    rnt = sum(o["nt"] for o in ro)
+    rck = sum(o["cov_k"] for o in ro)
+    rlo, rhi = _cp(rck, rnt)
+    return _finalize_row({
+        "target_label": label_t, "c1": c1, "c2": c2, "true_cos_measured": true_cos, "n_rep": n_rep,
+        "n_tested": rnt, "covered": rck, "cov_rate": rck / max(rnt, 1),
+        "cp_low": rlo, "cp_high": rhi, "passed": rlo >= 0.93,
+    }, gated=True)
+
+
+def run_core_accuracy_suite(
+    seed_base: int,
+    n_rep: int,
+    n_workers: int,
+    *,
+    retry_n_rep: int = RETRY_N_REP_FINAL,
+    forced_retries: set[str] | None = None,
+    only_keys: set[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    forced = forced_retries or set()
+    retry_log: list[dict[str, Any]] = []
     w_dir = _make_fixed_dir(M3, WORD_MAP[M3])
-    cells = []
+    cells: list[dict[str, Any]] = []
     idx = 0
     for kind in ("state", "contrast", "strand", "activity"):
         for ctrl_kind in ("builtin", "matched", "unmatched", "none"):
+            key = f"core:{kind}:{ctrl_kind}"
+            if only_keys is not None and key not in only_keys:
+                idx += 1
+                continue
             theta_pop = _high_precision_theta_pop(kind, ctrl_kind, w_dir, seed_base + 500 + idx * 100)
-            chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
-            tasks = [{"kind": kind, "ctrl_kind": ctrl_kind, "w_dir": w_dir.tolist(), "theta_pop": theta_pop,
-                      "seed": seed_base + idx * 1000 + w * 7, "n_rep": c} for w, c in enumerate(chunks) if c > 0]
-            with ProcessPoolExecutor(max_workers=n_workers) as ex:
-                outs = list(ex.map(_core_acc_worker, tasks))
-            nt = sum(o["nt"] for o in outs); ck = sum(o["cov_k"] for o in outs)
-            lo, hi = _cp(ck, nt)
-            cells.append({"kind": kind, "control": ctrl_kind, "theta_pop": theta_pop, "n_tested": nt,
-                          "covered": ck, "cov_rate": ck / max(nt, 1), "cp_low": lo, "cp_high": hi, "passed": lo >= 0.93})
+            row = _run_core_cell(kind, ctrl_kind, w_dir, theta_pop, seed_base + idx * 1000, n_rep, n_workers)
+            if (not row["initial_passed"]) or (key in forced):
+                is_forced = row["initial_passed"] and (key in forced)
+                r_seed = seed_base + RETRY_SEED_OFFSET + idx * 1000
+                t_rt = time.perf_counter()
+                r_row = _run_core_cell(kind, ctrl_kind, w_dir, theta_pop, r_seed, retry_n_rep, n_workers)
+                el_rt = time.perf_counter() - t_rt
+                row["decided_by"] = "retry"
+                row["final_passed"] = r_row["passed"]
+                row["retry"] = r_row
+                retry_log.append({"section": "core_accuracy", "key": key, "forced": is_forced, "retry_n_rep": retry_n_rep,
+                                  "retry_seed_base": r_seed, "elapsed_s": el_rt, "initial_passed": row["initial_passed"],
+                                  "retry_passed": r_row["passed"], "retry_row": r_row})
+                print(f"    [RETRY] {key} forced={is_forced} n={retry_n_rep}: init={row['cov_rate']:.4f} retry={r_row['cov_rate']:.4f} pass={r_row['passed']} ({el_rt:.1f}s)", flush=True)
+            cells.append(row)
             idx += 1
 
     # Composition mixture pooled truth (high-precision)
-    w_mix = np.zeros(64); w_mix[1 * 16 + 2 * 4 + 1] = 1.0  # CGC
-    w_mix = signature._center_vec(w_mix, 3); w_mix /= np.linalg.norm(w_mix)
-    mix_pop = _high_precision_theta_pop("contrast", "none", w_mix, seed_base + 9999, mixture=True)
-    chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
-    m_tasks = [{"kind": "contrast", "ctrl_kind": "none", "mixture": True, "w_dir": w_mix.tolist(),
-                "theta_pop": mix_pop, "seed": seed_base + 80000 + w * 11, "n_rep": c} for w, c in enumerate(chunks) if c > 0]
-    with ProcessPoolExecutor(max_workers=n_workers) as ex:
-        m_outs = list(ex.map(_core_acc_worker, m_tasks))
-    mnt = sum(o["nt"] for o in m_outs); mck = sum(o["cov_k"] for o in m_outs); mrj = sum(o["rej_k"] for o in m_outs)
-    mlo, mhi = _cp(mck, mnt)
-    mixture_row = {"kind": "contrast_mixture", "control": "none", "theta_pop_pooled": mix_pop, "n_tested": mnt,
-                   "covered": mck, "cov_rate": mck / max(mnt, 1), "cp_low": mlo, "cp_high": mhi,
-                   "sig_rejections": mrj, "passed": mlo >= 0.93}
+    mixture_row: dict[str, Any] | None = None
+    mix_key = "core:contrast_mixture:none"
+    if only_keys is None or mix_key in only_keys:
+        w_mix = np.zeros(64); w_mix[1 * 16 + 2 * 4 + 1] = 1.0  # CGC
+        w_mix = signature._center_vec(w_mix, 3); w_mix /= np.linalg.norm(w_mix)
+        mix_pop = _high_precision_theta_pop("contrast", "none", w_mix, seed_base + 9999, mixture=True)
+        mixture_row = _run_core_cell("contrast", "none", w_mix, mix_pop, seed_base + 80000, n_rep, n_workers, mixture=True)
+        if (not mixture_row["initial_passed"]) or (mix_key in forced):
+            is_forced = mixture_row["initial_passed"] and (mix_key in forced)
+            r_seed = seed_base + RETRY_SEED_OFFSET + 80000
+            t_rt = time.perf_counter()
+            r_row = _run_core_cell("contrast", "none", w_mix, mix_pop, r_seed, retry_n_rep, n_workers, mixture=True)
+            el_rt = time.perf_counter() - t_rt
+            mixture_row["decided_by"] = "retry"
+            mixture_row["final_passed"] = r_row["passed"]
+            mixture_row["retry"] = r_row
+            retry_log.append({"section": "core_accuracy", "key": mix_key, "forced": is_forced, "retry_n_rep": retry_n_rep,
+                              "retry_seed_base": r_seed, "elapsed_s": el_rt, "initial_passed": mixture_row["initial_passed"],
+                              "retry_passed": r_row["passed"], "retry_row": r_row})
 
     # End-to-end sequence-level reproducibility LCL at target true cosines ~0.5, ~0.7, ~0.9
-    repro_seq = []
-    for t_i, (label_t, c1, c2) in enumerate((("~0.5", 14.0, 20.0), ("~0.7", 18.0, 18.0), ("~0.9", 25.0, 10.0))):
-        # Measure actual pooled population cosine from two huge G=1000 corpora
-        ra = np.random.default_rng(seed_base + 91000 + t_i * 50)
-        rb = np.random.default_rng(seed_base + 91001 + t_i * 50)
-        sa_big = _gen_seq_list(ra, [1500] * 1000, _C_BULK_ST, motif=MOTIF_MAP[M3], copies_per_2kb=25.0, poisson=True)
-        sb_big = _gen_seq_list(rb, [1500] * 1000, _C_BULK_ST, motif=MOTIF_MAP[M3], copies_per_2kb=c1, poisson=True)
-        for arr in sb_big:
-            for _ in range(int(rb.poisson(c2 * 0.75))):
-                p = int(rb.integers(0, 1497)); arr[p : p + 3] = ORTHO_MOTIF3
-        sig_a_pop = signature.build_signature(io.corpus_from_sequences(sa_big, strand_mode="single"), [M3], name="pa", kind="strand", n_decoys=0, n_composition_shuffles=3, n_omnibus_boot=99, seed=seed_base + 91010 + t_i)
-        sig_b_pop = signature.build_signature(io.corpus_from_sequences(sb_big, strand_mode="single"), [M3], name="pb", kind="strand", n_decoys=0, n_composition_shuffles=3, n_omnibus_boot=99, seed=seed_base + 91020 + t_i)
-        true_cos = float(signature._cosine(sig_a_pop.entries[0].excess_vector, sig_b_pop.entries[0].excess_vector))
+    repro_seq: list[dict[str, Any]] = []
+    if only_keys is None:
+        for t_i, (label_t, c1, c2) in enumerate((("~0.5", 14.0, 20.0), ("~0.7", 18.0, 18.0), ("~0.9", 25.0, 10.0))):
+            ra = np.random.default_rng(seed_base + 91000 + t_i * 50)
+            rb = np.random.default_rng(seed_base + 91001 + t_i * 50)
+            sa_big = _gen_seq_list(ra, [1500] * 1000, _C_BULK_ST, motif=MOTIF_MAP[M3], copies_per_2kb=25.0, poisson=True)
+            sb_big = _gen_seq_list(rb, [1500] * 1000, _C_BULK_ST, motif=MOTIF_MAP[M3], copies_per_2kb=c1, poisson=True)
+            for arr in sb_big:
+                for _ in range(int(rb.poisson(c2 * 0.75))):
+                    p = int(rb.integers(0, 1497)); arr[p : p + 3] = ORTHO_MOTIF3
+            sig_a_pop = signature.build_signature(io.corpus_from_sequences(sa_big, strand_mode="single"), [M3], name="pa", kind="strand", n_decoys=0, n_composition_shuffles=3, n_omnibus_boot=99, seed=seed_base + 91010 + t_i)
+            sig_b_pop = signature.build_signature(io.corpus_from_sequences(sb_big, strand_mode="single"), [M3], name="pb", kind="strand", n_decoys=0, n_composition_shuffles=3, n_omnibus_boot=99, seed=seed_base + 91020 + t_i)
+            true_cos = float(signature._cosine(sig_a_pop.entries[0].excess_vector, sig_b_pop.entries[0].excess_vector))
 
-        chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
-        rt = [{"c1": c1, "c2": c2, "true_cos": true_cos, "seed": seed_base + 92000 + t_i * 1000 + w * 23, "n_rep": c} for w, c in enumerate(chunks) if c > 0]
-        with ProcessPoolExecutor(max_workers=n_workers) as ex:
-            ro = list(ex.map(_repro_seq_worker, rt))
-        rnt = sum(o["nt"] for o in ro); rck = sum(o["cov_k"] for o in ro)
-        rlo, rhi = _cp(rck, rnt)
-        repro_seq.append({"target_label": label_t, "true_cos_measured": true_cos, "n_tested": rnt, "covered": rck,
-                          "cov_rate": rck / max(rnt, 1), "cp_low": rlo, "cp_high": rhi, "passed": rlo >= 0.93})
+            rkey = f"core:repro:{label_t}"
+            row = _run_repro_seq_target(label_t, c1, c2, true_cos, seed_base + 92000 + t_i * 1000, n_rep, n_workers)
+            if (not row["initial_passed"]) or (rkey in forced):
+                is_forced = row["initial_passed"] and (rkey in forced)
+                r_seed = seed_base + RETRY_SEED_OFFSET + 92000 + t_i * 1000
+                t_rt = time.perf_counter()
+                r_row = _run_repro_seq_target(label_t, c1, c2, true_cos, r_seed, retry_n_rep, n_workers)
+                el_rt = time.perf_counter() - t_rt
+                row["decided_by"] = "retry"
+                row["final_passed"] = r_row["passed"]
+                row["retry"] = r_row
+                retry_log.append({"section": "core_accuracy", "key": rkey, "forced": is_forced, "retry_n_rep": retry_n_rep,
+                                  "retry_seed_base": r_seed, "elapsed_s": el_rt, "initial_passed": row["initial_passed"],
+                                  "retry_passed": r_row["passed"], "retry_row": r_row})
+            repro_seq.append(row)
 
-    return {"cells": cells, "mixture_pooled_truth": mixture_row, "repro_seq_cos": repro_seq}
+    return {"cells": cells, "mixture_pooled_truth": mixture_row, "repro_seq_cos": repro_seq}, retry_log
 
 
 # ---------------------------------------------------------------------------
@@ -973,17 +1149,46 @@ def _batch_trial_worker(args: tuple[int, int]) -> float:
     return (n_fp / n_rej) if n_rej > 0 else 0.0
 
 
-def run_batch_suite(seed_base: int, n_trials: int, n_workers: int) -> list[dict[str, Any]]:
-    out = []
+def _run_batch_one(n_real: int, seed_base: int, n_trials: int, n_workers: int) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    tasks = [(n_real, seed_base + n_real * 10000 + i) for i in range(n_trials)]
+    with ProcessPoolExecutor(max_workers=n_workers) as ex:
+        fdps = list(ex.map(_batch_trial_worker, tasks))
+    avg_fdr = float(np.mean(fdps))
+    el = time.perf_counter() - t0
+    print(f"    batch real={n_real:2d} ({n_trials} trials x 200 cmp): avg_fdr={avg_fdr:.4f} ({el:.1f}s)", flush=True)
+    return _finalize_row({
+        "n_real": n_real, "n_trials": n_trials, "comparisons_per_trial": 200,
+        "avg_fdr": avg_fdr, "elapsed_s": el, "passed": avg_fdr <= 0.06,
+    }, gated=True)
+
+
+def run_batch_suite(
+    seed_base: int,
+    n_trials: int,
+    n_workers: int,
+    *,
+    retry_n_trials: int = RETRY_N_REP_FINAL,
+    forced_retries: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    forced = forced_retries or set()
+    retry_log: list[dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for n_real in (0, 20):
-        t0 = time.perf_counter()
-        tasks = [(n_real, seed_base + n_real * 1000 + i) for i in range(n_trials)]
-        with ProcessPoolExecutor(max_workers=n_workers) as ex:
-            fdps = list(ex.map(_batch_trial_worker, tasks))
-        avg_fdr = float(np.mean(fdps))
-        print(f"    batch real={n_real:2d} ({n_trials} trials x 200 cmp): avg_fdr={avg_fdr:.4f} ({time.perf_counter()-t0:.1f}s)", flush=True)
-        out.append({"n_real": n_real, "n_trials": n_trials, "comparisons_per_trial": 200, "avg_fdr": avg_fdr, "passed": avg_fdr <= 0.06})
-    return out
+        key = f"batch:real={n_real}"
+        row = _run_batch_one(n_real, seed_base, n_trials, n_workers)
+        if (not row["initial_passed"]) or (key in forced):
+            is_forced = row["initial_passed"] and (key in forced)
+            r_seed = seed_base + RETRY_SEED_OFFSET
+            r_row = _run_batch_one(n_real, r_seed, retry_n_trials, n_workers)
+            row["decided_by"] = "retry"
+            row["final_passed"] = r_row["passed"]
+            row["retry"] = r_row
+            retry_log.append({"section": "batch", "key": key, "forced": is_forced, "retry_n_rep": retry_n_trials,
+                              "retry_seed_base": r_seed, "elapsed_s": r_row["elapsed_s"],
+                              "initial_passed": row["initial_passed"], "retry_passed": r_row["passed"], "retry_row": r_row})
+        out.append(row)
+    return out, retry_log
 
 
 # ---------------------------------------------------------------------------
@@ -994,6 +1199,12 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
     copies = float(args.get("copies", 0.0))
     reverse = bool(args.get("reverse", False))
     sig_ws = {m: np.asarray(args["sig_ws"][str(list(m.positions))], dtype=np.float64) for m in EXAM_MASKS}
+    comp_ws_raw = args.get("comp_ws")
+    comp_ws = (
+        None
+        if comp_ws_raw is None
+        else {m: np.asarray(comp_ws_raw[str(list(m.positions))], dtype=np.float64) for m in EXAM_MASKS}
+    )
     ctrl = signature.ControlSpec(kind="builtin", window_bp=100, n_shuffles=5)
     run_flip = bool(args.get("run_flip", True))
 
@@ -1002,8 +1213,9 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
         mk = str(list(m.positions))
         out[mk] = {
             "nt": 0, "cal": 0,
-            "om_05": 0, "om_01": 0, "om_flip_fail": 0,
-            "sg_05": 0, "sg_01": 0, "sg_flip_fail": 0, "sg_rev": 0,
+            "om_05": 0, "om_01": 0, "om_flip_fail": 0, "om_raw_05": 0, "om_raw_01": 0,
+            "sg_05": 0, "sg_01": 0, "sg_flip_fail": 0, "sg_rev": 0, "sg_raw_05": 0, "sg_raw_01": 0,
+            "sgc_05": 0, "sgc_01": 0, "sgc_flip_fail": 0, "sgc_raw_05": 0, "sgc_raw_01": 0,
         }
 
     for rep in range(n_rep):
@@ -1141,11 +1353,16 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
             if cal_lbl == "calibrated":
                 row["cal"] += 1
 
-            # 1) Omnibus form (DMK-S41)
+            # 1) Omnibus form (DMK-S41) + ungated uncorrected rate (DMK-S43)
             if est.omnibus_p <= 0.05:
                 row["om_05"] += 1
             if est.omnibus_p <= 0.01:
                 row["om_01"] += 1
+            if math.isfinite(est.raw_omnibus_p):
+                if est.raw_omnibus_p <= 0.05:
+                    row["om_raw_05"] += 1
+                if est.raw_omnibus_p <= 0.01:
+                    row["om_raw_01"] += 1
             if run_flip:
                 fl_om = signature._run_strand_flip_check(
                     est, w=None, subspace="antisymmetric", alpha=0.05, n_flips=1000, seed=r_seed,
@@ -1155,7 +1372,7 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
                 if not fl_om.passed:
                     row["om_flip_fail"] += 1
 
-            # 2) Frozen-signature form on the exact same data (DMK-S41)
+            # 2) Frozen-signature form on the exact same data (DMK-S41) + ungated uncorrected rate
             w = sig_ws[m]
             th, se, df = signature._excess_stat_from_groups(w, est.u_excess, est.groups)
             pv_s = float(2.0 * sp_stats.t.sf(abs(th / max(se, 1e-30)), df=df))
@@ -1165,6 +1382,12 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
                     row["sg_rev"] += 1
             if pv_s <= 0.01:
                 row["sg_01"] += 1
+            th_r, se_r, df_r = signature._excess_stat_from_groups(w, est.u_raw, est.raw_groups)
+            pv_sr = float(2.0 * sp_stats.t.sf(abs(th_r / max(se_r, 1e-30)), df=df_r))
+            if pv_sr <= 0.05:
+                row["sg_raw_05"] += 1
+            if pv_sr <= 0.01:
+                row["sg_raw_01"] += 1
             if run_flip:
                 fl_sg = signature._run_strand_flip_check(
                     est, w=w, se_ref=se, df_ref=df, subspace="antisymmetric", alpha=0.05, n_flips=1000, seed=r_seed,
@@ -1173,11 +1396,51 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
                 )
                 if not fl_sg.passed:
                     row["sg_flip_fail"] += 1
+
+            # 3) Composition-aligned frozen signature on the exact same data (DMK-S43)
+            if comp_ws is not None:
+                wc = comp_ws[m]
+                thc, sec, dfc = signature._excess_stat_from_groups(wc, est.u_excess, est.groups)
+                pv_c = float(2.0 * sp_stats.t.sf(abs(thc / max(sec, 1e-30)), df=dfc))
+                if pv_c <= 0.05:
+                    row["sgc_05"] += 1
+                if pv_c <= 0.01:
+                    row["sgc_01"] += 1
+                thcr, secr, dfcr = signature._excess_stat_from_groups(wc, est.u_raw, est.raw_groups)
+                pv_cr = float(2.0 * sp_stats.t.sf(abs(thcr / max(secr, 1e-30)), df=dfcr))
+                if pv_cr <= 0.05:
+                    row["sgc_raw_05"] += 1
+                if pv_cr <= 0.01:
+                    row["sgc_raw_01"] += 1
+                if run_flip:
+                    fl_c = signature._run_strand_flip_check(
+                        est, w=wc, se_ref=sec, df_ref=dfc, subspace="antisymmetric", alpha=0.05, n_flips=1000, seed=r_seed,
+                        orig_unit_labels_x=sc.tgt_bundle.raw_unit_labels_x,
+                        orig_unit_labels_y=sc.tgt_bundle.raw_unit_labels_y, corpus_labels=lbl,
+                    )
+                    if not fl_c.passed:
+                        row["sgc_flip_fail"] += 1
     return out
 
 
-def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]:
+def run_exam_parts(
+    seed_base: int,
+    n_rep: int,
+    n_workers: int,
+    *,
+    retry_n_rep: int = RETRY_N_REP_FINAL,
+    forced_retries: set[str] | None = None,
+    only_changed: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    forced = forced_retries or set()
+    retry_log: list[dict[str, Any]] = []
+    timings: dict[str, Any] = {}
     sig_ws = {str(list(m.positions)): _make_fixed_dir(m, WORD_MAP[m]).tolist() for m in EXAM_MASKS}
+    t_cb = time.perf_counter()
+    comp_bias_map = _build_comp_bias_signatures(seed_base, n_workers, sig_ws)
+    timings["build_comp_bias_s"] = time.perf_counter() - t_cb
+    print(f"    built {len(comp_bias_map)} DMK-S43 composition-bias signatures (1,500 genes each) ({timings['build_comp_bias_s']:.1f}s)", flush=True)
+
     ordinary = [
         "no_comp_change", "constant_skew", "balanced_islands", "strong_unrelated_pattern",
         "uneven_gene_lengths", "labelled_families", "smallest_allowed", "unequal_group_sizes",
@@ -1190,93 +1453,205 @@ def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]
     known_limits = ["known_limit_300_skew_0.20", "known_limit_300_skew_0.30"]
     combined_both = ["comb_unbal_uneven_families", "comb_short_masked_repeats"]
 
-    def _run_setting(det_kind: str, setting: str, bound05: float | None, bound01: float | None,
-                     *, copies: float = 0.0, reverse: bool = False, is_power: bool = False, is_dir: bool = False) -> list[dict[str, Any]]:
+    def _run_setting_once(
+        det_kind: str,
+        setting: str,
+        bound05: float | None,
+        bound01: float | None,
+        run_n_rep: int,
+        run_seed_base: int,
+        *,
+        copies: float = 0.0,
+        reverse: bool = False,
+        is_power: bool = False,
+        is_dir: bool = False,
+        tag: str = "exam",
+    ) -> tuple[list[dict[str, Any]], float]:
         t_g = time.perf_counter()
-        chunks = [n_rep // n_workers + (1 if w < n_rep % n_workers else 0) for w in range(min(n_workers, n_rep))]
+        chunks = [run_n_rep // n_workers + (1 if w < run_n_rep % n_workers else 0) for w in range(min(n_workers, run_n_rep))]
         s_tag = int.from_bytes(hashlib.sha256(f"{det_kind}:{setting}:{copies}:{reverse}".encode()).digest()[:4], "little") % 1000000
+        comp_ws = comp_bias_map.get(setting) if (not is_power and not is_dir and setting in comp_bias_map) else None
         tasks = [
             {"det_kind": det_kind, "setting": setting, "copies": copies, "reverse": reverse,
-             "sig_ws": sig_ws, "run_flip": (not is_power and not is_dir),
-             "seed": seed_base + s_tag * 10 + w * 31, "n_rep": c}
+             "sig_ws": sig_ws, "comp_ws": comp_ws, "run_flip": (not is_power and not is_dir),
+             "seed": run_seed_base + s_tag * 10 + w * 31, "n_rep": c}
             for w, c in enumerate(chunks) if c > 0
         ]
         with ProcessPoolExecutor(max_workers=n_workers) as ex:
             outs = list(ex.map(_exam_fp_power_worker, tasks))
-        rows = []
-        brief = []
+        rows: list[dict[str, Any]] = []
+        brief: list[str] = []
         for m in EXAM_MASKS:
             mk = str(list(m.positions))
             nt = sum(o[mk]["nt"] for o in outs)
-            un = n_rep - nt
-            tf = nt / max(n_rep, 1)
+            un = run_n_rep - nt
+            tf = nt / max(run_n_rep, 1)
             cal = sum(o[mk]["cal"] for o in outs)
-            for form, k05, k01, kf in (("omnibus", "om_05", "om_01", "om_flip_fail"), ("signature", "sg_05", "sg_01", "sg_flip_fail")):
-                if (is_power or is_dir) and form == "omnibus":
-                    continue
+            forms: list[tuple[str, str, str, str, str, str]] = [
+                ("omnibus", "om_05", "om_01", "om_flip_fail", "om_raw_05", "om_raw_01"),
+                ("signature", "sg_05", "sg_01", "sg_flip_fail", "sg_raw_05", "sg_raw_01"),
+            ]
+            if is_dir:
+                forms = [("signature", "sg_05", "sg_01", "sg_flip_fail", "sg_raw_05", "sg_raw_01")]
+            elif comp_ws is not None:
+                forms.append(("signature_comp_aligned", "sgc_05", "sgc_01", "sgc_flip_fail", "sgc_raw_05", "sgc_raw_01"))
+
+            for form, k05, k01, kf, kr05, kr01 in forms:
                 r05 = sum(o[mk][k05] for o in outs)
                 r01 = sum(o[mk][k01] for o in outs)
                 ff = sum(o[mk][kf] for o in outs)
                 rev = sum(o[mk]["sg_rev"] for o in outs) if form == "signature" else 0
                 lo05, hi05 = _cp(r05, nt)
                 lo01, hi01 = _cp(r01, nt)
+                is_gated = True
                 if is_dir:
                     ok: bool | None = (tf >= 0.95) and ((rev / max(r05, 1)) >= 0.99)
                 elif is_power:
-                    ok = (tf >= 0.95) and ((r05 / max(nt, 1)) >= (0.90 if copies == 20.0 else 0.0))
+                    if form == "omnibus":
+                        ok = None
+                        is_gated = False
+                    else:
+                        ok = (tf >= 0.95) and ((r05 / max(nt, 1)) >= (0.90 if copies == 20.0 else 0.0))
+                        is_gated = (copies == 20.0)
                 elif bound05 is None:
                     ok = None
+                    is_gated = False
                 else:
                     ok = (tf >= 0.95) and (hi05 <= bound05) and (hi01 <= (bound01 if bound01 is not None else 1.0))
-                rows.append({
+
+                row_d: dict[str, Any] = {
                     "detector": det_kind, "form": form, "setting": setting, "mask": list(m.positions),
-                    "order": m.order, "n_rep": n_rep, "n_tested": nt, "n_untested": un, "tested_frac": tf,
+                    "order": m.order, "n_rep": run_n_rep, "n_tested": nt, "n_untested": un, "tested_frac": tf,
                     "n_calibrated": cal, "n_failed_self_check": ff,
                     "rej_05": r05, "rate_05": r05 / max(nt, 1), "cp05_low": lo05, "cp05_high": hi05,
                     "rej_01": r01, "rate_01": r01 / max(nt, 1), "cp01_low": lo01, "cp01_high": hi01,
                     "n_reversed_among_sig": rev, "bound_05": bound05, "bound_01": bound01, "passed": ok,
-                })
-            brief.append(f"{mk}:om={rows[-2 if not (is_power or is_dir) else -1]['rej_05']}/{nt}" if not (is_power or is_dir) else f"{mk}:sg={rows[-1]['rej_05']}/{nt}")
-        print(f"    exam {det_kind:8s} {setting:29s} cp={copies:4.1f} rev={int(reverse)}: {' '.join(brief)} ({time.perf_counter()-t_g:.1f}s)", flush=True)
+                }
+                if is_power:
+                    row_d["copies_per_2kb"] = copies
+                    row_d["power_note"] = (
+                        "Frozen signature matches the planted pattern exactly."
+                        if form == "signature"
+                        else "Omnibus power (ungated); no frozen signature supplied."
+                    )
+                if setting in COMP_SETTINGS and not is_power and not is_dir:
+                    rr05 = sum(o[mk][kr05] for o in outs)
+                    rr01 = sum(o[mk][kr01] for o in outs)
+                    row_d["uncorr_rej_05"] = rr05
+                    row_d["uncorr_rate_05"] = rr05 / max(nt, 1)
+                    row_d["uncorr_rej_01"] = rr01
+                    row_d["uncorr_rate_01"] = rr01 / max(nt, 1)
+                rows.append(_finalize_row(row_d, gated=is_gated))
+            if is_power:
+                s_r = [rr for rr in rows if rr["mask"] == list(m.positions) and rr["form"] == "signature"][-1]
+                o_r = [rr for rr in rows if rr["mask"] == list(m.positions) and rr["form"] == "omnibus"][-1]
+                brief.append(f"{mk}:sg={s_r['rej_05']}/{nt},om={o_r['rej_05']}/{nt}")
+            elif comp_ws is not None:
+                c_r = [rr for rr in rows if rr["mask"] == list(m.positions) and rr["form"] == "signature_comp_aligned"][-1]
+                brief.append(f"{mk}:cb={c_r['rej_05']}/{nt}(raw={c_r['uncorr_rej_05']})")
+            else:
+                r0 = [rr for rr in rows if rr["mask"] == list(m.positions)][0]
+                brief.append(f"{mk}:{r0['rej_05']}/{nt}")
+        el = time.perf_counter() - t_g
+        print(f"    {tag:4s} {det_kind:8s} {setting:29s} cp={copies:4.1f} rev={int(reverse)} n={run_n_rep:5d}: {' '.join(brief)} ({el:.1f}s)", flush=True)
+        return rows, el
+
+    def _run_setting(
+        section_name: str,
+        det_kind: str,
+        setting: str,
+        bound05: float | None,
+        bound01: float | None,
+        *,
+        copies: float = 0.0,
+        reverse: bool = False,
+        is_power: bool = False,
+        is_dir: bool = False,
+    ) -> list[dict[str, Any]]:
+        rows, el = _run_setting_once(
+            det_kind, setting, bound05, bound01, n_rep, seed_base,
+            copies=copies, reverse=reverse, is_power=is_power, is_dir=is_dir, tag="exam",
+        )
+        timings.setdefault(section_name, {})[f"{det_kind}:{setting}:cp={copies}:rev={int(reverse)}"] = el
+
+        # DMK-S44: single automatic retry for eligible gated settings (NO retry for known_limits/ungated)
+        if bound05 is None and not is_power and not is_dir:
+            return rows
+        key = f"{det_kind}:{setting}" if (not is_power and not is_dir) else (
+            f"{det_kind}:{setting}:cp={copies:g}" if is_power else f"{det_kind}:{setting}:rev=1"
+        )
+        missed_idxs = [i for i, r in enumerate(rows) if r["gated"] and r["initial_passed"] is False]
+        is_forced = (not missed_idxs) and (key in forced)
+        if not missed_idxs and not is_forced:
+            return rows
+        if is_forced:
+            # Force-trigger the first gated row so rehearsal proves sibling passing rows stay decided_by="initial".
+            target_idxs = [i for i, r in enumerate(rows) if r["gated"]][:1]
+        else:
+            target_idxs = missed_idxs
+
+        retry_rows, r_el = _run_setting_once(
+            det_kind, setting, bound05, bound01, retry_n_rep, seed_base + RETRY_SEED_OFFSET,
+            copies=copies, reverse=reverse, is_power=is_power, is_dir=is_dir, tag="RTRY",
+        )
+        for idx_r in target_idxs:
+            rr = retry_rows[idx_r]
+            rows[idx_r]["decided_by"] = "retry"
+            rows[idx_r]["final_passed"] = rr["passed"]
+            rows[idx_r]["retry"] = {k: rr[k] for k in rr if k not in ("initial_passed", "final_passed", "decided_by", "retry")}
+        retry_log.append({
+            "section": section_name, "key": key, "forced": is_forced,
+            "retry_n_rep": retry_n_rep, "retry_seed_base": seed_base + RETRY_SEED_OFFSET,
+            "elapsed_s": r_el, "decided_row_indices": target_idxs,
+            "all_retry_rows": [{k: rr[k] for k in rr if k not in ("initial_passed", "final_passed", "decided_by", "retry")} for rr in retry_rows],
+        })
         return rows
 
-    fp_ord = [r for dk in ("strand", "activity") for s in ordinary for r in _run_setting(dk, s, 0.07, 0.02)]
-    fp_str = [r for dk in ("strand", "activity") for s in stress for r in _run_setting(dk, s, 0.10, 0.04)]
-    fp_comb = [r for dk in ("strand", "activity") for s in combined_both for r in _run_setting(dk, s, 0.10, 0.04)]
-    fp_comb.extend(_run_setting("activity", "comb_same_planted_both_groups", 0.10, 0.04))
-    fp_lim = [r for dk in ("strand", "activity") for s in known_limits for r in _run_setting(dk, s, None, None)]
-    power = [r for dk in ("strand", "activity") for cp_v in (5.0, 10.0, 15.0, 20.0) for r in _run_setting(dk, "no_comp_change", 0.90 if cp_v == 20.0 else 0.0, None, copies=cp_v, is_power=True)]
-    direction = [r for dk in ("strand", "activity") for r in _run_setting(dk, "no_comp_change", 0.99, None, copies=20.0, reverse=True, is_dir=True)]
+    def _keep(dk: str, s: str) -> bool:
+        if not only_changed:
+            return True
+        return (s in COMP_SETTINGS) or (f"{dk}:{s}" in forced)
 
-    # Labels (>= 99% exact expected label; using default n_strand_flips=1000!)
-    n_lbl = 100 if n_rep < 1000 else 500
-    rng_l = np.random.default_rng(seed_base + 888888)
-    counts = {k: 0 for k in ("small_g", "no_units", "custom_ctrl", "no_ctrl", "halved_se", "sparse", "asym_gap")}
-    m_asym = Mask((0, 1, 3))
-    for _ in range(n_lbl):
-        s_i = int(rng_l.integers(0, 1_000_000))
-        c35 = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i), [1000] * 35, _C_BULK_ST), strand_mode="single")
-        u35 = [f"g{j}" for j in range(35)]
-        c20 = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i + 1), [1000] * 20, _C_BULK_ST), strand_mode="single")
-        u20 = [f"g{j}" for j in range(20)]
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            if signature.detect_strand(c20, [M3], unit_ids=u20, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
-                counts["small_g"] += 1
-            if signature.detect_strand(c35, [M3], unit_ids=None, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
-                counts["no_units"] += 1
-            if signature.detect_strand(c35, [M3], unit_ids=u35, control=signature.ControlSpec(kind="unmatched", corpus=c20, unit_ids=u20), n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
-                counts["custom_ctrl"] += 1
-            if signature.detect_strand(c35, [M3], unit_ids=u35, control="none", n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "no control":
-                counts["no_ctrl"] += 1
-            if signature.detect_strand(c35, [M3], unit_ids=u35, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i, _se_scale=0.5)[0].calibration_label == "failed self-check":
-                counts["halved_se"] += 1
-            c_sp = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i + 2), [40] * 10, _C_BULK_ST), strand_mode="single")
-            if signature.detect_strand(c_sp, [M3], unit_ids=[f"s{j}" for j in range(10)], n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "untested":
-                counts["sparse"] += 1
-            if signature.detect_strand(c35, [m_asym], unit_ids=u35, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "untested":
-                counts["asym_gap"] += 1
-    label_rows = [{"case": k, "n_trials": n_lbl, "correct": ok_k, "rate": ok_k / n_lbl, "passed": (ok_k / n_lbl) >= 0.99} for k, ok_k in counts.items()]
+    fp_ord = [r for dk in ("strand", "activity") for s in ordinary if _keep(dk, s) for r in _run_setting("fp_ordinary", dk, s, 0.07, 0.02)]
+    fp_str = [r for dk in ("strand", "activity") for s in stress if _keep(dk, s) for r in _run_setting("fp_stress", dk, s, 0.10, 0.04)]
+    fp_comb = [r for dk in ("strand", "activity") for s in combined_both if _keep(dk, s) for r in _run_setting("fp_combined", dk, s, 0.10, 0.04)]
+    if _keep("activity", "comb_same_planted_both_groups"):
+        fp_comb.extend(_run_setting("fp_combined", "activity", "comb_same_planted_both_groups", 0.10, 0.04))
+    fp_lim = [r for dk in ("strand", "activity") for s in known_limits if _keep(dk, s) for r in _run_setting("fp_known_limits", dk, s, None, None)]
+    power = [r for dk in ("strand", "activity") for cp_v in (5.0, 10.0, 15.0, 20.0) for r in _run_setting("power_curve", dk, "no_comp_change", 0.90 if cp_v == 20.0 else 0.0, None, copies=cp_v, is_power=True)]
+    direction = [] if only_changed else [r for dk in ("strand", "activity") for r in _run_setting("direction", dk, "no_comp_change", 0.99, None, copies=20.0, reverse=True, is_dir=True)]
+
+    # Labels (>= 99% exact expected label; using default n_strand_flips=1000; NO retry per §3.2)
+    label_rows: list[dict[str, Any]] = []
+    if not only_changed:
+        n_lbl = 100 if n_rep < 1000 else 500
+        rng_l = np.random.default_rng(seed_base + 888888)
+        counts = {k: 0 for k in ("small_g", "no_units", "custom_ctrl", "no_ctrl", "halved_se", "sparse", "asym_gap")}
+        m_asym = Mask((0, 1, 3))
+        for _ in range(n_lbl):
+            s_i = int(rng_l.integers(0, 1_000_000))
+            c35 = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i), [1000] * 35, _C_BULK_ST), strand_mode="single")
+            u35 = [f"g{j}" for j in range(35)]
+            c20 = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i + 1), [1000] * 20, _C_BULK_ST), strand_mode="single")
+            u20 = [f"g{j}" for j in range(20)]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                if signature.detect_strand(c20, [M3], unit_ids=u20, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
+                    counts["small_g"] += 1
+                if signature.detect_strand(c35, [M3], unit_ids=None, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
+                    counts["no_units"] += 1
+                if signature.detect_strand(c35, [M3], unit_ids=u35, control=signature.ControlSpec(kind="unmatched", corpus=c20, unit_ids=u20), n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "outside calibrated scope":
+                    counts["custom_ctrl"] += 1
+                if signature.detect_strand(c35, [M3], unit_ids=u35, control="none", n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "no control":
+                    counts["no_ctrl"] += 1
+                if signature.detect_strand(c35, [M3], unit_ids=u35, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i, _se_scale=0.5)[0].calibration_label == "failed self-check":
+                    counts["halved_se"] += 1
+                c_sp = io.corpus_from_sequences(_gen_seq_list(np.random.default_rng(s_i + 2), [40] * 10, _C_BULK_ST), strand_mode="single")
+                if signature.detect_strand(c_sp, [M3], unit_ids=[f"s{j}" for j in range(10)], n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "untested":
+                    counts["sparse"] += 1
+                if signature.detect_strand(c35, [m_asym], unit_ids=u35, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=1000, seed=s_i)[0].calibration_label == "untested":
+                    counts["asym_gap"] += 1
+        label_rows = [{"case": k, "n_trials": n_lbl, "correct": ok_k, "rate": ok_k / n_lbl, "passed": (ok_k / n_lbl) >= 0.99} for k, ok_k in counts.items()]
 
     return {
         "fp_ordinary": fp_ord,
@@ -1286,72 +1661,144 @@ def run_exam_parts(seed_base: int, n_rep: int, n_workers: int) -> dict[str, Any]
         "power_curve": power,
         "direction": direction,
         "labels": label_rows,
-    }
+    }, retry_log, timings
+
+
+def _parse_forced_retries(raw_list: list[str] | None) -> set[str]:
+    out: set[str] = set()
+    for item in raw_list or []:
+        for tok in item.split(","):
+            t = tok.strip()
+            if t:
+                out.add(t)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Damask v1.0 rehearsal and single-shot final exam suite.")
     parser.add_argument("--mode", choices=("rehearse", "final"), default="rehearse")
     parser.add_argument("--n-rep", type=int, default=None)
+    parser.add_argument("--n-batch-trials", type=int, default=None)
+    parser.add_argument("--retry-n-rep", type=int, default=None)
+    parser.add_argument("--force-retry-setting", action="append", default=None)
+    parser.add_argument("--only", choices=("all", "changed"), default=None)
     parser.add_argument("--seed-base", type=int, default=None)
     parser.add_argument("--workers", type=int, default=max(1, min(22, os.cpu_count() or 4)))
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--i-am-ready-for-single-final-exam", action="store_true")
     args = parser.parse_args(argv)
 
-    if args.mode == "final" and not args.i_am_ready_for_single_final_exam:
-        print("REFUSED: final exam runs once after overseer approval. Pass --i-am-ready-for-single-final-exam.", file=sys.stderr)
-        return 2
+    if args.mode == "final":
+        if not args.i_am_ready_for_single_final_exam:
+            print("REFUSED: final exam runs once after overseer approval. Pass --i-am-ready-for-single-final-exam.", file=sys.stderr)
+            return 2
+        if args.force_retry_setting or args.retry_n_rep is not None or args.n_batch_trials is not None or args.only not in (None, "all"):
+            print(
+                "REFUSED: --force-retry-setting, --retry-n-rep, --n-batch-trials, and --only=changed "
+                "are rehearsal-only options and are refused in --mode final.",
+                file=sys.stderr,
+            )
+            return 2
 
     n_rep = (400 if args.mode == "rehearse" else 2000) if args.n_rep is None else int(args.n_rep)
+    n_batch_trials = (100 if args.mode == "rehearse" else BATCH_TRIALS_FINAL) if args.n_batch_trials is None else int(args.n_batch_trials)
+    retry_n_rep = RETRY_N_REP_FINAL if args.retry_n_rep is None else int(args.retry_n_rep)
+    forced_retries = _parse_forced_retries(args.force_retry_setting)
+    only_changed = (args.only == "changed")
     seed_base = (850000 if args.mode == "rehearse" else 9000000) if args.seed_base is None else int(args.seed_base)
     out_p = (REHEARSE_OUT if args.mode == "rehearse" else FINAL_OUT) if args.out is None else args.out
 
     t0 = time.perf_counter()
-    print(f"[v1_exam_suite] mode={args.mode} n_rep={n_rep} seed_base={seed_base} workers={args.workers}", flush=True)
+    all_retries: list[dict[str, Any]] = []
+    print(
+        f"[v1_exam_suite] mode={args.mode} only={'changed' if only_changed else 'all'} "
+        f"n_rep={n_rep} n_batch_trials={n_batch_trials} retry_n_rep={retry_n_rep} "
+        f"forced_retries={sorted(forced_retries)} seed_base={seed_base} workers={args.workers}",
+        flush=True,
+    )
 
-    parity_res = run_parity_check(seed_base + 500, n_runs=50, n_workers=args.workers)
-    print(f"  parity (DMK-S42) done ({time.perf_counter() - t0:.1f}s), passed={parity_res['passed']}", flush=True)
+    if only_changed:
+        parity_res: dict[str, Any] = {"skipped": True, "passed": True, "rows": []}
+        short_res: dict[str, Any] = {"skipped": True, "any_gt_50pct_removed": False, "rows": []}
+        s39_res: dict[str, Any] = {"skipped": True, "dmk_s39_rows": [], "repro_lcl_rows": []}
+        core_keys = {k for k in forced_retries if k.startswith("core:")}
+        if core_keys:
+            core_res, c_retries = run_core_accuracy_suite(
+                seed_base + 200000, n_rep, args.workers,
+                retry_n_rep=retry_n_rep, forced_retries=forced_retries, only_keys=core_keys,
+            )
+            all_retries.extend(c_retries)
+            print(f"  core_accuracy (forced subset {sorted(core_keys)}) done ({time.perf_counter() - t0:.1f}s)", flush=True)
+        else:
+            core_res = {"skipped": True, "cells": [], "mixture_pooled_truth": None, "repro_seq_cos": []}
+    else:
+        parity_res = run_parity_check(seed_base + 500, n_runs=50, n_workers=args.workers)
+        print(f"  parity (DMK-S42) done ({time.perf_counter() - t0:.1f}s), passed={parity_res['passed']}", flush=True)
 
-    short_res = run_short_seq_suite(seed_base + 20000, args.workers)
-    print(f"  short_seq done ({time.perf_counter() - t0:.1f}s), any>50%={short_res['any_gt_50pct_removed']}, max_rem={short_res['max_frac_removed']:.3f}", flush=True)
+        short_res = run_short_seq_suite(seed_base + 20000, args.workers)
+        print(f"  short_seq done ({time.perf_counter() - t0:.1f}s), any>50%={short_res['any_gt_50pct_removed']}, max_rem={short_res['max_frac_removed']:.3f}", flush=True)
 
-    s39_res = run_dmk_s39_suite(seed_base + 100000, n_rep, args.workers)
-    print(f"  dmk_s39 done ({time.perf_counter() - t0:.1f}s)", flush=True)
+        s39_res = run_dmk_s39_suite(seed_base + 100000, n_rep, args.workers)
+        print(f"  dmk_s39 done ({time.perf_counter() - t0:.1f}s)", flush=True)
 
-    core_res = run_core_accuracy_suite(seed_base + 200000, n_rep, args.workers)
-    print(f"  core_accuracy done ({time.perf_counter() - t0:.1f}s)", flush=True)
+        core_res, c_retries = run_core_accuracy_suite(
+            seed_base + 200000, n_rep, args.workers,
+            retry_n_rep=retry_n_rep, forced_retries=forced_retries,
+        )
+        all_retries.extend(c_retries)
+        print(f"  core_accuracy done ({time.perf_counter() - t0:.1f}s)", flush=True)
 
-    batch_res = run_batch_suite(seed_base + 280000, 40 if args.mode == "rehearse" else 100, args.workers)
-    print(f"  batch (DMK-S40) done ({time.perf_counter() - t0:.1f}s)", flush=True)
+    t_b0 = time.perf_counter()
+    batch_res, b_retries = run_batch_suite(
+        seed_base + 280000, n_batch_trials, args.workers,
+        retry_n_trials=retry_n_rep, forced_retries=forced_retries,
+    )
+    all_retries.extend(b_retries)
+    batch_el = time.perf_counter() - t_b0
+    print(f"  batch (DMK-S40/S45) done ({time.perf_counter() - t0:.1f}s)", flush=True)
 
-    exam_res = run_exam_parts(seed_base + 300000, n_rep, args.workers)
+    exam_res, e_retries, exam_timings = run_exam_parts(
+        seed_base + 300000, n_rep, args.workers,
+        retry_n_rep=retry_n_rep, forced_retries=forced_retries, only_changed=only_changed,
+    )
+    all_retries.extend(e_retries)
     exam_res["batch"] = batch_res
+    exam_timings["batch_s"] = batch_el
     elapsed = time.perf_counter() - t0
-    print(f"  exam_parts done ({elapsed:.1f}s)", flush=True)
+    print(f"  exam_parts done ({elapsed:.1f}s), n_retries={len(all_retries)}", flush=True)
 
+    def _ok_rows(rows: list[dict[str, Any]]) -> bool:
+        return all(r.get("final_passed", r["passed"]) is not False for r in rows)
+
+    mix_row = core_res.get("mixture_pooled_truth")
     all_passed = (
         parity_res["passed"]
         and not short_res["any_gt_50pct_removed"]
         and all(r["passed"] is not False for r in s39_res["dmk_s39_rows"])
         and all(r["passed"] for r in s39_res["repro_lcl_rows"])
-        and all(r["passed"] for r in core_res["cells"])
-        and core_res["mixture_pooled_truth"]["passed"]
-        and all(r["passed"] for r in core_res["repro_seq_cos"])
-        and all(r["passed"] for r in exam_res["fp_ordinary"])
-        and all(r["passed"] for r in exam_res["fp_stress"])
-        and all(r["passed"] for r in exam_res["fp_combined"])
-        and all(r["passed"] for r in exam_res["power_curve"])
-        and all(r["passed"] for r in exam_res["direction"])
-        and all(r["passed"] for r in exam_res["batch"])
+        and _ok_rows(core_res["cells"])
+        and (True if mix_row is None else bool(mix_row.get("final_passed", mix_row["passed"])))
+        and _ok_rows(core_res["repro_seq_cos"])
+        and _ok_rows(exam_res["fp_ordinary"])
+        and _ok_rows(exam_res["fp_stress"])
+        and _ok_rows(exam_res["fp_combined"])
+        and _ok_rows(exam_res["power_curve"])
+        and _ok_rows(exam_res["direction"])
+        and _ok_rows(exam_res["batch"])
         and all(r["passed"] for r in exam_res["labels"])
     )
 
     payload = _sanitize({
         "mode": args.mode,
+        "only": "changed" if only_changed else "all",
         "n_rep": n_rep,
+        "n_batch_trials": n_batch_trials,
+        "retry_n_rep": retry_n_rep,
+        "retry_seed_offset": RETRY_SEED_OFFSET,
+        "forced_retries": sorted(forced_retries),
         "seed_base": seed_base,
         "elapsed_s": elapsed,
+        "timings": exam_timings,
         "git_commit": _git_commit(),
         "git_dirty": _git_dirty(),
         "kernel_sha256": _kernel_sha256(),
@@ -1359,6 +1806,8 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "damask_version": damask.__version__,
         "status": "PASS" if all_passed else "FAIL",
+        "n_retries": len(all_retries),
+        "retries": all_retries,
         "parity": parity_res,
         "short_seq": short_res,
         "dmk_s39": s39_res,
@@ -1367,7 +1816,7 @@ def main(argv: list[str] | None = None) -> int:
     })
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(payload, indent=2, allow_nan=False), encoding="utf-8")
-    print(f"[v1_exam_suite] status={payload['status']} wrote {out_p} ({elapsed:.1f}s)", flush=True)
+    print(f"[v1_exam_suite] status={payload['status']} n_retries={len(all_retries)} wrote {out_p} ({elapsed:.1f}s)", flush=True)
     return 0
 
 

@@ -418,7 +418,12 @@ class CompositionMatch:
 
 @dataclass(frozen=True)
 class StrandFlipCheck:
-    """Result of the 1,000-flip strand-flip self-check (Spec §3)."""
+    """Result of the 1,000-flip strand-flip self-check (Spec §3).
+
+    In omnibus mode this check detects only mislabelled families (labelled copies
+    not grouped by unit/family ID); neither form (omnibus nor frozen-signature)
+    detects unlabelled copies or composition bias.
+    """
 
     n_flips: int
     n_valid_flips: int
@@ -426,7 +431,10 @@ class StrandFlipCheck:
     reject_rate: float
     threshold: float
     passed: bool
-    note: str = "Strand-flip self-check misses unlabelled copies and composition effects."
+    note: str = (
+        "Omnibus strand-flip check detects only mislabelled families; neither form "
+        "(omnibus nor frozen-signature) detects unlabelled copies or composition bias."
+    )
 
     def to_dict(self) -> dict[str, Any]:
         return _sanitize_json(
@@ -452,7 +460,13 @@ class StrandFlipCheck:
             reject_rate=float("nan") if d["reject_rate"] is None else float(d["reject_rate"]),
             threshold=float(d["threshold"]),
             passed=bool(d["passed"]),
-            note=str(d.get("note", "Strand-flip self-check misses unlabelled copies and composition effects.")),
+            note=str(
+                d.get(
+                    "note",
+                    "Omnibus strand-flip check detects only mislabelled families; neither form "
+                    "(omnibus nor frozen-signature) detects unlabelled copies or composition bias.",
+                )
+            ),
         )
 
 
@@ -2501,7 +2515,13 @@ def _run_strand_flip_check(
     label_x: int = 1,
     label_y: int = 0,
 ) -> StrandFlipCheck:
-    """Vectorized 1,000-flip strand-flip self-check (Spec §3)."""
+    """Vectorized 1,000-flip strand-flip self-check (Spec §3).
+
+    In omnibus mode, compares random sign flips against random sign flips of the
+    same scores, so it detects only mislabelled families (labelled copies not
+    grouped by unit/family ID). Neither form (omnibus nor frozen-signature)
+    detects unlabelled copies or composition bias.
+    """
     if est.status != "tested" or est.target_counts is None or est.kind not in ("strand", "activity"):
         return StrandFlipCheck(
             n_flips=int(n_flips), n_valid_flips=0, n_rejected=0,
@@ -4469,7 +4489,12 @@ def detect_strand(
     _se_scale: float = 1.0,
     _flip_unit_ids: Sequence[Hashable] | None = None,
 ) -> list[DetectorResult]:
-    """Calibrated strand detector (``sense - rc``), omnibus or frozen-signature mode."""
+    """Calibrated strand detector (``sense - rc``), omnibus or frozen-signature mode.
+
+    In omnibus mode the strand-flip self-check detects only mislabelled families;
+    neither form (omnibus nor frozen-signature) detects unlabelled copies or
+    composition bias.
+    """
     return _run_detector(
         "strand", corpus, masks, signature=signature, unit_ids=unit_ids,
         unit_mode=unit_mode, block_size=block_size, max_blocks=max_blocks,
@@ -4506,7 +4531,12 @@ def detect_activity(
     _se_scale: float = 1.0,
     _flip_unit_ids: Sequence[Hashable] | None = None,
 ) -> list[DetectorResult]:
-    """Calibrated activity detector: ``(sense - rc)_X - (sense - rc)_Y`` (Spec §3)."""
+    """Calibrated activity detector: ``(sense - rc)_X - (sense - rc)_Y`` (Spec §3).
+
+    In omnibus mode the strand-flip self-check detects only mislabelled families;
+    neither form (omnibus nor frozen-signature) detects unlabelled copies or
+    composition bias.
+    """
     return _run_detector(
         "activity", corpus, masks, signature=signature, unit_ids=unit_ids,
         unit_mode=unit_mode, block_size=block_size, max_blocks=max_blocks,
