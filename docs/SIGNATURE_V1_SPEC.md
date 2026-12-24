@@ -1,104 +1,138 @@
-# Signature comparison tool: version 1.0 scope and final exam
+# Damask version 1.0: core, detectors and exploration
 
-**Draft for O.J.R., 24 December 2026.** For O.J.R., who approves the scope and limits, and for Neon, who builds it.
+**Draft 2, 24 December 2026.** For O.J.R., who approves it, and for Neon, who builds it. Replaces draft 1, which described only a strand tool.
 
-**Aim.** A tool that compares frozen signatures with many datasets without a fresh round of calibration each time. It does one job, refuses what it was not built for, checks itself on every run, and passes one exam agreed in advance.
+**Aim.** A general module that describes how sequence datasets differ once lower-order patterns are removed, two calibrated detectors built on it, and an open exploratory side. Specialists can build their own analyses on the core without waiting for us.
 
-**It answers:** does this dataset share a strand-specific pattern with this signature, beyond short-range composition, in which direction, and how sure are we?
-**It does not answer:** why. A match can come from function, mutation or something nobody measured.
-
-## 1. Supported uses
-
-| | Version 1.0 | Otherwise |
+| Layer | Promise | When it goes wrong |
 |---|---|---|
-| Comparison | Strand: each gene against its own reverse complement | Two-group and single-corpus comparisons run only with `--experimental`, and are labelled so |
-| Patterns | 3 and 4 letters, contiguous or gapped | Refused |
-| Genes per dataset | At least 30, with an effective number of at least 20 | `untested` |
-| Largest gene | At most 20% of the sequence | `untested` |
-| Counts | Every cell at or above the count floor (15) | `untested` |
-| Composition correction | Always on, 100-base windows | Cannot be turned off |
-| Related genes | The user supplies family labels, or states that there are none | Refused |
+| **Core** | Accurately describes the sequences supplied, with uncertainty. Says nothing about cause | We fix it |
+| **Detectors** (strand, activity) | False positives controlled inside a stated scope, shown by an exam | We fix it, or narrow the scope |
+| **Exploration** | Ranked leads. No promise | The user judges |
 
-The resampling unit is the gene family. "Gene" below means one such unit.
+**Principle: warn, do not block.** Users can break the statistics, as with any tool. Damask refuses only when it cannot compute an answer. Otherwise it runs, and labels the result.
 
-## 2. What each run reports
+## 1. Core
 
-One row per signature, dataset and pattern:
+**Input:** one or two sets of sequences; patterns of 3 or 4 letters, contiguous or gapped (others allowed, labelled untested by us); and optionally:
 
-- `theta_excess`, its 95% interval, p-value and direction (`aligned` or `reversed`);
-- alignment, and the uncorrected value beside it;
-- rank among each decoy family, with the number of decoys, and a warning if they are less reproducible than the signature;
-- number of genes, effective number and largest share;
-- `tested`, `untested` or `failed self-check`, with the reason;
-- hashes of every input, the version and the seed.
+- a **unit** for each sequence (gene, construct or family), used for all uncertainty;
+- **masking**, as `N` in the sequence, done however the user likes;
+- a **control** (§2).
 
-It never prints "transfer supported". That is decided by the rule in the study plan.
+**Readouts**, for each pattern, as a table and a versioned file:
 
-## 3. Checks inside every run
+1. The full signature: one signed value per word, with standard errors and covariance.
+2. Total signal, with a test of whether there is any.
+3. The same after subtracting the control, beside the uncorrected values.
+4. Reproducibility: split-half, and between independent datasets with a lower confidence limit.
+5. Similarity to other signatures: alignment, projection with interval, direction, and rank among decoys.
+6. Coverage: number of units, effective number, largest share, and words too rare to estimate.
+7. Provenance: input hashes, control used, settings, version and seed.
 
-1. **Strand flip.** Reverse-complement each gene family at random, 1,000 times, and repeat the test. About 5% should reject. Above 8%, the row is marked `failed self-check` and its p-value is withheld. Below 2%, it is marked conservative.
-2. **Input checks.** Duplicate sequences across families, repeated decoys, and a decoy or target that shares input with the signature are refused.
-3. **Hash check** on every frozen signature.
+**What "accurate" means.** The readouts describe the pooled sequences supplied. If one dataset mixes sequences of different composition, the mixture itself creates top-order signal, and the core reports it. That is a true property of the data and not necessarily shared biology. This statement goes at the top of the documentation, with the measured example: a mixture in one group gave a signal in 400 of 400 simulated runs although no gene had one.
 
-**Evidence for check 1** (coordinator, 40 simulated datasets per row, 400 flips each):
+## 2. Bring your own control
 
-| Dataset | Average rejection |
-|---|---:|
-| Normal; 20 genes; very uneven gene lengths | 4.8%; 5.0%; 5.0% |
-| Error bar deliberately halved | 32% |
-| Five copies of each gene, flipped as a family | 40% |
-| Five copies of each gene, flipped separately | 5% (**missed**) |
+The user supplies control sequences, and Damask reports target minus control. This is how domain knowledge enters without entering the core.
 
-So it catches bad error bars and labelled families that were not grouped. It **cannot** catch families nobody labelled, or composition effects. That is why family labels and the correction are compulsory.
+| Control | Example | How uncertainty is handled |
+|---|---|---|
+| **Built in (default)** | Dinucleotide shuffle in 100-base windows, several shuffles averaged | Each unit is deleted together with its own shuffles |
+| **Matched, one or more per unit** | Same-gene flanking sequence; the user's own shuffles or simulations | Each unit is deleted together with its own controls |
+| **Unmatched set** | Composition-matched regions from elsewhere | The control's own uncertainty is added |
+| **None** | Raw readout | Labelled `no control` |
 
-## 4. Exploring and confirming
+- The control is handled exactly like the target: same patterns, masking, windows and strand rule.
+- Damask reports how well the control matches in base and neighbouring-base content, and warns when it is far off. It does not judge whether the control is right for the question.
+- A control that already contains the signal removes it. A control that lacks the nuisance leaves it in. The documentation says so with one example of each.
 
-- **Explore:** any number of comparisons. The whole table is ranked, with a false discovery rate (Benjamini–Hochberg) across every row attempted, including separate runs logged to the same ledger. Results are leads.
-- **Confirm:** a few comparisons, listed and frozen beforehand, on data not used for exploring. Holm adjustment, at least 19 decoys per family (99 for claims at 0.01), and the study plan's pass rule.
+## 3. Calibrated detectors
 
-The output states which mode was used. A lead cannot be relabelled as confirmed on the same data.
+| | Strand detector | Activity detector |
+|---|---|---|
+| Question | Does this gene set carry a strand-specific pattern, or match a frozen signature? | Is the strand pattern different between two groups of genes, such as active and inactive? |
+| Measure | Sense minus reverse complement | That measure in group X minus group Y |
+| Control | Built in | Built in |
+| Needs | Sequences with a known direction | The same, for both groups |
+| Cannot see | Patterns equal on both strands | The same |
 
-## 5. The final exam
+**Calibrated scope:** 3 and 4 letters; at least 30 units per group, effective number at least 20, largest unit at most 20%; every word count at or above 15; family labels supplied. Results inside it are labelled `calibrated`. Outside it, or with a custom control, the detector still runs and says `outside calibrated scope`, with the reason. Counts that are too sparse give `untested`.
 
-Run once, on frozen code with new seeds. Every setting has 2,000 runs, for 3- and 4-letter patterns.
+**Why the activity detector uses strand differences.** False results of 400, 100 genes per group, built-in control, no real pattern (about 20 expected):
+
+| One group contains | Direct two-group | Strand difference |
+|---|---:|---:|
+| Islands, balanced between strands | 53 | 19 |
+| Islands, unbalanced | 42 | 15 |
+| Nothing | 25 | 16 |
+
+It costs sensitivity. With a pattern planted in one group only, it was found in 40%, 77% and 97% of runs at 10, 15 and 20 copies per 2 kb gene. The direct method found 58%, 96% and 100%.
+
+**Direct comparison** of high and low activity stays in the core, uncalibrated. Controlled random-insert libraries are the natural next detector, after version 1.0 and with their own exam.
+
+**Checks in every detector run:**
+1. *Strand flip.* Reverse-complement each family at random, 1,000 times. About 5% should reject; above 8% the row is labelled `failed self-check`. In simulation, sound data gave 5%, error bars halved on purpose gave 32%, and labelled but ungrouped copies gave 40%. **It misses unlabelled copies and composition effects.** For the activity detector the flip is done within each group.
+2. *Warnings* for duplicate sequences across families, repeated decoys, and inputs shared between signature, decoy and target.
+
+## 4. Exploration
+
+Returns collections of words, word groups and gap patterns that appear to carry signal after lower orders are removed.
+
+- Ranked by effect size and reproducibility, with p-values shown beside them.
+- Words that cannot be told apart are listed as a group. No single word is named as the culprit.
+- Any number of datasets, controls and masks can be tried. Each attempt can be logged to a ledger, and a false discovery rate across logged rows is available.
+- Every output carries: *"Leads, not findings. Trying several masks, controls or groupings makes the p-values optimistic. Confirm on data you have not used."*
+
+A lead is confirmed by freezing it and running a detector on fresh data.
+
+## 5. Tests before release
+
+**Core: accuracy.** On simulated data with known truth, for one dataset, two datasets and strand, with each kind of control: 95% intervals cover the true pooled value, with a lower 95% limit of at least 93%; the reproducibility limit does the same at true values .5, .7 and .9. This includes composition mixtures, where the *pooled* value is the truth.
+
+**Detectors: final exam.** Run once on frozen code with new seeds, 2,000 runs per setting, 3 and 4 letters, both detectors.
 
 | Part | Settings | Pass if |
 |---|---|---|
-| **False positives, ordinary** | No composition change; constant strand skew; strand-balanced islands; strong unrelated pattern in the target; very uneven gene lengths; labelled families; the minimum allowed dataset (30 genes) | Upper 95% limit at most 7% |
-| **False positives, stress** | Skewed 200-base islands in every gene; strongly skewed first kilobase | Upper 95% limit at most 10% |
-| **Intervals** | True effects of zero, weak and strong | Lower 95% limit of coverage at least 93% |
-| **Power** | Planted pattern at 5, 10 and 20 copies per 2 kb gene, 100 genes | At least 95% found at 20 copies. The full curve is published |
-| **Direction** | Reversed pattern | Labelled `reversed` in at least 99% of significant runs |
-| **Batch** | 200 comparisons, with 0 or 20 real | Average false discovery rate at most 6% |
-| **Reproducibility limit** | True values .5, .7 and .9 | Lower 95% limit of coverage at least 93% |
-| **Self-checks and refusals** | Halved error bars; unlabelled duplicates; repeated decoys; too few genes; sparse counts | Each is flagged or refused in at least 99% of runs |
+| False positives, ordinary | No composition change; constant skew; balanced islands; strong unrelated pattern; very uneven gene lengths; labelled families; the smallest allowed dataset; unequal group sizes | Upper 95% limit at most 7% |
+| False positives, stress | Unbalanced islands in every gene, in both groups or only one; strongly skewed first kilobase | Upper 95% limit at most 10% |
+| Power | 5, 10, 15 and 20 copies per 2 kb gene, 100 genes per group | At least 90% found at 20 copies. Full curve published |
+| Direction | Reversed pattern | Labelled `reversed` in at least 99% of significant runs |
+| Batch | 200 comparisons, 0 or 20 real | Average false discovery rate at most 6% |
+| Labels | Out-of-scope inputs, custom control, halved error bars, sparse counts | Correct label in at least 99% of runs |
 
-**One retry rule, fixed now.** With this many settings, a sound tool can miss a limit by chance. A setting that misses is rerun once with 10,000 new runs, and that result is final. There are no other reruns, and no setting or limit changes after the exam starts.
+**One retry, fixed now.** With this many settings a sound tool can miss one by chance. A setting that misses is rerun once with 10,000 new runs, and that result is final. No setting or limit changes after the exam starts. If a setting still fails, the calibrated scope is narrowed to exclude it.
 
-**If a setting still fails,** the supported uses in §1 are narrowed to exclude it, or version 1.0 is not released. It does not start another round of patches.
+**Exploration** is not examined for false positives. It is tested only for correct arithmetic, grouping and labels.
 
-## 6. After the exam
+## 6. Freeze
 
-1. Fresh external check of the exam itself, then the plan's small control gate on real data: false-positive control and one known-answer test.
-2. Tag version 1.0 and freeze the code, defaults and limits.
-3. Reopen only for a wrong result **inside** the supported uses, or to add a new use, which needs its own exam. An odd case outside §1 is not a reason to reopen.
+After the exam, an external check and the plan's small control gate on real data, tag version 1.0. Reopen only for:
 
-## 7. Known limits to print in the README
+- a wrong core readout;
+- a detector failing **inside** its calibrated scope;
+- a new detector, which brings its own exam.
 
-- Composition that changes over less than about 100 bases is not fully removed.
-- The correction costs power, so a miss is not evidence of no match. Each run gives its interval so that weak and absent can be told apart.
-- Exam results come from simulated sequence. Real genomes can differ in ways the models do not cover.
+A surprising result outside the calibrated scope, or from a user's own control, is not a reason to reopen.
+
+## 7. The paper
+
+1. The core idea: describing datasets after lower orders are removed.
+2. The two detectors, with their exam.
+3. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
+4. The open interface, with one worked example of a user-supplied control.
+
+**Novelty.** The test is practical: *could someone get the same result easily with another tool?* A survey is under way. The calculation itself is short, so the claim is likely to rest on what surrounds it: gene-level uncertainty, control subtraction, frozen comparable signatures, and detectors with known error rates. No novelty claim is made until the survey is in.
 
 ## 8. Order of work
 
-1. Neon finishes the current repairs (`DMK-S29`–`S38`). No new features before that.
-2. The overseer checks them. If the composition correction or the reproducibility limit fails, §1 is narrowed first.
-3. Neon adds the strand flip, family labels, batch table and refusals.
-4. Final exam, external check, control gate, version 1.0.
+1. Overseer checks Neon's signature repairs (`DMK-S29`–`S38`).
+2. Neon adds: user controls, the activity detector, the strand flip, labels and the exploration view. Most of the rest exists.
+3. Freeze, exam, external check, control gate, version 1.0.
 
 ## 9. For O.J.R. to approve
 
-1. **Strand comparisons only** in version 1.0.
-2. **The minimums in §1:** 30 genes, effective number 20, largest share 20%. These are proposals. The exam tests them at the boundary.
-3. **The pass limits and single retry in §5.**
-4. **The freeze rule in §6.**
+1. The three layers, and "warn, do not block".
+2. Two calibrated detectors in version 1.0: strand, and activity by strand difference.
+3. The calibrated scope in §3 and the pass limits and single retry in §5. The numbers are proposals, and the exam tests them.
+4. The freeze rule in §6.
