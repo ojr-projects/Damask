@@ -119,7 +119,7 @@ Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen
 | Batch | 200 comparisons, 0 or 20 real, simulated as sequences and run through the public batch function | Average false discovery rate at most 6% |
 | Labels | Out-of-scope inputs, custom control, halved error bars, sparse counts | Correct label in at least 99% of runs |
 
-**What every false-positive setting must cover.** Both forms of each detector: a frozen signature and the omnibus test. Report how many runs were untested; a setting with fewer than 95% tested fails. On a sample of runs, the exam's fast route must give the same answer as the public functions.
+**What every false-positive setting must cover.** Both forms of each detector: a frozen signature and the omnibus test. The frozen signature is tested in two directions: an ordinary pattern, and one pointing along the composition bias itself, which is the hardest case (`DMK-S43`, added before the exam but after coordinator test runs). Report how many runs were untested; a setting with fewer than 95% tested fails. On a sample of runs, the exam's fast route must give the same answer as the public functions.
 
 **What the exam does not show.** It grades the detectors. It does not grade the choice of a source signature, two-group signatures, or the study's final verdict, which has its own rehearsal ([transfer plan §11.3](SIGNATURE_TRANSFER_PLAN.md)). Do not claim exact 5% or 1% error rates; quote the measured rates and limits.
 

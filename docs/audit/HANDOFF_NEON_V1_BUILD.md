@@ -69,6 +69,33 @@ Checked against `sandbox/v1_exam_suite.py` at `b5949f8`. Make these before the l
 
 Report rehearsal results at .01 whatever they show. The limits do not move.
 
+### 3.2 Pre-exam check of `bb1668c` (24 December 2026)
+
+**The library passes this check. The exam script needs four changes before the one-time run.** `DMK-S40`, `S41` and `S42` are closed. Suite: 465 passed, run independently. Rehearsal rates are sound (pooled 4.3% to 5.2% at .05; 0.8% to 1.1% at .01).
+
+- **`[DMK-S43]` `[BLOCKING]` The frozen-signature false-positive test cannot see a missing correction.** With the control switched off, the frozen form still rejected at close to 5% in most settings (for example 8/160 for strand, 200-base islands, pattern 0,1,2), because the tested signature does not point towards the composition bias. **Add a second frozen signature that does:** for each composition setting (constant skew, all island settings including the known limits and the combined one, and first kilobase), the average raw strand vector of an independent corpus of 1,500 genes from the same setting, generated with its own seeds and scaled to unit length. For the activity settings use the matching strand vector, as below. Same limits as the setting it belongs to. Coordinator results, pattern 0,1,2:
+
+| Setting | Corrected, p ≤ .05 | Corrected, p ≤ .01 | Uncorrected, p ≤ .05 |
+|---|---:|---:|---:|
+| Strand, islands 200 | 64/1000 | 11/1000 | 31/60 |
+| Strand, islands 300 | 14/400 | 2/400 | 37/60 |
+| Strand, first kilobase | 23/400 | 4/400 | 9/80 |
+| Strand, constant skew | 15/300 | 3/300 | not run |
+| Activity, islands 300 in one group | 23/400 | 4/400 | 18/80 |
+| Activity, first kilobase | 14/300 | 3/300 | 7/80 |
+| Strand, islands at skew .30 (known limit) | 35/300 | 8/300 | not run |
+
+  A separate, smaller run gave 25/300 and 23/300 for the first two rows. All four patterns were tried there, and 0,1,2 was the most sensitive without correction. Also report, ungated, the uncorrected rate beside every composition setting, so readers can see which settings are a real test.
+- **`[DMK-S44]` `[BLOCKING]` The retry in spec §5 is not in the script.** A sound tool misses an ordinary setting about 4% of the time at .05 and about 5% at .01, and there are 128 ordinary rows, so it will be needed. Any detector and setting with a missed row is rerun automatically with 10,000 new runs from a separate fixed seed base. Only the rows that missed are decided by the rerun. The same applies to core accuracy. Keep and publish both runs. Test the path with a forced miss. Labels, parity and short-sequence checks have no retry.
+- **`[DMK-S45]` `[BLOCKING]` Batch: use 2,000 trials, as the spec's "2,000 runs per setting" requires.** With 100, a sound tool fails the 6% limit 23% of the time; with 2,000, 2%. The limit does not change.
+- **`[DMK-S46]` `[WORDING]` The omnibus strand-flip check catches very little.** It now compares random sign flips with random sign flips of the same scores, so without labelled families it passes by construction. With each gene entered five times under different names: 97/100 false positives, 100/100 checks passed. The `halved_se` label test only exercises a test hook. Your reason for removing the centring is sound. Do not add a statistic. Say in the guide, README and docstring that the omnibus form detects only mislabelled families, and that neither form detects unlabelled copies or composition bias.
+
+**Also report, ungated:** power for the omnibus form. Coordinator runs at 10 copies: strand 148/160 and activity 75/160 for pattern 0,2,4, against 158 to 160 of 160 for the other patterns. The published power is for a signature matching the planted pattern exactly, and must be described that way.
+
+**Your question on the batch limit with no real signals:** keep 6%, with 2,000 trials.
+
+**Before handing back:** rehearse only what changed (the new signature rows at 400 runs, the forced retry, about 100 batch trials), run the suite, and commit. No full rehearsal. No limit or library statistic changes. Do not run the final exam. The coordinator checks the difference, then clears it.
+
 ## 4. Limits
 
 - Work on `signature-mode` in its own worktree. Do not merge or tag.
