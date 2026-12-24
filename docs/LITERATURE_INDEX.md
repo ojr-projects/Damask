@@ -120,6 +120,8 @@ Most of these were checked at abstract or record level only. Titles and missing 
 - [71] Civale, Bagdanov & Magi (2026). NeurIPS 2026 poster. https://neurips.cc/virtual/2026/poster/139816 *(splits language-model embeddings into a k-mer-predictable part and a residual; **closest prior art for the language-model baseline idea**; abstract only; no DOI or arXiv found)*
 - [72] Tsui & Aghazadeh (2024). https://arxiv.org/abs/2405.06645 *(Walsh/Fourier recovery of higher-order interactions from a protein language model; abstract only)*
 - [73] Dalla-Torre, H. et al. (2025). Nucleotide Transformer. *Nature Methods* **22**, 287. https://doi.org/10.1038/s41592-024-02523-z *(background only)*
+- [74] Zhu et al. (2017). *Genetics*. https://doi.org/10.1534/genetics.116.195677 *(MutationMotif: log-linear tests of high-order interactions between groups and strands, with local matched controls; **closest published software**; main text read in full by a survey agent; PDF in `scratch/literature/`)*
+- [75] Posfai, Zhou, McCandlish & Kinney (2025). *PLOS Comput Biol* 21(3):e1012818. https://doi.org/10.1371/journal.pcbi.1012818 *(gauge fixing; its zero-sum gauge applied to log counts is our top-order vector; main text read in full by a survey agent)*
 
 ---
 

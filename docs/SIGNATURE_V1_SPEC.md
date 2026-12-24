@@ -125,13 +125,13 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 3. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
 4. The open interface, with one worked example of a user-supplied control.
 
-**Novelty** (survey, 24 December 2026; no paper read in full). *Could someone get the same result easily with another tool?* **Partly, yes.** A short script of about 56 lines reproduced the core calculation, and an existing package gives the lower-order-removed vector. What the survey did not find is the whole workflow in one place: a frozen signature tested on new data with whole-gene uncertainty, composition control and decoy ranking. Not finding it does not prove it is absent.
+**Novelty** (survey, 24 December 2026, corrected the same day after the closest paper was read). *Could someone get the same result easily with another tool?* **Partly, yes.** A short script of about 56 lines reproduced the core calculation, and existing work already gives the lower-order-removed vector (Posfai et al. 2025) and tests high-order interactions between groups and strands with matched controls (Zhu et al. 2017, MutationMotif). The survey did not find the whole workflow in one place, which does not prove it is absent.
 
-- **We may say**, after the exam and after reading the closest papers: "to our knowledge, the first packaged and calibrated workflow for testing whether a frozen, lower-order-removed word signature recurs in independent sequence sets".
-- **We must not say** that the estimator is new, that we are first to remove lower orders, or that others could not do this.
-- **The paper compares against** the short script, MutationMotif (the closest published software) and a Markov-corrected profile method. It shows what each reports on the same awkward data, and on the main study.
+- **We may say:** "Log-linear tests of high-order sequence interactions between groups and strands, with locally matched controls, already exist (Zhu et al. 2017). To our knowledge, ours is the first packaged workflow for testing whether such a signature, frozen in one dataset, recurs in independent sequence sets, with whole-gene uncertainty, composition control and decoy ranking." Add "calibrated" only after the exam.
+- **We must not say** that the estimator, the group test or the strand test is new, or that others could not do this.
+- **The paper compares against** the short script, a log-linear test with independent counts, and a Markov-corrected profile method.
 
-The case for the tool is that easy versions give wrong answers. In the survey's simulation of repeats within genes, treating words as independent gave 38% false results, and MutationMotif's model 100%, against 4% with whole-gene uncertainty.
+**Fairness.** An earlier version of this section said MutationMotif gave 100% false results. That comparison was unfair and is withdrawn: it left out the tool's matched control and used overlapping words, which is outside its intended use. In a fairer two-group simulation, the independent-count test and whole-gene resampling did equally well on plain data (4.0% and 3.8%) and on skewed islands (4.3% and 4.5%). They differed only on heavy repeats, a fifth of each gene (100% and 7.0%). The advantage of whole-gene uncertainty is therefore specific to dependence within genes, and the paper must say so.
 
 ## 8. Order of work
 
