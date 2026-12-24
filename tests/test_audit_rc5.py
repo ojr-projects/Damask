@@ -503,3 +503,257 @@ def test_dmk_s21_peel_step_nonconvergence_fails_closed(monkeypatch: pytest.Monke
     if cmh_res.word_p_jk is not None:
         assert np.all(np.isnan(cmh_res.word_p_jk))
     assert any(str(m3.positions) in str(w.message) and "converge" in str(w.message).lower() for w in rec_cmh)
+
+
+def test_dmk_s28_fault1_block_jackknife_no_group_rejection_propagation() -> None:
+    """DMK-S28 fault 1: block_jackknife must not copy alias_group_rejected onto rejected."""
+    m3 = Mask((0, 1, 2))
+    found_partial = False
+    for seed in range(91000, 91060):
+        c = _planted_pair_corpus(("TAG", "TCG"), rate=4, strand_mode="single", seed=seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res = pipeline.run_background_scan(
+                c,
+                ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-4),
+                masks=[m3],
+                calibration_mode="block_jackknife",
+                multiplicity_mode="holm",
+                alpha=0.05,
+            )
+        if np.any(res.alias_group_rejected & ~res.rejected):
+            found_partial = True
+            _check_rejected_invariant(res, 0.05)
+            break
+    assert found_partial, "Could not find a partial 2-vs-2 alias group under block_jackknife"
+
+
+def test_dmk_s28_fault2_joint_fwer_split_uses_split_alpha() -> None:
+    """DMK-S28 fault 2: joint_fwer_split must apply alpha * split[0], not full alpha."""
+    m3 = Mask((0, 1, 2))
+    witness = None
+    for seed in range(91000, 91031):
+        c = _planted_pair_corpus(("TAG", "TCG"), rate=4, strand_mode="single", seed=seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            res0 = pipeline.run_background_scan(
+                c,
+                ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-4),
+                masks=[m3],
+                calibration_mode="gc_block_jackknife",
+                multiplicity_mode="holm",
+                alpha=0.5,
+            )
+        p_adj0 = np.asarray(res0.p_adj, dtype=np.float64)
+        cands = np.flatnonzero(np.isfinite(p_adj0) & (p_adj0 > 1e-4) & (p_adj0 < 0.4))
+        if cands.size > 0:
+            k = int(cands[0])
+            witness = (c, k, float(p_adj0[k]))
+            break
+    assert witness is not None, "Could not find a witness row with p_adj in (1e-4, 0.4)"
+    c, k, p_star = witness
+    alpha = min(0.8, p_star * 1.25)
+    split = (0.5, 0.5)
+    alpha_word = alpha * split[0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res = pipeline.run_background_scan(
+            c,
+            ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-4),
+            masks=[m3],
+            calibration_mode="gc_block_jackknife",
+            multiplicity_mode="holm",
+            alpha=alpha,
+            decomposition=DecompositionConfig(joint_fwer_split=split),
+        )
+    pk = float(res.p_adj[k])
+    assert alpha_word < pk <= alpha
+    assert bool(res.rejected[k]) is False
+    expected = np.isfinite(res.p_adj) & (res.p_adj <= alpha_word)
+    assert np.array_equal(np.asarray(res.rejected, dtype=bool), expected)
+
+
+def _assert_peeled_2v2_own_p_distinct(w: WordScanTable) -> int:
+    is_peeled_2v2 = (
+        np.isin(w.test_kind, ("T2a_alias_group", "T2b_alias_group"))
+        & (w.peel_step > 0)
+        & (w.alias_group >= 0)
+    )
+    if not np.any(is_peeled_2v2):
+        return 0
+    checked = 0
+    for gid in np.unique(w.alias_group[is_peeled_2v2]).tolist():
+        rows = np.flatnonzero(is_peeled_2v2 & (w.alias_group == gid))
+        own_p = np.asarray(w.p_value[rows], dtype=np.float64)
+        grp_p = np.asarray(w.alias_group_p[rows], dtype=np.float64)
+        if not (rows.size == 4 and np.all(np.isfinite(own_p)) and np.all(own_p > 0.0)):
+            continue
+        assert np.all(np.isfinite(grp_p))
+        assert np.allclose(grp_p, grp_p[0], rtol=1e-12, atol=0.0)
+        lp_own = np.log10(np.maximum(own_p, 1e-300))
+        lp_grp = np.log10(np.maximum(grp_p, 1e-300))
+        assert not np.allclose(lp_own, lp_grp, atol=1e-3, rtol=1e-3), (
+            f"peeled 2-vs-2 own p_value overwritten by alias_group_p: own={own_p}, grp={grp_p}"
+        )
+        assert float(np.ptp(lp_own)) > 1e-3, (
+            f"peeled 2-vs-2 own p_values lost distinctness: own={own_p}"
+        )
+        checked += 1
+    return checked
+
+
+def test_dmk_s28_fault3_peeled_group_keeps_own_pvalue() -> None:
+    """DMK-S28 fault 3: alias_group_p must never overwrite a word's own p_value during peeling."""
+    m3 = Mask((0, 1, 2))
+    checked_cmh = 0
+    checked_cmh_noblk = 0
+    checked_none = 0
+    for seed in range(91000, 91050):
+        c = _planted_pair_corpus(("TAG", "TCG"), rate=5, strand_mode="single", seed=seed)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            if checked_cmh == 0:
+                res_cmh = pipeline.run_background_scan(
+                    c,
+                    ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-4),
+                    masks=[m3],
+                    calibration_mode="gc_block_jackknife",
+                    multiplicity_mode="holm",
+                    alpha=0.05,
+                )
+                checked_cmh += _assert_peeled_2v2_own_p_distinct(res_cmh.words)
+            if checked_cmh_noblk == 0:
+                cmh_direct = calibration.stratified_cmh_core(
+                    c, m3, mode="gc_cmh", n_strata=2, max_peel=4, peel_alpha=1e-4, compute_blocks=False
+                )
+                checked_cmh_noblk += _assert_peeled_2v2_own_p_distinct(cmh_direct.word_table)
+            if checked_none == 0:
+                res_none = pipeline.run_background_scan(
+                    c,
+                    ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single", peel_alpha=1e-4),
+                    masks=[m3],
+                    calibration_mode="none",
+                    multiplicity_mode="holm",
+                    alpha=0.05,
+                )
+                checked_none += _assert_peeled_2v2_own_p_distinct(res_none.words)
+        if checked_cmh > 0 and checked_cmh_noblk > 0 and checked_none > 0:
+            break
+    assert checked_cmh > 0, "No peeled 2-vs-2 group found in gc_block_jackknife (CMH)"
+    assert checked_cmh_noblk > 0, "No peeled 2-vs-2 group found in stratified_cmh_core (compute_blocks=False)"
+    assert checked_none > 0, "No peeled 2-vs-2 group found in calibration_mode='none' (stats.scan_mask_with_peeling)"
+
+
+def test_dmk_s28_fault4_diffuse_suppression_does_not_change_rejected() -> None:
+    """DMK-S28 fault 4: suppress_diffuse_words must be flag-only and never mutate rejected."""
+    c = _planted_pair_corpus(
+        ("ACG", "GTA", "CTA", "GCT", "ATC", "TGA"),
+        rate=6,
+        strand_mode="single",
+        n_seqs=100,
+        seq_len=2_000,
+        seed=28400,
+    )
+    m3 = Mask((0, 1, 2))
+    cfg = ScanConfig(max_span=3, orders=(3,), explainer="E2", strand_mode="single")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        res_sup = pipeline.run_background_scan(
+            c,
+            cfg,
+            masks=[m3],
+            calibration_mode="gc_block_jackknife",
+            alpha=0.05,
+            decomposition=DecompositionConfig(
+                min_effect_mask_delta0=0.0,
+                peel_alpha_decomp=1e-4,
+                suppress_diffuse_words=True,
+            ),
+        )
+        res_nosup = pipeline.run_background_scan(
+            c,
+            cfg,
+            masks=[m3],
+            calibration_mode="gc_block_jackknife",
+            alpha=0.05,
+            decomposition=DecompositionConfig(
+                min_effect_mask_delta0=0.0,
+                peel_alpha_decomp=1e-4,
+                suppress_diffuse_words=False,
+            ),
+        )
+    assert res_sup.decomposition_cards is not None and res_sup.decomposition_cards[0].regime == "diffuse"
+    assert np.all(res_sup.words.suppressed_diffuse_mask)
+    assert int(np.sum(res_sup.rejected & res_sup.words.suppressed_diffuse_mask)) > 0
+    assert np.array_equal(res_sup.rejected, res_nosup.rejected)
+    _check_rejected_invariant(res_sup, 0.05)
+
+
+def test_dmk_s28_fault5_git_dirty_tracks_cmakelists_and_scripts(tmp_path: Path) -> None:
+    """DMK-S28 fault 5: current_git_dirty must detect changes in CMakeLists.txt and scripts/."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "damask").mkdir(parents=True)
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "CMakeLists.txt").write_text("# cmake\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    (repo / "src" / "damask" / "foo.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "scripts" / "build.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    assert val_common.current_git_dirty(repo) is False
+
+    # Modified CMakeLists.txt -> dirty.
+    cmake_p = repo / "CMakeLists.txt"
+    cmake_p.write_text("# cmake modified\n", encoding="utf-8")
+    assert val_common.current_git_dirty(repo) is True
+    cmake_p.write_text("# cmake\n", encoding="utf-8")
+    assert val_common.current_git_dirty(repo) is False
+
+    # Modified tracked scripts/build.sh -> dirty.
+    build_sh = repo / "scripts" / "build.sh"
+    build_sh.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+    assert val_common.current_git_dirty(repo) is True
+    build_sh.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert val_common.current_git_dirty(repo) is False
+
+    # Untracked scripts/extra.sh -> dirty.
+    extra_sh = repo / "scripts" / "extra.sh"
+    extra_sh.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert val_common.current_git_dirty(repo) is True
+    extra_sh.unlink()
+    assert val_common.current_git_dirty(repo) is False
+
+
+def test_dmk_s28_fault6_save_result_json_does_not_hardcode_git_dirty_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DMK-S28 fault 6: neither current_git_dirty nor save_result_json may hard-code git_dirty=False."""
+    import subprocess
+
+    dirty_repo = tmp_path / "dirty_repo"
+    (dirty_repo / "src" / "damask").mkdir(parents=True)
+    foo = dirty_repo / "src" / "damask" / "foo.py"
+    foo.write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init"], cwd=dirty_repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=dirty_repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=dirty_repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=dirty_repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=dirty_repo, check=True, capture_output=True)
+    foo.write_text("x = 2\n", encoding="utf-8")
+    assert val_common.current_git_dirty(dirty_repo) is True
+
+    monkeypatch.setattr(val_common, "RESULTS_DIR", tmp_path)
+    monkeypatch.setattr(val_common, "current_git_dirty", lambda repo_root=None: True)
+    p_true = val_common.save_result_json("probe_dirty.json", {"status": "PASS"}, 0.1)
+    assert json.loads(p_true.read_text(encoding="utf-8"))["git_dirty"] is True
+
+    monkeypatch.setattr(val_common, "current_git_dirty", lambda repo_root=None: None)
+    p_none = val_common.save_result_json("probe_nogit.json", {"status": "PASS"}, 0.1)
+    assert json.loads(p_none.read_text(encoding="utf-8"))["git_dirty"] is None
