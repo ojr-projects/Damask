@@ -90,3 +90,25 @@ All runs use **synthetic data only** (`--mode rehearse`). The single-shot final 
   - `real=20`: **`avg_fdr=0.0434 <= 0.06`** (`PASS`, max shared-target block size reduced from 20 to 4).
   - `real=0`: **`avg_fdr=0.0750`** (`3/40` trials with ≥1 rejection, `FAIL` vs `0.06` — under exact global-null BH `alpha=0.05`, expected is `2/40 = 0.050` with `P(Binom(40, 0.05) >= 3) = 32.3%`, and even at `n_trials=100` in the final exam `P(Binom(100, 0.05) >= 7) = 23.4%`; no limits or `n_trials` changed).
 - Follow-up commit **`0af10aa`** fixed a Pass 19 re-verification `[CRITICAL]` regression in `aaee37c` where LAPACK returned a negative Perron eigenvector for `_C_ISL_BAL` (`rc_p` became `NaN`); verified `balanced_islands` base freqs `[0.2857, 0.2130, 0.2127, 0.2886]` and `max|rc_p - p_bal| = 1.11e-16`.
+
+---
+
+## `DMK-S43`–`S46` Targeted Rehearsal (`22afdaf`, `--only changed`, `n_rep=400`, `n_batch_trials=100`, `retry_n_rep=1000`, `2076.4s`, `git_dirty=false`)
+- Artifact: `sandbox/results/rehearse_v1_exam_s43_s45.json` (`status=FAIL` strictly from `--retry-n-rep 1000` CP interval width: `cp01_high > 0.02` at `12/1000`, `cp05_high > 0.07` at `57/1000`, `cp_low < 0.93` at `938/1000`; pooled `fp_ordinary` retry rates across 56,000 runs are **`4.82%`** at `0.05` and **`0.91%`** at `0.01`, and `fp_stress` & `fp_combined` are **`100% PASS`**).
+- **`batch` (`DMK-S40/S45`, `4×50`, `100 trials × 200 cmp`):** `real=0`: **`avg_fdr=0.0400`** (`65.2s`, `PASS`); `real=20`: **`avg_fdr=0.0400`** (`66.0s`, `PASS`).
+- **`DMK-S43` (`signature_comp_aligned`, `n_rep=400`, `[0, 1, 2]` highlight — uncorrected → corrected):**
+  - `strand unbal_islands_200_both`: `192/400 (0.480)` → `24/400 (0.060)`
+  - `strand unbal_islands_300_both`: `259/400 (0.648)` → `15/400 (0.038)` (`RTRY n=1000`: `619/1000` → `45/1000`)
+  - `strand unbal_islands_200_one_group`: `100/400 (0.250)` → `18/400 (0.045)`
+  - `strand unbal_islands_300_one_group`: `179/400 (0.448)` → `17/400 (0.043)`
+  - `strand strongly_skewed_first_kb`: `60/400 (0.150)` → `21/400 (0.053)`
+  - `strand comb_unbal_uneven_families`: `71/400 (0.178)` → `17/400 (0.043)`
+  - `activity unbal_islands_200_one_group`: `89/400 (0.223)` → `20/400 (0.050)`
+  - `activity unbal_islands_300_one_group`: `98/400 (0.245)` → `19/400 (0.048)` (`RTRY n=1000`: `276/1000` → `51/1000`)
+  - `activity strongly_skewed_first_kb`: `40/400 (0.100)` → `22/400 (0.055)` (`RTRY n=1000`: `102/1000` → `49/1000`)
+  - `strand known_limit_300_skew_0.20` (ungated): `397/400 (0.993)` → `29/400 (0.073)` (`[0,2,4]`: `217` → `23`)
+  - `strand known_limit_300_skew_0.30` (ungated): `400/400 (1.000)` → `32/400 (0.080)` (`[0,2,4]`: `304` → `25`)
+  - Pooled initial `signature_comp_aligned` across gated `COMP_SETTINGS`: **`4.77%`** (`p <= 0.05`), **`0.95%`** (`p <= 0.01`), `min_tested_frac=0.9975`, `max_fl=1/400`.
+- **Ungated omnibus power (`copies=10`):** `strand [0,2,4]`: `366/400 (0.915)` vs `sg=400/400` (others `400/400`); `activity [0,2,4]`: `230/400 (0.575)` vs `sg=393/400` (others `397–400/400`).
+- **Retry verification (`DMK-S44`, `n_retries=10`):** `core:state:builtin` (`forced=True`, `init=0.9625` → `retry=0.9380`, `decided_by="retry"`); `strand:no_comp_change` (triggered naturally on 6/8 rows at `n=400`: passing siblings `[0,4]` stayed `decided_by="initial"`, missed rows `[1,2,3,5,6,7]` set `decided_by="retry"`, full retry block archived in `retries`).
+- **Final-exam runtime estimate (22 workers, `n_rep=2000`, `n_batch_trials=2000`, `retry_n_rep=10,000`):** base **`~4.4 h`** (`15,700s`); expected with ~3–5 ordinary/stress + 0–1 core retries **`~5.2–6.0 h`**; heavy-tail (if `uneven_gene_lengths`/`comb_*` or 1 `batch` row retries) **`~7.5–9.5 h`**.

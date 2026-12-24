@@ -141,3 +141,25 @@ Artifacts: `sandbox/results/rehearse_v1_exam.json` (`n_rep=400`, `seed_base=8500
 5. **Runtime estimate for final exam (`n_rep=2000`, `22` workers):** ~`3.5–4` hours wall time (Rehearsal #2c at `n_rep=400` took `44m54s`).
 
 **Ready for overseer inspection before executing `sandbox/run_v1_final_exam.py --confirm-single-shot`.**
+
+---
+
+## 7. `DMK-S43`–`S46` Update (`22afdaf`, per `HANDOFF_NEON_V1_BUILD.md` §3.2)
+
+- **Zero library statistic changes:** `git diff bb1668c..22afdaf -- src/` touches only docstrings and `StrandFlipCheck.note` wording (`DMK-S46`). No pass limits changed.
+- **Closure status:**
+  - **`DMK-S43`:** added `signature_comp_aligned` (unit antisymmetric raw strand vector from an independent 1,500-gene corpus per composition setting across all 10 `COMP_SETTINGS`, reused for `strand` and `activity`, same bounds as parent setting) plus ungated `uncorr_*` rates on every composition row.
+  - **`DMK-S44`:** added single automatic `10,000`-run retry (`RETRY_SEED_OFFSET = 50_000_000`) for `fp_ordinary`, `fp_stress`, `fp_combined`, gated `power_curve`, `direction`, `core_accuracy`, and `batch` (no retry for `labels`, `parity`, `short_seq`, or ungated rows). Both runs are published; only missed rows are decided by retry.
+  - **`DMK-S45`:** final-exam `batch` default set to **`2,000` trials** (`avg_fdr <= 0.06` unchanged). All 5 `--mode final` CLI refusal guards verified (`exit 2`).
+  - **`DMK-S46`:** updated `src/damask/signature.py` (`StrandFlipCheck`, `_run_strand_flip_check`, `detect_strand`, `detect_activity`), `README.md`, and `docs/SIGNATURE_V1_GUIDE.md` to state that omnibus strand-flip detects only mislabelled families, neither form detects unlabelled copies or composition bias, and published exam power is for a frozen signature matching the planted pattern exactly.
+  - **Ungated omnibus power:** reported beside exact-match signature power across all 4 copy levels × 4 masks × 2 detectors (`gated=False, passed=None`).
+- **Targeted rehearsal (`sandbox/results/rehearse_v1_exam_s43_s45.json`, `22afdaf`, `git_dirty=false`, `2076.4s`):**
+  - **Batch (`100 trials × 200 cmp`, `4×50`):** `real=0`: **`0.0400`** (`65.2s`, `PASS`); `real=20`: **`0.0400`** (`66.0s`, `PASS`).
+  - **`DMK-S43` `[0, 1, 2]` contrast (`raw` → `corrected`, `n_rep=400`):** `strand unbal_200_both`: `192 → 24`; `strand unbal_300_both`: `259 → 15` (`n=1000`: `619 → 45`); `strand unbal_200_one`: `100 → 18`; `strand unbal_300_one`: `179 → 17`; `strand first_kb`: `60 → 21`; `strand comb_unbal`: `71 → 17`; `activity unbal_200_one`: `89 → 20`; `activity unbal_300_one`: `98 → 19` (`n=1000`: `276 → 51`); `activity first_kb`: `40 → 22` (`n=1000`: `102 → 49`); `strand known_limit 0.20`: `397 → 29`; `0.30`: `400 → 32`. Pooled initial gated `signature_comp_aligned`: **`4.77%`** (`p <= 0.05`), **`0.95%`** (`p <= 0.01`), `min_tf=0.9975`, `max_fl=1/400`.
+  - **Ungated omnibus power (`copies=10`):** `strand [0,2,4]`: `366/400 (0.915)` vs `sg=400/400`; `activity [0,2,4]`: `230/400 (0.575)` vs `sg=393/400` (all other masks `397–400/400`).
+  - **Retry trace (`n_retries=10`):** `core:state:builtin` (`forced=True`, `init=0.9625` → `retry=0.9380`, `decided_by="retry"`); `strand:no_comp_change` (natural partial miss at `n=400`: passing siblings `[0,4]` stayed `decided_by="initial"`, missed `[1,2,3,5,6,7]` switched to `decided_by="retry"`).
+  - **Tests & Pass 20 review:** `465 passed, 59 warnings` at `OMP=4` (`62.69s`) and `OMP=1` (`66.43s`); **Pass 20: `PASS`** (0 `[CRITICAL]`, 0 `[IMPORTANT]`, 4 cosmetic `[MINOR]` notes; 0 seed collisions across all 45 exam settings × initial/retry × `n_workers ∈ {1,4,22}`).
+- **Updated Final-Exam Runtime Estimate (`22` workers, `n_rep=2000`, `n_batch_trials=2000`, `retry_n_rep=10,000`):**
+  - **Base run (0 retries):** `parity` `~24s` + `short_seq` `~15s` + `dmk_s39` `~2,630s` + `core_accuracy` `~650s` + `batch (2,000 trials × 2)` `~2,624s` + `exam_parts` `~9,755s` ≈ **`15,700s` (~4.4 hours)**.
+  - **Expected total (with ~3–5 ordinary/stress retries + 0–1 core retry, 0 batch retries):** **`~5.2–6.0 hours`** (`strand` retry ~9 min each, `activity` retry ~19 min each, `core` retry ~1 min).
+  - **Heavy-tail / bad-luck case:** **`~7.5–9.5 hours`** if `uneven_gene_lengths` / `comb_unbal_uneven_families` (`~60–67 min`) or 1 `batch` row (`~1.8 h` per `10,000`-trial retry) triggers a retry.
