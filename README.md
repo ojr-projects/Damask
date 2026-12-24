@@ -1,5 +1,7 @@
 # Damask
 
+> **Important statement on pooled composition:** The readouts describe the pooled sequences supplied. If one dataset mixes sequences of different composition, the mixture itself creates top-order signal, and the core reports it. That is a true property of the data and not necessarily shared biology. In simulation, a mixture in one group gave a signal in **400 of 400** runs although no gene had one. See [`docs/SIGNATURE_V1_GUIDE.md`](docs/SIGNATURE_V1_GUIDE.md) for worked examples (core, strand & activity detectors, user-supplied controls, and exploration).
+
 **Damask** is a statistical testing framework for **sparse (gapped) $k$-mers** on unanchored biological sequence corpora. Every test is formulated as a maximum-entropy / I-projection problem: project a prior $q$ onto the set of distributions matching all $(r-1)$-order sub-mask margins of a mask $S$, then test top-order residual structure (background tests `E2`–`E4` with exact Markov order $m = \min(r-1, \mathrm{span}-2)$ under `E3`, calibration and multiplicity control, contrast contexts `C1`–`C10` where a corpus label is an extra lattice coordinate, and mask-level quantitative decomposition with simplified `concentrated` / `diffuse` / `untested` labels). `E1` exact 1D fibre testing is retained only as an uncalibrated diagnostic under `explore()` / `damask.fibre`.
 
 - **Specification:** [`source_data/sparse_kmer_lattice_tests_proposal.md`](source_data/sparse_kmer_lattice_tests_proposal.md)
@@ -104,29 +106,31 @@ wi_res = pipeline.scan_within_sequence(single_strand_corp, mode="C7_strand", n_b
 - **`C8` (multi-genome meta-analysis):** Deferred post-Phase 4B.
 - **External data:** Never modify raw datasets in place; all validation and benchmark scripts read external corpora read-only.
 
-## Signature Mode (`signature` & `project`, branch `signature-mode`)
+## Signature & Detector Mode (v1.0, `damask.signature.v3`, branch `signature-mode`)
 
-Freeze pure top-order interaction signatures ($v = P_r(\log p_X - \log p_Y)$ for contrasts, $P_r(\log p_{\mathrm{fwd}} - \log p_{\mathrm{rc}})$ for strand, or $P_r\log p_X$ for single-corpus state) with schema `damask.signature.v2`, delete-one jackknife covariance, effective unit df, descriptive split-half reproducibility, independent-replicate `reproducibility_cosine` (one-sided 95% lower confidence limit), strict no-pseudocount support flags (`min_cell_count=15`), SHA-256 content hashes, and source-derived decoy panels (`n_decoys=99` default):
+All signature, reproducibility, split-half, decoy, projection, and detector paths share ONE unified control engine (`DMK-S39`). **Excess (`raw - control`) is the default everywhere**; raw and control vectors are stored alongside it. Controls may be `"builtin"` (100-nt windowed dinucleotide shuffles, `S=5`, paired unit+shuffle deletion), `"matched"` (user controls matched to units), `"unmatched"` (independent control corpus with its uncertainty added), or `"none"` (`no control`). Sequences shorter than one window use the whole sequence and record it.
+
+- **Worked examples (synthetic only):** [`docs/SIGNATURE_V1_GUIDE.md`](docs/SIGNATURE_V1_GUIDE.md)
+- **Calibrated detectors:** `detect_strand` (`sense - rc`) and `detect_activity` (`(sense - rc)_X - (sense - rc)_Y`) run a 1,000-flip strand-flip self-check (`> 8%` rejection -> `"failed self-check"`) and label every output `"calibrated"`, `"outside calibrated scope"`, `"untested"`, `"failed self-check"`, or `"no control"`.
+- **Warn, do not block:** Damask raises `ValueError` only when no answer can be computed, inputs are incompatible, or a content hash fails. Repeated decoys, shared inputs, duplicate sequences across families, and out-of-scope designs warn and label the result.
+- **Exploration view & ledger:** `damask.signature_explore.explore_signature` ranks excess words and indistinguishable word groups (never naming a single culprit inside a group), and `ExplorationLedger` tracks attempts with BH FDR. Every output carries the mandatory caution: *"Leads, not findings. Trying several masks, controls or groupings makes the p-values optimistic. Confirm on data you have not used."*
 
 ```bash
-# Freeze a contrast signature (grouping sequences by unit ID such as gene or construct)
-damask signature src.fa --name my_sig --kind contrast --labels labels.tsv \
-  --units units.tsv --masks '0,1,2;0,1,3' --strand single --aligned \
-  --n-decoys 99 --out my_sig.sig.json
+# Freeze an excess strand signature
+damask signature src.fa --name my_sig --kind strand --units units.tsv \
+  --masks '0,1,2;0,1,3' --control builtin --n-decoys 99 --out my_sig.sig.json
 
-# Project frozen signature(s) onto a target corpus (short-window dinucleotide-shuffle corrected)
-damask project target.fa --signature my_sig.sig.json --unrelated other1.sig.json \
-  --unrelated other2.sig.json --target-kind strand --units target_units.tsv \
-  --strand single --composition-window-bp 100 --n-composition-shuffles 5 \
-  --n-random-decoys 1000 --out proj.json
+# Run calibrated strand and activity detectors (with 1,000-flip self-check)
+damask detect-strand target.fa --units target_units.tsv --masks '0,1,2' --out strand.json
+damask detect-activity act.fa --labels labels.tsv --units act_units.tsv --masks '0,1,2' --out act.json
+
+# Explore ranked excess words and tied word groups with attempt ledger
+damask explore-signature my_sig.sig.json --ledger ledger.json --out explore.json
+
+# Project many signatures onto many datasets in one batch call
+damask batch-project --signature s1.sig.json --signature s2.sig.json \
+  --targets-manifest targets.json --mode confirm --out batch.json
 ```
-
-Key guardrails and known limits (`DMK-S29`–`DMK-S38`):
-- **Primary output (`theta_excess`, `DMK-S29`):** `project` reports `theta_raw`, `theta_composition` (averaged over `n_composition_shuffles` dinucleotide shuffles inside `composition_window_bp`-nt windows), and **`theta_excess = theta_raw - theta_composition`** (primary, with paired unit delete-one jackknife CI and Holm-adjusted `p_adj`). Lower-order cancellation holds for one **homogeneous** corpus, not for mixtures of differing neighbour-base composition (`DMK-S35`). Composition shifts *inside* a single window are not removed, and the correction costs power. Strand designs are substantially safer than two-group contrasts.
-- **No `transfer_claim_supported` Boolean (`DMK-S30`):** `project` reports evidence only (`theta_excess`, CI, `p_adj`, `alignment_cos`, `direction` in `{"aligned", "reversed", "zero", "untested"}`, and unpooled decoy ranks with `N`). Decoy ranks are **not** adjusted across signatures or masks, and separate `project` calls are **not** adjusted together (`DMK-S37`). Whether a transfer is supported is decided by a pre-specified rule in the frozen analysis plan for one primary source, target, and mask.
-- **Decoy checks (`DMK-S32`):** Duplicate `unrelated_decoys` (by content hash, input hash, or vector) and decoys sharing a source `input_hash`/`content_hash` are refused. Optional `required_n_permuted_decoys` / `required_n_unrelated_decoys` (e.g., `19` or `99`) refuse ranking if fewer decoys survive. Warnings fire when decoys are less reproducible than the source.
-- **Shared units & independent reproducibility (`DMK-S31`, `DMK-S33`):** Units shared across both contrast classes are deleted together (partial overlap is refused). Use `damask.signature.reproducibility_cosine(sig_a, sig_b)` on two **independent** signatures for a one-sided 95% lower confidence limit on cosine similarity (overall and antisymmetric).
-- **Additional limits (`DMK-S36`, `DMK-S37`):** Confidence intervals reflect target sampling uncertainty only (`w` is fixed). `cos(w, u_excess)` is shrunk towards zero by target noise. Any cell below `min_cell_count` (or zero in a delete-one replicate) in raw or any shuffle marks the entire mask `untested` with no pseudocounts. Identical units return `untested: zero_unit_variance`. Rare long repeats with unbalanced classes can inflate false calls (`149/1000` at 30 vs 200 units); power is low near `max_unit_share`.
 
 ## Running Tests
 

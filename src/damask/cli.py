@@ -772,6 +772,45 @@ def _parse_masks_arg(raw: str | None, orders: tuple[int, ...], max_span: int) ->
     return out
 
 
+def _build_control_spec(args: argparse.Namespace) -> Any:
+    from damask import signature as sig_mod
+
+    c_kind = getattr(args, "control", "builtin")
+    c_fa = getattr(args, "control_fasta", None)
+    if c_kind in ("matched", "unmatched"):
+        if c_fa is None:
+            raise ValueError(f"--control {c_kind} requires --control-fasta")
+        c_base = io.load_corpus(c_fa, strand_mode=args.strand, lowercase_policy=args.lowercase)
+        c_lbl_p = getattr(args, "control_labels", None)
+        c_labels = (
+            _read_seq_annotations(c_lbl_p, c_base.seq_ids, kind="int")
+            if c_lbl_p is not None
+            else None
+        )
+        c_uid_p = getattr(args, "control_units", None)
+        c_uids = _read_unit_ids(c_uid_p, c_base.seq_ids) if c_uid_p is not None else None
+        c_corp = Corpus(
+            concat_bases=c_base.concat_bases,
+            offsets=c_base.offsets,
+            seq_ids=c_base.seq_ids,
+            strand_mode=c_base.strand_mode,
+            labels=c_labels,
+        )
+        return sig_mod.ControlSpec(
+            kind=c_kind,
+            corpus=c_corp,
+            unit_ids=c_uids,
+            labels=c_labels,
+            window_bp=getattr(args, "composition_window_bp", 100),
+            n_shuffles=getattr(args, "n_composition_shuffles", 5),
+        )
+    return sig_mod.ControlSpec(
+        kind=c_kind,
+        window_bp=getattr(args, "composition_window_bp", 100),
+        n_shuffles=getattr(args, "n_composition_shuffles", 5),
+    )
+
+
 def _cmd_signature(args: argparse.Namespace) -> int:
     from damask import signature as sig_mod
 
@@ -787,11 +826,13 @@ def _cmd_signature(args: argparse.Namespace) -> int:
         strand_mode=base_c.strand_mode,
         labels=labels,
     )
+    ctrl = _build_control_spec(args)
     sig = sig_mod.build_signature(
         corp,
         mlist,
         name=args.name,
         kind=args.kind,
+        control=ctrl,
         unit_kind=args.unit_kind,
         unit_ids=unit_ids,
         unit_mode=args.unit_mode,
@@ -809,6 +850,10 @@ def _cmd_signature(args: argparse.Namespace) -> int:
         {
             "name": sig.name,
             "kind": sig.kind,
+            "control_kind": sig.control_kind,
+            "calibration_label": sig.calibration_label,
+            "scope_reasons": list(sig.scope_reasons),
+            "warnings": list(sig.warnings),
             "out": str(out_p),
             "content_hash": sig.content_hash,
             "n_masks": len(sig.entries),
@@ -833,10 +878,12 @@ def _cmd_project(args: argparse.Namespace) -> int:
         strand_mode=base_c.strand_mode,
         labels=labels,
     )
+    ctrl = _build_control_spec(args)
     results = sig_mod.project_signatures(
         sigs,
         corp,
         target_kind=args.target_kind,
+        control=ctrl,
         unit_ids=unit_ids,
         unit_mode=args.unit_mode,
         block_size=args.block_size,
@@ -851,10 +898,122 @@ def _cmd_project(args: argparse.Namespace) -> int:
         rank_stat=args.rank_stat,
         alpha=args.alpha,
         min_cell_count=args.min_cell_count,
+        n_strand_flips=args.n_strand_flips,
         seed=args.seed,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     _write_json(args.out, [r.to_dict() for r in results])
+    return 0
+
+
+def _cmd_detect(args: argparse.Namespace) -> int:
+    from damask import signature as sig_mod
+
+    orders = _parse_orders(args.orders)
+    mlist = _parse_masks_arg(args.masks, orders, args.max_span)
+    base_c = io.load_corpus(args.fasta, strand_mode=args.strand, lowercase_policy=args.lowercase)
+    labels = _read_seq_annotations(args.labels, base_c.seq_ids, kind="int") if getattr(args, "labels", None) is not None else None
+    unit_ids = _read_unit_ids(args.units, base_c.seq_ids) if args.units is not None else None
+    corp = Corpus(
+        concat_bases=base_c.concat_bases,
+        offsets=base_c.offsets,
+        seq_ids=base_c.seq_ids,
+        strand_mode=base_c.strand_mode,
+        labels=labels,
+    )
+    ctrl = _build_control_spec(args)
+    sig = sig_mod.load_signature(args.signature) if args.signature is not None else None
+    if args.detector_kind == "strand":
+        res = sig_mod.detect_strand(
+            corp, mlist, signature=sig, unit_ids=unit_ids, control=ctrl,
+            min_cell_count=args.min_cell_count, n_strand_flips=args.n_strand_flips,
+            alpha=args.alpha, seed=args.seed,
+        )
+    else:
+        res = sig_mod.detect_activity(
+            corp, mlist, signature=sig, labels=labels, label_x=args.label_x, label_y=args.label_y,
+            unit_ids=unit_ids, control=ctrl, min_cell_count=args.min_cell_count,
+            n_strand_flips=args.n_strand_flips, alpha=args.alpha, seed=args.seed,
+        )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out, [r.to_dict() for r in res])
+    return 0
+
+
+def _cmd_explore_signature(args: argparse.Namespace) -> int:
+    from damask import signature as sig_mod
+    from damask import signature_explore as exp_mod
+
+    if args.input.suffix.lower() == ".json":
+        src = sig_mod.load_signature(args.input)
+        mlist = _parse_masks_arg(args.masks, _parse_orders(args.orders), args.max_span) if args.masks else None
+        res = exp_mod.explore_signature(src, masks=mlist, top_k_per_mask=args.top_k, top_k_overall=args.top_k)
+    else:
+        orders = _parse_orders(args.orders)
+        mlist = _parse_masks_arg(args.masks, orders, args.max_span)
+        base_c = io.load_corpus(args.input, strand_mode=args.strand, lowercase_policy=args.lowercase)
+        labels = _read_seq_annotations(args.labels, base_c.seq_ids, kind="int") if args.labels is not None else None
+        unit_ids = _read_unit_ids(args.units, base_c.seq_ids) if args.units is not None else None
+        corp = Corpus(
+            concat_bases=base_c.concat_bases,
+            offsets=base_c.offsets,
+            seq_ids=base_c.seq_ids,
+            strand_mode=base_c.strand_mode,
+            labels=labels,
+        )
+        ctrl = _build_control_spec(args)
+        res = exp_mod.explore_signature(
+            corp, masks=mlist, name=args.input.stem, kind=args.kind, control=ctrl,
+            unit_ids=unit_ids, labels=labels, min_cell_count=args.min_cell_count,
+            top_k_per_mask=args.top_k, top_k_overall=args.top_k, seed=args.seed,
+        )
+    if args.ledger is not None:
+        ledger = exp_mod.ExplorationLedger.load(args.ledger) if args.ledger.exists() else exp_mod.ExplorationLedger()
+        ledger.record(res, dataset_name=args.input.stem)
+        ledger.save(args.ledger)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out, res.to_dict())
+    return 0
+
+
+def _cmd_batch_project(args: argparse.Namespace) -> int:
+    from damask import signature as sig_mod
+
+    sigs = [sig_mod.load_signature(p) for p in args.signatures]
+    manifest = json.loads(args.targets_manifest.read_text(encoding="utf-8"))
+    tspecs: list[Any] = []
+    for item in manifest:
+        fa = Path(item["fasta"])
+        c_base = io.load_corpus(fa, strand_mode=item.get("strand", "single"), lowercase_policy=item.get("lowercase", "upper"))
+        lbl_p = Path(item["labels"]) if item.get("labels") else None
+        labels = _read_seq_annotations(lbl_p, c_base.seq_ids, kind="int") if lbl_p is not None else None
+        uid_p = Path(item["units"]) if item.get("units") else None
+        uids = _read_unit_ids(uid_p, c_base.seq_ids) if uid_p is not None else None
+        corp = Corpus(
+            concat_bases=c_base.concat_bases, offsets=c_base.offsets, seq_ids=c_base.seq_ids,
+            strand_mode=c_base.strand_mode, labels=labels,
+        )
+        tspecs.append(
+            sig_mod.TargetSpec(
+                name=str(item["name"]),
+                corpus=corp,
+                target_kind=item["target_kind"],
+                unit_ids=uids,
+                labels=labels,
+                label_x=int(item.get("label_x", 1)),
+                label_y=int(item.get("label_y", 0)),
+                control=item.get("control", "builtin"),
+            )
+        )
+    tbl = sig_mod.batch_project(
+        sigs, tspecs, mode=args.mode, alpha=args.alpha,
+        min_cell_count=args.min_cell_count,
+        composition_window_bp=args.composition_window_bp,
+        n_composition_shuffles=args.n_composition_shuffles,
+        seed=args.seed,
+    )
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(args.out, tbl.to_dict())
     return 0
 
 
@@ -1034,17 +1193,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_win.set_defaults(handler=_cmd_windows)
 
-    p_sig = sub.add_parser("signature", help="Build and freeze a versioned top-order signature JSON.")
+    p_sig = sub.add_parser("signature", help="Build and freeze a versioned excess signature JSON (v3).")
     p_sig.add_argument("fasta", type=Path, help="Input sequence file.")
     p_sig.add_argument("--name", required=True, help="Signature identifier.")
-    p_sig.add_argument("--kind", choices=("state", "contrast", "strand"), required=True, help="Signature kind.")
-    p_sig.add_argument("--labels", type=Path, default=None, help="TSV labels (required for --kind contrast).")
+    p_sig.add_argument("--kind", choices=("state", "contrast", "strand", "activity"), required=True, help="Signature kind.")
+    p_sig.add_argument("--labels", type=Path, default=None, help="TSV labels (required for contrast/activity).")
     p_sig.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs (gene/construct/block).")
     p_sig.add_argument("--unit-kind", default=None, help="Descriptive name for resampling unit (default: 'block' if --unit-mode block, else 'sequence').")
     p_sig.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
     p_sig.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block (default: 50000).")
-    p_sig.add_argument("--label-x", type=int, default=1, help="Label integer for class X in contrast mode (default: 1).")
-    p_sig.add_argument("--label-y", type=int, default=0, help="Label integer for class Y in contrast mode (default: 0).")
+    p_sig.add_argument("--label-x", type=int, default=1, help="Label integer for class X (default: 1).")
+    p_sig.add_argument("--label-y", type=int, default=0, help="Label integer for class Y (default: 0).")
+    p_sig.add_argument("--control", choices=("builtin", "matched", "unmatched", "none"), default="builtin", help="Control type (default: builtin).")
+    p_sig.add_argument("--control-fasta", type=Path, default=None, help="Control FASTA for matched/unmatched control.")
+    p_sig.add_argument("--control-units", type=Path, default=None, help="Optional TSV unit IDs for control FASTA.")
+    p_sig.add_argument("--control-labels", type=Path, default=None, help="Optional TSV labels for control FASTA.")
+    p_sig.add_argument("--composition-window-bp", type=int, default=100, help="Window length (bp) for control/shuffle (default: 100).")
+    p_sig.add_argument("--n-composition-shuffles", type=int, default=5, help="Dinucleotide shuffles per window for builtin control (default: 5).")
     p_sig.add_argument("--masks", default=None, help="Explicit semicolon-separated masks, e.g. '0,1,2;0,1,3'.")
     p_sig.add_argument("--orders", default="3", help="Orders when --masks omitted (default: 3).")
     p_sig.add_argument("--max-span", type=int, default=4, help="Max span when --masks omitted (default: 4).")
@@ -1061,26 +1226,93 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj.add_argument("fasta", type=Path, help="Target sequence file.")
     p_proj.add_argument("--signature", dest="signatures", type=Path, action="append", required=True, help="Frozen signature JSON (repeatable).")
     p_proj.add_argument("--unrelated", type=Path, action="append", default=None, help="Unrelated-assay decoy signature JSON (repeatable).")
-    p_proj.add_argument("--target-kind", choices=("state", "contrast", "strand"), required=True, help="Target kind.")
-    p_proj.add_argument("--labels", type=Path, default=None, help="TSV labels (required for --target-kind contrast).")
+    p_proj.add_argument("--target-kind", choices=("state", "contrast", "strand", "activity"), required=True, help="Target kind.")
+    p_proj.add_argument("--labels", type=Path, default=None, help="TSV labels (required for contrast/activity).")
     p_proj.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs.")
     p_proj.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
     p_proj.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block.")
-    p_proj.add_argument("--label-x", type=int, default=1, help="Label integer for class X in contrast mode (default: 1).")
-    p_proj.add_argument("--label-y", type=int, default=0, help="Label integer for class Y in contrast mode (default: 0).")
+    p_proj.add_argument("--label-x", type=int, default=1, help="Label integer for class X (default: 1).")
+    p_proj.add_argument("--label-y", type=int, default=0, help="Label integer for class Y (default: 0).")
+    p_proj.add_argument("--control", choices=("builtin", "matched", "unmatched", "none"), default="builtin", help="Control type (default: builtin).")
+    p_proj.add_argument("--control-fasta", type=Path, default=None, help="Control FASTA for matched/unmatched control.")
+    p_proj.add_argument("--control-units", type=Path, default=None, help="Optional TSV unit IDs for control FASTA.")
+    p_proj.add_argument("--control-labels", type=Path, default=None, help="Optional TSV labels for control FASTA.")
     p_proj.add_argument("--strand", choices=("single", "both"), default="single", help="Target strand mode (default: single).")
     p_proj.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
     p_proj.add_argument("--n-random-decoys", type=int, default=1000, help="Number of isotropic subspace decoys (default: 1000).")
     p_proj.add_argument("--required-n-permuted-decoys", type=int, default=None, help="Minimum surviving permuted-source decoys required to rank (e.g. 19 or 99).")
     p_proj.add_argument("--required-n-unrelated-decoys", type=int, default=None, help="Minimum surviving unrelated-assay decoys required to rank (e.g. 19 or 99).")
-    p_proj.add_argument("--composition-window-bp", type=int, default=100, help="Window length (bp) for dinucleotide-shuffle composition correction (default: 100).")
+    p_proj.add_argument("--composition-window-bp", type=int, default=100, help="Window length (bp) for control/shuffle (default: 100).")
     p_proj.add_argument("--n-composition-shuffles", type=int, default=5, help="Number of dinucleotide shuffles per window (default: 5).")
+    p_proj.add_argument("--n-strand-flips", type=int, default=0, help="Optional strand-flip self-check draws (0 disables).")
     p_proj.add_argument("--rank-stat", choices=("abs_cos", "abs_theta", "abs_t"), default="abs_cos", help="Decoy ranking statistic (default: abs_cos).")
     p_proj.add_argument("--alpha", type=float, default=0.05, help="Holm FWER alpha (default: 0.05).")
     p_proj.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (default: 15).")
     p_proj.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     p_proj.add_argument("--out", type=Path, required=True, help="Output projection JSON path.")
     p_proj.set_defaults(handler=_cmd_project)
+
+    for det_name in ("strand", "activity"):
+        p_det = sub.add_parser(f"detect-{det_name}", help=f"Run calibrated {det_name} detector with 1,000-flip self-check.")
+        p_det.set_defaults(detector_kind=det_name, handler=_cmd_detect)
+        p_det.add_argument("fasta", type=Path, help="Input oriented single-strand sequence file.")
+        p_det.add_argument("--signature", type=Path, default=None, help="Optional frozen signature JSON (omnibus if omitted).")
+        if det_name == "activity":
+            p_det.add_argument("--labels", type=Path, required=True, help="TSV labels.")
+            p_det.add_argument("--label-x", type=int, default=1, help="Label integer for class X (default: 1).")
+            p_det.add_argument("--label-y", type=int, default=0, help="Label integer for class Y (default: 0).")
+        p_det.add_argument("--units", type=Path, default=None, help="Optional TSV family/unit IDs.")
+        p_det.add_argument("--control", choices=("builtin", "matched", "unmatched", "none"), default="builtin")
+        p_det.add_argument("--control-fasta", type=Path, default=None)
+        p_det.add_argument("--control-units", type=Path, default=None)
+        p_det.add_argument("--control-labels", type=Path, default=None)
+        p_det.add_argument("--composition-window-bp", type=int, default=100)
+        p_det.add_argument("--n-composition-shuffles", type=int, default=5)
+        p_det.add_argument("--n-strand-flips", type=int, default=1000)
+        p_det.add_argument("--masks", default=None)
+        p_det.add_argument("--orders", default="3")
+        p_det.add_argument("--max-span", type=int, default=4)
+        p_det.add_argument("--strand", choices=("single",), default="single")
+        p_det.add_argument("--lowercase", choices=("upper", "mask"), default="upper")
+        p_det.add_argument("--min-cell-count", type=int, default=15)
+        p_det.add_argument("--alpha", type=float, default=0.05)
+        p_det.add_argument("--seed", type=int, default=0)
+        p_det.add_argument("--out", type=Path, required=True)
+
+    p_exp = sub.add_parser("explore-signature", help="Rank excess words and tied word groups (leads, not findings).")
+    p_exp.add_argument("input", type=Path, help="Frozen signature JSON or sequence FASTA.")
+    p_exp.add_argument("--kind", choices=("state", "contrast", "strand", "activity"), default="strand")
+    p_exp.add_argument("--labels", type=Path, default=None)
+    p_exp.add_argument("--units", type=Path, default=None)
+    p_exp.add_argument("--control", choices=("builtin", "matched", "unmatched", "none"), default="builtin")
+    p_exp.add_argument("--control-fasta", type=Path, default=None)
+    p_exp.add_argument("--control-units", type=Path, default=None)
+    p_exp.add_argument("--control-labels", type=Path, default=None)
+    p_exp.add_argument("--composition-window-bp", type=int, default=100)
+    p_exp.add_argument("--n-composition-shuffles", type=int, default=5)
+    p_exp.add_argument("--masks", default=None)
+    p_exp.add_argument("--orders", default="3")
+    p_exp.add_argument("--max-span", type=int, default=4)
+    p_exp.add_argument("--strand", choices=("single", "both"), default="single")
+    p_exp.add_argument("--lowercase", choices=("upper", "mask"), default="upper")
+    p_exp.add_argument("--min-cell-count", type=int, default=15)
+    p_exp.add_argument("--top-k", type=int, default=12)
+    p_exp.add_argument("--ledger", type=Path, default=None, help="Optional ledger JSON to append attempt rows.")
+    p_exp.add_argument("--seed", type=int, default=0)
+    p_exp.add_argument("--out", type=Path, required=True)
+    p_exp.set_defaults(handler=_cmd_explore_signature)
+
+    p_bat = sub.add_parser("batch-project", help="Project many signatures against many datasets (Holm/BH).")
+    p_bat.add_argument("--signature", dest="signatures", type=Path, action="append", required=True)
+    p_bat.add_argument("--targets-manifest", type=Path, required=True, help="JSON list of target specs.")
+    p_bat.add_argument("--mode", choices=("confirm", "explore"), default="confirm")
+    p_bat.add_argument("--composition-window-bp", type=int, default=100)
+    p_bat.add_argument("--n-composition-shuffles", type=int, default=5)
+    p_bat.add_argument("--min-cell-count", type=int, default=15)
+    p_bat.add_argument("--alpha", type=float, default=0.05)
+    p_bat.add_argument("--seed", type=int, default=0)
+    p_bat.add_argument("--out", type=Path, required=True)
+    p_bat.set_defaults(handler=_cmd_batch_project)
 
     return parser
 
