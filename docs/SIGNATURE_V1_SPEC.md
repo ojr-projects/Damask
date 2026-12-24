@@ -120,9 +120,11 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 
 ## 7. The paper
 
-1. The core idea: describing datasets after lower orders are removed.
-2. The two detectors, with their exam.
-3. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
+**Headline: transfer.** A signature frozen in one dataset is tested in independent sequence sets, without lining anything up on an event. The detectors support this; they are no longer the centrepiece (O.J.R., 24 December 2026).
+
+1. The core idea: describing whole datasets by the structure left after lower orders are removed, then freezing that description.
+2. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
+3. The two detectors, with their exam, as the evidence that the test can be trusted.
 4. The open interface, with one worked example of a user-supplied control.
 
 **Novelty** (survey, 24 December 2026, corrected the same day after the closest paper was read). *Could someone get the same result easily with another tool?* **Partly, yes.** A short script of about 56 lines reproduced the core calculation, and existing work already gives the lower-order-removed vector (Posfai et al. 2025) and uses the same kind of log-linear test on bases at fixed positions around point mutations (Zhu et al. 2017, MutationMotif). The survey did not find the whole workflow in one place, which does not prove it is absent.
