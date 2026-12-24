@@ -167,7 +167,7 @@ def test_coordinate_mismatch_and_non_palindromic_strand_mask() -> None:
     res = signature.project_signature(sig_mix, c_single, target_kind="strand", n_random_decoys=20, n_composition_shuffles=2, n_omnibus_boot=99)
     assert res[0].mask == m_np
     assert res[0].status == "untested"
-    assert res[0].untested_reason == "non_palindromic_mask"
+    assert res[0].untested_reason == "asymmetric_gap_not_supported_in_strand_mode"
 
 
 def test_rank_p_ties_abs_and_no_supported_boolean() -> None:

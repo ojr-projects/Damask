@@ -156,14 +156,14 @@ def test_short_sequence_whole_window_recorded() -> None:
 def test_activity_detector_disjoint_and_paired_units() -> None:
     """Fails if activity detector fails to separate planted group or handle paired shared units."""
     m3 = Mask((0, 1, 2))
-    cx, _ = _planted_strand(40, 2000, (3, 0, 2), 15, seed=401)
+    cx, _ = _planted_strand(40, 2000, (3, 0, 2), 20, seed=401)
     cy, _ = _planted_strand(40, 2000, (3, 0, 2), 0, seed=402)
     seqs = [cx.seq_view(i) for i in range(40)] + [cy.seq_view(i) for i in range(40)]
     lbl = np.array([1] * 40 + [0] * 40, dtype=np.int32)
     uids_disj = [f"x{i}" for i in range(40)] + [f"y{i}" for i in range(40)]
     corp_disj = io.corpus_from_sequences(seqs, strand_mode="single", labels=lbl)
 
-    res = detect_activity(corp_disj, [m3], unit_ids=uids_disj, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=200, seed=10)[0]
+    res = detect_activity(corp_disj, [m3], unit_ids=uids_disj, n_composition_shuffles=5, n_omnibus_boot=499, n_strand_flips=200, seed=10)[0]
     assert res.status == "tested"
     assert res.calibration_label == "calibrated"
     assert res.paired_units is False
@@ -353,3 +353,93 @@ def test_cli_v1_subcommands_smoke(tmp_path: Path) -> None:
     out_bt = tmp_path / "batch.json"
     assert cli.main(["batch-project", "--signature", str(sig_p), "--targets-manifest", str(manifest), "--mode", "explore", "--n-composition-shuffles", "2", "--out", str(out_bt)]) == 0
     assert json.loads(out_bt.read_text(encoding="utf-8"))["caution"] == EXPLORATION_CAUTION
+
+
+def test_asymmetric_gap_refused_and_symmetric_gaps_calibrated() -> None:
+    """Fails if asymmetric gaps run in strand/activity mode or symmetric gaps fail calibration."""
+    m_asym = Mask((0, 1, 3))
+    m_sym3 = Mask((0, 2, 4))
+    m_sym4 = Mask((0, 1, 5, 6))
+    cx, ux = _planted_strand(40, 2500, (3, 0, 2), 0, seed=1001)
+    cy, uy = _planted_strand(40, 2500, (3, 0, 2), 0, seed=1002)
+    lbl = np.array([1] * 40 + [0] * 40, dtype=np.int32)
+    c_act = io.corpus_from_sequences([cx.seq_view(i) for i in range(40)] + [cy.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
+    u_act = [f"x{i}" for i in range(40)] + [f"y{i}" for i in range(40)]
+
+    sig = build_signature(cx, [m_asym, m_sym3, m_sym4], name="gaps", kind="strand", unit_ids=ux, n_decoys=0, n_composition_shuffles=2, seed=1)
+    assert sig.entries[0].status == "untested"
+    assert sig.entries[0].untested_reason == "asymmetric_gap_not_supported_in_strand_mode"
+    assert sig.entries[1].status == "tested" and sig.entries[1].calibration_label == "calibrated"
+    assert sig.entries[2].status == "tested" and sig.entries[2].calibration_label == "calibrated"
+
+    ds = detect_strand(cx, [m_asym, m_sym3, m_sym4], unit_ids=ux, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=100, seed=2)
+    assert ds[0].status == "untested" and ds[0].untested_reason == "asymmetric_gap_not_supported_in_strand_mode"
+    assert ds[1].status == "tested" and ds[2].status == "tested"
+
+    da = detect_activity(c_act, [m_asym, m_sym3], unit_ids=u_act, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=100, seed=3)
+    assert da[0].status == "untested" and da[0].untested_reason == "asymmetric_gap_not_supported_in_strand_mode"
+    assert da[1].status == "tested"
+
+
+def test_strong_local_strand_skew_warning_fires_and_stays_silent_on_uniform() -> None:
+    """Fails if Spec §3 strong local GC strand-skew warning disappears or false-alarms on uniform."""
+    m3 = Mask((0, 1, 2))
+    rng = np.random.default_rng(1101)
+    # 300-bp island with strong GC skew ~0.29 (G=0.39, C=0.21, A=0.20, T=0.20)
+    skew_seqs = []
+    for _ in range(40):
+        s = rng.integers(0, 4, size=1500, dtype=np.uint8)
+        s[:300] = rng.choice(4, size=300, p=[0.20, 0.21, 0.39, 0.20]).astype(np.uint8)
+        skew_seqs.append(s)
+    c_skew = io.corpus_from_sequences(skew_seqs, strand_mode="single")
+    uids = [f"g{i}" for i in range(40)]
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always", UserWarning)
+        r_sk = detect_strand(c_skew, [m3], unit_ids=uids, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=100, seed=1)[0]
+    assert "strong_local_strand_skew" in r_sk.warnings
+    assert any("strong local gc strand skew" in str(w.message).lower() for w in rec)
+
+    c_uni, u_uni = _planted_strand(40, 1500, (3, 0, 2), 0, seed=1102)
+    r_un = detect_strand(c_uni, [m3], unit_ids=u_uni, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=100, seed=2)[0]
+    assert "strong_local_strand_skew" not in r_un.warnings
+
+
+def test_activity_strand_flip_sound_planted_halved_se_and_ungrouped() -> None:
+    """Fails if detect_activity strand-flip mislabels sound data or misses halved SE / ungrouped copies."""
+    m3 = Mask((0, 1, 2))
+    cx0, _ = _planted_strand(40, 1500, (3, 0, 2), 0, seed=1201)
+    cy0, _ = _planted_strand(40, 1500, (3, 0, 2), 0, seed=1202)
+    cx20, _ = _planted_strand(40, 1500, (3, 0, 2), 20, seed=1203)
+    lbl = np.array([1] * 40 + [0] * 40, dtype=np.int32)
+    u = [f"x{i}" for i in range(40)] + [f"y{i}" for i in range(40)]
+
+    c_null = io.corpus_from_sequences([cx0.seq_view(i) for i in range(40)] + [cy0.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
+    c_sig = io.corpus_from_sequences([cx20.seq_view(i) for i in range(40)] + [cy0.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
+
+    r_null = detect_activity(c_null, [m3], unit_ids=u, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=1)[0]
+    assert r_null.strand_flip_check is not None and r_null.strand_flip_check.passed is True
+    assert r_null.calibration_label == "calibrated"
+
+    r_sig = detect_activity(c_sig, [m3], unit_ids=u, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=2)[0]
+    assert r_sig.strand_flip_check is not None and r_sig.strand_flip_check.passed is True
+    assert r_sig.calibration_label == "calibrated"
+
+    r_half = detect_activity(c_null, [m3], unit_ids=u, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=500, seed=3, _se_scale=0.5)[0]
+    assert r_half.strand_flip_check is not None and r_half.strand_flip_check.passed is False
+    assert r_half.calibration_label == "failed self-check"
+
+    # Labelled-but-ungrouped copies in activity detector
+    sx_d = [cx0.seq_view(i) for i in range(25)] * 2
+    sy_d = [cy0.seq_view(i) for i in range(25)] * 2
+    lbl_d = np.array([1] * 50 + [0] * 50, dtype=np.int32)
+    c_d = io.corpus_from_sequences(sx_d + sy_d, strand_mode="single", labels=lbl_d)
+    fams = [f"fx{i}" for i in range(25)] * 2 + [f"fy{i}" for i in range(25)] * 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        r_d = detect_activity(
+            c_d, [m3], unit_ids=[f"r{i}" for i in range(100)],
+            n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=500, seed=4,
+            _flip_unit_ids=fams,
+        )[0]
+    assert r_d.strand_flip_check is not None and r_d.strand_flip_check.passed is False
+    assert r_d.calibration_label == "failed self-check"

@@ -1472,6 +1472,45 @@ def _find_duplicate_seqs_across_families(
     return sum(1 for uids in seen.values() if len(uids) >= 2)
 
 
+def _check_strong_local_skew(
+    corpus: Corpus,
+    *,
+    window_bp: int = 300,
+    skew_thresh: float = 0.25,
+    frac_seqs_thresh: float = 0.15,
+    min_gc: int = 165,
+) -> tuple[bool, float]:
+    """Detect strong local GC strand skew in non-overlapping ``window_bp`` windows (Spec §3 known limit)."""
+    if corpus.n_seqs == 0:
+        return False, 0.0
+    cb = corpus.concat_bases
+    offs = corpus.offsets
+    n_checked = 0
+    n_flagged = 0
+    w = int(window_bp)
+    for i in range(corpus.n_seqs):
+        o0, o1 = int(offs[i]), int(offs[i + 1])
+        ln = o1 - o0
+        if ln < w:
+            continue
+        n_checked += 1
+        seq = cb[o0:o1]
+        n_win = ln // w
+        blocks = seq[: n_win * w].reshape(n_win, w)
+        g_cnt = np.sum(blocks == 2, axis=1)
+        c_cnt = np.sum(blocks == 1, axis=1)
+        gc_tot = g_cnt + c_cnt
+        ok = gc_tot >= min_gc
+        if np.any(ok):
+            skew = np.abs(g_cnt[ok] - c_cnt[ok]) / gc_tot[ok]
+            if bool(np.any(skew >= skew_thresh)):
+                n_flagged += 1
+    if n_checked == 0:
+        return False, 0.0
+    frac = float(n_flagged / n_checked)
+    return (frac >= frac_seqs_thresh), frac
+
+
 # ---------------------------------------------------------------------------
 # Unified windowing & counting
 # ---------------------------------------------------------------------------
@@ -2046,6 +2085,53 @@ def _prepare_span_cache(
     )
 
 
+def _bundle_cache_key(tgt_bundle: _DatasetWindowBundle) -> tuple[int, int, bytes]:
+    wc = tgt_bundle.w_corp
+    h = hashlib.sha256()
+    h.update(wc.offsets.tobytes())
+    h.update(wc.concat_bases.tobytes())
+    return (wc.n_seqs, wc.total_bases, h.digest())
+
+
+def _get_or_prepare_span_cache(
+    cache_map: dict[tuple[int, int, bytes], _PreparedSpanCache],
+    corpus: Corpus,
+    *,
+    kind: SignatureKind,
+    ctrl: ControlSpec,
+    unit_ids: Sequence[Hashable] | None,
+    unit_mode: Literal["sequence", "block"],
+    block_size: int,
+    max_blocks: int,
+    labels: np.ndarray | None,
+    label_x: int,
+    label_y: int,
+    min_span: int,
+    seed: int,
+    warn_comp: bool = True,
+) -> _PreparedSpanCache:
+    """Reuse shuffled/control caches whenever windowed sequences are identical (order-invariant)."""
+    win_bp = None if ctrl.kind == "none" else int(ctrl.window_bp)
+    tgt_bundle = _prepare_windowed_bundle(
+        corpus, kind=kind, unit_ids=unit_ids, unit_mode=unit_mode,
+        block_size=block_size, max_blocks=max_blocks, labels=labels,
+        label_x=label_x, label_y=label_y, window_bp=win_bp, min_span=min_span,
+    )
+    key = _bundle_cache_key(tgt_bundle)
+    existing = cache_map.get(key)
+    if existing is not None:
+        return existing
+    span_tag = _derive_seed(301, tgt_bundle.w_corp.n_seqs, tgt_bundle.w_corp.total_bases)
+    sc = _prepare_span_cache(
+        corpus, kind=kind, ctrl=ctrl, unit_ids=unit_ids, unit_mode=unit_mode,
+        block_size=block_size, max_blocks=max_blocks, labels=labels,
+        label_x=label_x, label_y=label_y, min_span=min_span, seed=seed,
+        span_tag=span_tag, warn_comp=warn_comp,
+    )
+    cache_map[key] = sc
+    return sc
+
+
 def _estimate_dataset_mask(
     span_cache: _PreparedSpanCache,
     mask: Mask,
@@ -2063,6 +2149,25 @@ def _estimate_dataset_mask(
     """Single unified path computing raw, control, excess, excess cov & omnibus."""
     order = mask.order
     n_words = ALPHABET_SIZE ** order
+    if kind in ("strand", "activity") and not mask.is_palindromic:
+        nan_v = np.full(n_words, np.nan, dtype=np.float64)
+        return _DatasetMaskEstimate(
+            mask=mask, order=order, kind=kind, control_kind=ctrl.kind,
+            status="untested", untested_reason="asymmetric_gap_not_supported_in_strand_mode",
+            paired_units=(kind == "strand"),
+            u_raw=nan_v.copy(), u_ctrl=nan_v.copy(), u_excess=nan_v.copy(),
+            groups=[], raw_groups=[], covariance=None,
+            n_units=0, n_units_x=0, n_units_y=0,
+            effective_n_units=0.0, effective_n_units_x=0.0, effective_n_units_y=0.0,
+            df_units=0.0, df_units_x=0.0, df_units_y=0.0,
+            max_unit_share=1.0, max_unit_share_x=1.0, max_unit_share_y=1.0,
+            min_observed_cell=0, support_mask=np.zeros(n_words, dtype=bool),
+            omnibus_stat=float("nan"), omnibus_p=float("nan"),
+            raw_omnibus_stat=float("nan"), raw_omnibus_p=float("nan"),
+            short_sequence_used_whole=span_cache.tgt_bundle.short_sequence_used_whole,
+            n_short_sequences=span_cache.tgt_bundle.n_short_sequences,
+            composition_match=span_cache.comp_match,
+        )
     tgt_rc = _count_bundle_mask(span_cache.tgt_bundle.w_corp, span_cache.tgt_bundle, mask, kind)
 
     nu, nx, ny, eu, ex, ey, smax, smax_x, smax_y, dfu, dfx, dfy = _counts_unit_metrics(tgt_rc)
@@ -2845,12 +2950,24 @@ def build_signature(
         msg = f"Detected {n_dup} duplicate sequence(s) across distinct units/families."
         warnings.warn(msg, UserWarning, stacklevel=2)
         sig_warnings.append("duplicate_sequences_across_families")
+    if kind in ("strand", "activity"):
+        has_skew, skew_frac = _check_strong_local_skew(corpus)
+        if has_skew:
+            warnings.warn(
+                f"Strong local GC strand skew (|G-C|/(G+C) >= 0.25 with G+C >= 165 in 300-bp windows) "
+                f"found in {100.0 * skew_frac:.1f}% of sequences (Spec §3 known limit).",
+                UserWarning,
+                stacklevel=2,
+            )
+            sig_warnings.append("strong_local_strand_skew")
 
-    # Cache windowed/shuffled/control corpora by mask.span across all masks.
+    # Cache windowed/shuffled/control corpora by exact windowed sequence content (order-invariant).
+    sc_content_map: dict[tuple[int, int, bytes], _PreparedSpanCache] = {}
     span_caches: dict[int, _PreparedSpanCache] = {}
     for m in mask_list:
         if m.span not in span_caches:
-            span_caches[m.span] = _prepare_span_cache(
+            span_caches[m.span] = _get_or_prepare_span_cache(
+                sc_content_map,
                 corpus,
                 kind=kind,
                 ctrl=ctrl,
@@ -2863,7 +2980,6 @@ def build_signature(
                 label_y=label_y,
                 min_span=m.span,
                 seed=seed,
-                span_tag=_derive_seed(301, m.span),
                 warn_comp=True,
             )
 
@@ -2884,13 +3000,15 @@ def build_signature(
             decoy_corpora.append(dc)
             decoy_method = d_meth
 
-    # Precompute decoy span caches per (decoy_idx, span) so multiple masks share shuffles.
+    # Precompute decoy span caches (reusing identical windowed corpora across masks).
     decoy_span_caches: dict[tuple[int, int], _PreparedSpanCache] = {}
     if decoy_corpora:
         unique_spans = sorted(span_caches.keys())
         for d_i, dc in enumerate(decoy_corpora):
+            d_cmap: dict[tuple[int, int, bytes], _PreparedSpanCache] = {}
             for sp in unique_spans:
-                decoy_span_caches[(d_i, sp)] = _prepare_span_cache(
+                decoy_span_caches[(d_i, sp)] = _get_or_prepare_span_cache(
+                    d_cmap,
                     dc,
                     kind=kind,
                     ctrl=ctrl,
@@ -2903,7 +3021,6 @@ def build_signature(
                     label_y=label_y,
                     min_span=sp,
                     seed=_derive_seed(seed, 10, d_i),
-                    span_tag=_derive_seed(301, sp),
                     warn_comp=False,
                 )
 
@@ -3565,7 +3682,19 @@ def project_signatures(
             warnings.warn(msg, UserWarning, stacklevel=2)
             if "duplicate_sequences_across_families" not in base_warnings:
                 base_warnings.append("duplicate_sequences_across_families")
+    if target_kind in ("strand", "activity"):
+        has_skew, skew_frac = _check_strong_local_skew(target)
+        if has_skew:
+            warnings.warn(
+                f"Strong local GC strand skew (|G-C|/(G+C) >= 0.25 with G+C >= 165 in 300-bp windows) "
+                f"found in {100.0 * skew_frac:.1f}% of target sequences (Spec §3 known limit).",
+                UserWarning,
+                stacklevel=2,
+            )
+            if "strong_local_strand_skew" not in base_warnings:
+                base_warnings.append("strong_local_strand_skew")
 
+    sc_content_map: dict[tuple[int, int, bytes], _PreparedSpanCache] = {}
     span_caches: dict[int, _PreparedSpanCache] = {}
     est_cache: dict[Mask, _DatasetMaskEstimate] = {}
     rand_cache: dict[tuple[int, SubspaceKind], np.ndarray] = {}
@@ -3634,7 +3763,7 @@ def project_signatures(
                 }
 
             if use_anti and not m.is_palindromic:
-                raw_results.append(_untested("non_palindromic_mask"))
+                raw_results.append(_untested("asymmetric_gap_not_supported_in_strand_mode"))
                 continue
             if entry.status != "tested":
                 raw_results.append(_untested(f"source_{entry.untested_reason or 'untested'}"))
@@ -3671,7 +3800,8 @@ def project_signatures(
                     continue
 
             if m.span not in span_caches:
-                span_caches[m.span] = _prepare_span_cache(
+                span_caches[m.span] = _get_or_prepare_span_cache(
+                    sc_content_map,
                     target,
                     kind=target_kind,
                     ctrl=ctrl,
@@ -3684,7 +3814,6 @@ def project_signatures(
                     label_y=label_y,
                     min_span=m.span,
                     seed=seed,
-                    span_tag=_derive_seed(301, m.span),
                     warn_comp=True,
                 )
             sc = span_caches[m.span]
@@ -4183,16 +4312,27 @@ def _run_detector(
         msg = f"Detected {n_dup} duplicate sequence(s) across distinct units/families."
         warnings.warn(msg, UserWarning, stacklevel=2)
         base_warns.append("duplicate_sequences_across_families")
+    has_skew, skew_frac = _check_strong_local_skew(corpus)
+    if has_skew:
+        warnings.warn(
+            f"Strong local GC strand skew (|G-C|/(G+C) >= 0.25 with G+C >= 165 in 300-bp windows) "
+            f"found in {100.0 * skew_frac:.1f}% of sequences (Spec §3 known limit).",
+            UserWarning,
+            stacklevel=2,
+        )
+        base_warns.append("strong_local_strand_skew")
 
+    sc_content_map: dict[tuple[int, int, bytes], _PreparedSpanCache] = {}
     span_caches: dict[int, _PreparedSpanCache] = {}
     est_rows: list[tuple[Mask, _DatasetMaskEstimate, StrandFlipCheck | None, CalibrationLabel, tuple[str, ...], tuple[str, ...]]] = []
     for m in mask_list:
         if m.span not in span_caches:
-            span_caches[m.span] = _prepare_span_cache(
+            span_caches[m.span] = _get_or_prepare_span_cache(
+                sc_content_map,
                 corpus, kind=detector_kind, ctrl=ctrl, unit_ids=unit_ids,
                 unit_mode=unit_mode, block_size=block_size, max_blocks=max_blocks,
                 labels=lbl_arr, label_x=label_x, label_y=label_y,
-                min_span=m.span, seed=seed, span_tag=_derive_seed(301, m.span), warn_comp=True,
+                min_span=m.span, seed=seed, warn_comp=True,
             )
         sc = span_caches[m.span]
         eff_sub: SubspaceKind = "antisymmetric" if m.is_palindromic else "full"
