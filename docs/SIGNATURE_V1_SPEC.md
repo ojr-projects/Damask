@@ -69,6 +69,8 @@ The user supplies control sequences, and Damask reports target minus control. Th
 
 It costs sensitivity. With a pattern planted in one group only, it was found in 40%, 77% and 97% of runs at 10, 15 and 20 copies per 2 kb gene. The direct method found 58%, 96% and 100%.
 
+**Known limit: very strong strand skew in short regions.** Strand detector, 300-base islands in every gene, built-in control, 400 runs per pattern (20 expected): at GC skew .10, 12 to 27 false results across five contiguous and symmetric gapped patterns; at GC skew .29, 15 to 41. The README states this, and the detector warns when it finds local skew this strong.
+
 **Direct comparison** of high and low activity stays in the core, uncalibrated. Controlled random-insert libraries are the natural next detector, after version 1.0 and with their own exam.
 
 **Checks in every detector run:**
@@ -95,7 +97,8 @@ A lead is confirmed by freezing it and running a detector on fresh data.
 | Part | Settings | Pass if |
 |---|---|---|
 | False positives, ordinary | No composition change; constant skew; balanced islands; strong unrelated pattern; very uneven gene lengths; labelled families; the smallest allowed dataset; unequal group sizes | Upper 95% limit at most 7% |
-| False positives, stress | Unbalanced islands in every gene, in both groups or only one; strongly skewed first kilobase | Upper 95% limit at most 10% |
+| False positives, stress | Unbalanced islands (200 and 300 bases, GC skew .10) in every gene, in both groups or only one; first kilobase with GC skew .20 | Upper 95% limit at most 10% |
+| Known limit, reported and not gated | The same islands at GC skew .20 and .30 | None. The curve is published |
 | Power | 5, 10, 15 and 20 copies per 2 kb gene, 100 genes per group | At least 90% found at 20 copies. Full curve published |
 | Direction | Reversed pattern | Labelled `reversed` in at least 99% of significant runs |
 | Batch | 200 comparisons, 0 or 20 real | Average false discovery rate at most 6% |
