@@ -145,3 +145,4 @@ The case for the tool is that easy versions give wrong answers. In the survey's 
 2. Two calibrated detectors in version 1.0: strand, and activity by strand difference.
 3. The calibrated scope in §3 and the pass limits and single retry in §5. The numbers are proposals, and the exam tests them.
 4. The freeze rule in §6.
+5. The stress test's pass level is GC skew .10 (200- and 300-base islands). O.J.R. confirmed this on 24 December 2026, knowing it was set after seeing the coordinator's results at .10 and .29. Stronger skew is reported as a known limit.
