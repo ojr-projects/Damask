@@ -25,7 +25,7 @@
 | 5 (rc3 targeted check, interim) | 2026-12-23 | `DMK-S1`, `DMK-S17`, `DMK-D13`, `DMK-S5` only, at `v0.1.0-rc3` (section below) | `18a340f` | Claude Opus 5.6 (read-only) | 1 open (`DMK-S17`) | 1 new (`DMK-S20`) | 1 (`DMK-S1`) | `REMEDIATED (Pass 15 Neon: PASS WITH MINOR NOTES, final code afa2448, results d7ed720) — v0.1.0-rc4` |
 | 6 (rc4 full re-verification, §2.2) | 2026-12-23 | All open steers and the null panel at `v0.1.0-rc4` ([`RC4_REVERIFICATION_OPUS56.md`](RC4_REVERIFICATION_OPUS56.md)) | `15a9f1e` | 3× Claude Opus 5.6 (read-only) + coordinator re-tests | 2 new (`DMK-S21`, `DMK-S22`); all earlier ones resolved | 7 new (`DMK-S23`..`S28`, `DMK-D15`) | 1 (`DMK-S1`) | `NOT CLEARED` — two local fixes, then a recheck of changed items only |
 | 7 (signature mode, first external audit) | 2026-12-23 | `signature`/`project` on branch `signature-mode` ([`SIGNATURE_MODE_AUDIT_OPUS56.md`](SIGNATURE_MODE_AUDIT_OPUS56.md)) | `a617305` | 2× Claude Opus 5.6 (read-only) + coordinator tests | 6 new (`DMK-S29`..`S34`) | 4 new (`DMK-S35`..`S38`) | 0 | `NOT READY` — estimator sound; claims, shared units and decoy checks need repair before any real data |
-| 8 (rc5 targeted re-check, §2.2) | 2026-12-24 | Changed items only at `v0.1.0-rc5` (section below) | `66b930c` (code `85aa07f`) | Claude Opus 5.6 (read-only) | 0 | 1 still open (`DMK-S28`) | 1 (`DMK-S1`) | `CLEARED` for the scan and contrast statistics. `signature`/`project` are not part of rc5 and stay `NOT READY` |
+| 8 (rc5 targeted re-check, §2.2) | 2026-12-24 | Changed items only at `v0.1.0-rc5` (section below) | `66b930c` (code `85aa07f`) | Claude Opus 5.6 (read-only) | 0 | 0 (`DMK-S28` closed at `c43f2ba`) | 1 (`DMK-S1`) | `CLEARED` for the scan and contrast statistics. `signature`/`project` are not part of rc5 and stay `NOT READY` |
 
 ---
 
@@ -148,9 +148,11 @@
 | `DMK-S22` | `RESOLVED` | r=2 is `NaN` with a warning in `C6` and `C7`, by API; the CLI warns for `C7`. r=3 null: masks 32/600, words 26/600 |
 | `DMK-S23` | `RESOLVED` | rc4 and rc5 agree on 374 of 384 varied scans. In the other 10, only shared pair p-values changed, always upwards. No rejection count changed (340 each) |
 | `DMK-S24`–`S27`, `DMK-D15` | `RESOLVED` | README, docstrings and warnings read as asked. Kernel hash matches. No statistic changed in the ten result files |
-| `DMK-S28` | `[WORDING]` `OPEN` | The handoff says the missed faults are now covered. Six of the seven still pass all 439 tests. Caught: `explore()` dropping the group column, the leverage guard, and the r=2 rule |
+| `DMK-S28` | `RESOLVED` at `c43f2ba` (open at rc5) | The handoff says the missed faults are now covered. Six of the seven still pass all 439 tests. Caught: `explore()` dropping the group column, the leverage guard, and the r=2 rule |
 
 **Faults still missed (`DMK-S28`), each needing one test that fails when it is reintroduced:** group rejection copied onto `rejected` under `block_jackknife` only; the full alpha used despite an error split; the group p-value overwriting a word's own p-value during peeling; diffuse-word suppression changing `rejected`; `git_dirty` ignoring `CMakeLists.txt` and `scripts/`; `git_dirty` hard-coded to `false`. This is test-only work on `main`. It needs no new release candidate, because the shipped code behaves correctly.
+
+**Closed 24 December 2026 (`c43f2ba`, tests only).** Each of the six faults was put back in a private copy, and each is now caught by its own test. Full suite: 445 passed.
 
 ---
 
