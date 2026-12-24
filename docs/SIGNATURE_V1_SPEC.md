@@ -99,7 +99,7 @@ Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen
 - **Each track shows** the estimate, its uncertainty and its rank against decoy signatures. A false discovery rate covers all windows and signatures together. Neighbouring windows are not treated as independent.
 - **One long-region check first.** One simulation, with settings and pass level written down beforehand: null sequence, and mixed composition, at the chosen window size. If it fails, the map shows estimates and decoy ranks without p-values.
 - **Hold-outs.** Human maps use chromosomes 17, 20, 21 and 22 only until the main transfer test is finished. The signature library is fixed before any other chromosome is opened.
-- **In the paper** the map gives context and leads. The headline remains the single planned transfer test.
+- **In the paper** the map gives context and leads. The headline remains the planned transfer tests.
 
 ## 5. Tests before release
 
@@ -110,14 +110,20 @@ Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen
 | Part | Settings | Pass if |
 |---|---|---|
 | False positives, ordinary | No composition change; constant skew; balanced islands; strong unrelated pattern; very uneven gene lengths; labelled families; the smallest allowed dataset; unequal group sizes | Upper 95% limit at most 7% |
+| False positives, strict level | Every false-positive setting in this table, also counted at p ≤ .01 | Upper 95% limit at most 2% (ordinary) or 4% (stress and combined) |
+| False positives, combined | Unbalanced islands with very uneven lengths and labelled families; short masked fragments with leftover repeats; for the activity detector, the same planted pattern in both groups | Upper 95% limit at most 10% |
 | False positives, stress | Unbalanced islands (200 and 300 bases, GC skew .10) in every gene, in both groups or only one; first kilobase with GC skew .20 | Upper 95% limit at most 10% |
 | Known limit, reported and not gated | The same islands at GC skew .20 and .30 | None. The curve is published |
 | Power | 5, 10, 15 and 20 copies per 2 kb gene, 100 genes per group | At least 90% found at 20 copies. Full curve published |
 | Direction | Reversed pattern | Labelled `reversed` in at least 99% of significant runs |
-| Batch | 200 comparisons, 0 or 20 real | Average false discovery rate at most 6% |
+| Batch | 200 comparisons, 0 or 20 real, simulated as sequences and run through the public batch function | Average false discovery rate at most 6% |
 | Labels | Out-of-scope inputs, custom control, halved error bars, sparse counts | Correct label in at least 99% of runs |
 
-**One retry, fixed now.** With this many settings a sound tool can miss one by chance. A setting that misses is rerun once with 10,000 new runs, and that result is final. No setting or limit changes after the exam starts. If a setting still fails, the calibrated scope is narrowed to exclude it.
+**What every false-positive setting must cover.** Both forms of each detector: a frozen signature and the omnibus test. Report how many runs were untested; a setting with fewer than 95% tested fails. On a sample of runs, the exam's fast route must give the same answer as the public functions.
+
+**What the exam does not show.** It grades the detectors. It does not grade the choice of a source signature, two-group signatures, or the study's final verdict, which has its own rehearsal ([transfer plan §11.3](SIGNATURE_TRANSFER_PLAN.md)). Do not claim exact 5% or 1% error rates; quote the measured rates and limits.
+
+**One retry, fixed now.** Both runs are published. With this many settings a sound tool can miss one by chance. A setting that misses is rerun once with 10,000 new runs, and that result is final. No setting or limit changes after the exam starts. If a setting still fails, the calibrated scope is narrowed to exclude it.
 
 **Exploration** is not examined for false positives. It is tested only for correct arithmetic, grouping and labels.
 
@@ -136,9 +142,11 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 **Headline: transfer.** A signature frozen in one dataset is tested in independent sequence sets, without lining anything up on an event. The detectors support this; they are no longer the centrepiece (O.J.R., 24 December 2026).
 
 1. The core idea: describing whole datasets by the structure left after lower orders are removed, then freezing that description.
-2. The main study: one transfer test between rival explanations, decided by the study plan's pass rule. Any new biology rests on this, not on exploratory lists.
-3. The two detectors, with their exam, as the evidence that the test can be trusted.
-4. The open interface, with one worked example of a user-supplied control.
+2. Transfer where the answer is known: 22 proteins, test-tube signatures matched to in-cell data ([transfer plan §11.2](SIGNATURE_TRANSFER_PLAN.md)).
+3. Transfer where it is not: one contest between rival explanations, decided by the ordered verdict table (§11.3 there). "Unresolved" is an acceptable result. Any new biology rests on this, not on exploratory lists.
+4. The two detectors, with their exam, as the evidence that the test can be trusted.
+5. The open interface, with one worked example of a user-supplied control.
+6. The signature map, for context and leads.
 
 **Novelty** (survey, 24 December 2026, corrected the same day after the closest paper was read). *Could someone get the same result easily with another tool?* **Partly, yes.** A short script of about 56 lines reproduced the core calculation, and existing work already gives the lower-order-removed vector (Posfai et al. 2025) and uses the same kind of log-linear test on bases at fixed positions around point mutations (Zhu et al. 2017, MutationMotif). The survey did not find the whole workflow in one place, which does not prove it is absent.
 
@@ -154,7 +162,7 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 1. Overseer checks Neon's signature repairs (`DMK-S29`–`S38`).
 2. Neon adds: user controls, the activity detector, the strand flip, labels and the exploration view. Most of the rest exists.
 3. Freeze, exam, external check, control gate, version 1.0.
-4. After the freeze: the signature map (§4.1), alongside the transfer study and never ahead of it.
+4. After the freeze: the 22-protein known-answer test, then the contest. The signature map (§4.1) runs alongside and never holds them up.
 
 ## 9. Approved by O.J.R., 24 December 2026
 
@@ -163,3 +171,4 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 3. The calibrated scope in §3 and the pass limits and single retry in §5. The numbers are proposals, and the exam tests them.
 4. The freeze rule in §6.
 5. The stress test's pass level is GC skew .10 (200- and 300-base islands). O.J.R. confirmed this on 24 December 2026, knowing it was set after seeing the coordinator's results at .10 and .29. Stronger skew is reported as a known limit.
+6. After Astra's review: the known-answer transfer test, and the exam additions in §5 (strict level, combined settings, both detector forms, a real batch test). The new limits were set by the coordinator before any result at p ≤ .01 or for the combined settings was seen.

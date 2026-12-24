@@ -143,6 +143,8 @@ Most items were checked at abstract level only. Add them to the [literature inde
 
 ## 10. Reduced programme (approved by O.J.R., 23–24 December 2026)
 
+> **Amended by [§11](#11-amendment-after-astras-version-10-review-approved-by-ojr-24-december-2026), which takes priority.** Condition 1's 0.01 decoy level and all of condition 5 are withdrawn.
+
 O.J.R. approved replacing the three-wave safari with the reduced programme in [`SAFARI_SIGNATURE_REVIEW.md`](SAFARI_SIGNATURE_REVIEW.md). [`DATASET_SAFARI_PLAN.md`](DATASET_SAFARI_PLAN.md) has been rewritten around it (archiving the previous version at [`archive/DATASET_SAFARI_PLAN_WAVES1_3.md`](archive/DATASET_SAFARI_PLAN_WAVES1_3.md)), keeping the hold-out rules, ledger and multiplicity rules. Conditions and 24 December 2026 resolutions:
 
 1. **Decoy count fixed in advance:** at least 19 (best possible p = 0.05), and at least 99 for any claim at 0.01. *(24 Dec 2026: Family 1 permuted source fixed at $N \ge 99$; Family 2 unrelated assays expanded across the ~78-RBP ENCODE Phase 3 RBNS catalogue, fixed at $N \ge 19$ after reliability vetting per `DMK-S32`.)*
@@ -152,3 +154,66 @@ O.J.R. approved replacing the three-wave safari with the reduced programme in [`
 5. **Pre-registered backup and companion transfer pairs:** both `D5.1` (`dt4dds` `Twist_GCfix` $\to$ `Genscript_GCfix` 70 °C ageing survival) and `M6` (Human discovery $\to$ *Arabidopsis* `TAIR10` same-transcript cropped `[+30..-45]` `U12 vs U2` interior introns) are authorised in separate Holm families with `theta_excess` (`DMK-S29`), paired transcript deletion on `M6` (`DMK-S31`), and mandatory full reporting while the primary human strand contest remains the headline.
 
 The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/contrast statistics are cleared (`92d0c9c`); no real data is opened until `signature-mode` closes `DMK-S29`–`DMK-S38` and clears external re-verification.
+
+## 11. Amendment after Astra's version 1.0 review (approved by O.J.R., 24 December 2026)
+
+**This section overrides §10 and [`DATASET_SAFARI_PLAN.md`](DATASET_SAFARI_PLAN.md) wherever they differ.** Source: [`ASTRA_V1_REVIEW.md`](ASTRA_V1_REVIEW.md). It was written before any data named here was opened for this purpose.
+
+### 11.1 The programme
+
+| Step | What | If it fails |
+|---|---|---|
+| 1 | Version 1.0 exam, external check, control gate, freeze | Narrow the scope or stop |
+| 2 | **Known-answer transfer test**, 22 proteins (§11.2) | Stop. O.J.R. decides whether transfer can still be the headline. No held-out chromosome is opened |
+| 3 | **One contest** between the reporter and mutation signatures (§11.3) | "Unresolved" is a valid result |
+| 4 | Signature map (`SIGNATURE_V1_SPEC.md` §4.1) | Exploratory only |
+
+**Cut:** the backup and companion pairs (`D5.1`, `M6`), the functional cleavage study, and optional `M7`. §10 condition 5 is withdrawn. The control gate must also wait for `DMK-S39`.
+
+### 11.2 Known-answer transfer test
+
+**Question.** Does a protein's signature, frozen from test-tube binding (SELEX), pick out the same protein's in-cell binding (ChIP) from all the candidates?
+
+**Proteins (22, matched by folder name; identities to be verified before use):** E2F1, E2F4, ELF1, ELK1, ELK4, ESRRA, GABPA, HNF4A, HSF1, IRF4, MNT, NFE2, NFIL3, NR2F1, NRF1, PAX5, SP1, TEAD1, THRB, USF1, YY1, ZNF143.
+
+**Fixed choices**
+
+- **Source.** One SELEX set per protein: most reads, then longest insert, then alphabetical. Bound reads against that set's own unbound input. Each source must meet the 0.7 reproducibility rule on two disjoint halves.
+- **Target.** The existing ChIP files cannot be used: they are genome-wide, carry no coordinates, and would include the held-out chromosomes. Rebuild from the peak files using **chromosomes 1, 3, 17, 20, 21 and 22 only** (already seen; hg38, 201-base regions). Background: regions from the same six chromosomes, matched on GC and repeat content, five per peak, overlapping no peak of any listed protein. Coordinates are kept.
+- **Pattern.** Contiguous 4-letter words, both strands pooled, is primary. The 3-letter version is secondary and cannot rescue a failure.
+- **Control.** The built-in control if Neon's synthetic short-sequence test keeps at least half the planted signal at every source length used (14, 20, 30 and 40 bases). Otherwise the uncorrected contrast against each set's own background, labelled as such. The same choice applies to every source and target, and is made before any of these files is opened.
+- **Dropping proteins.** Sources that fail reproducibility or count support are dropped from both sides before targets are opened. Fewer than 15 left means "inconclusive".
+- **Score.** Cosine between every frozen signature and every target, with row and column means removed so that a target resembling everything has no advantage. For each protein, rank its own target among all targets.
+- **Test.** Mean rank of the correct target, against 99,999 random reassignments of protein labels.
+- **Pass.** p at most .01 **and** the correct target in the top three for at least half of the proteins. By chance that is about 3 of 22. One run.
+
+**Always reported:** the full table; uncentred results; how often the right target ranks first (about 1 of 22 by chance); and confusions within related families (for example ELF1, ELK1, ELK4 and GABPA; E2F1 and E2F4). A second shuffle within families asks whether the match is to the protein or only to its family.
+
+**Compared on identical inputs:** a signature made only from single-letter and two-letter frequencies, the short script of spec §7, and a Markov-corrected profile. If the lower-order signature does as well, the paper says so, and may not claim that top-order structure is what transfers.
+
+**Limits.** This shows the method works, and is not new biology. The two-group signature is outside the calibrated detectors, so the claim rests on the label shuffle and not on per-pair p-values. The regions are centred on peaks; Damask is not given that centre. Some of these public files were used in O.J.R.'s other projects, which the paper should disclose.
+
+### 11.3 The contest
+
+1. **Decoys are a hurdle, not a p-value.** The earlier demand for 0.01 on every panel could not be met: about 77 unrelated assays exist, and 1/78 = 0.013. This came from the coordinator's condition 1 in §10. Now: the count and list are fixed in advance; the reporter must rank in the top 5% of **each** of two panels (99 permuted, and at least 19 vetted unrelated assays), ties counting against it. The mutation signature has only one credible panel (99 refits with orientation randomised), so it is held to that one, and the paper says so. The 0.01 level applies only to the target tests.
+2. **One endpoint:** contiguous 3-letter words, strand signature of deep introns, built-in control.
+3. **Like-for-like sources.** Both signatures pass through the same control subtraction before being scaled to unit length. The mutation prediction must pass through the same observation and control step as the target, and must recover a known planted change, and a zero change, in simulation. If it cannot, the contest is not run. Reliability of the two is matched or reported side by side.
+4. **One ordered verdict table.** `q` is a signature's alignment with the target after removing its overlap with the rival. Work down, and stop at the first row that fits. Bounds are adjusted for multiple testing.
+
+| Order | Verdict | Needs |
+|---|---|---|
+| 1 | **Not judged** | A source, support or stability check fails, or the two signatures' absolute cosine is .85 or more |
+| 2 | **Both** | Both qualify; both `q` lower bounds exceed .10; the joint model beats each single model on held-out genes |
+| 3 | **Reporter** or **Mutation** | The winner qualifies with a `q` lower bound above .10; the rival's whole `q` interval lies within ±.10; the winner beats the rival on held-out genes |
+| 4 | **Unresolved** | Anything else. This is the default |
+
+   "Qualifies" means the predicted sign with a lower bound above zero, its decoy hurdles passed, and a held-out gain over the lower-order model with a lower bound above zero. An effect in the wrong direction fails, however large.
+5. **Order of use.** Held-out scoring for the choice of verdict uses gene-family folds **inside** the discovery chromosomes. Holm at .05 in discovery and .01 in confirmation. The vault is opened once, only to confirm the verdict already chosen. If it does not repeat, it is "unconfirmed", with no switch to another row.
+6. **Rehearse the whole decision first,** on synthetic data at the real sizes: no transfer, shared nuisance, reporter only, mutation only, both, and nearly identical signatures. Required: a wrong winner in at most 5% of runs in every no-transfer and shared-nuisance case, and the right confirmed verdict in at least 80% at an effect fixed beforehand. **If this cannot be met, the contest is not run and the vault stays closed.**
+7. **Wording.** A win means "predicts better", never "is the cause". A shared cause could produce either.
+
+### 11.4 Gate details still to fix before it runs
+
+- Arm A: 80 null sets, at most 6 rejections. A sound method at 5% fails this about 10% of the time, and passing does not prove a 5% rate. The limit is unchanged; a failure leads to diagnosis, not a new draw.
+- The false-transfer challenge needs a named source, target, sign and panel before it runs. A source that is ineligible or untested cannot count as a pass.
+- Arm B: write down the list of 1,024 words, the ranking statistic, the tie rule and the seeds.

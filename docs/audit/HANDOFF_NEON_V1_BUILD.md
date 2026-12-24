@@ -55,6 +55,20 @@ Reuse what exists. Add no statistic that the spec does not name.
 
 **Then stop and hand back.** Do not run the final exam. The overseer checks the frozen code and the exam script first, because the exam runs once.
 
+### 3.1 Exam script changes (24 December 2026, after Astra's review)
+
+Checked against `sandbox/v1_exam_suite.py` at `b5949f8`. Make these before the last rehearsal.
+
+- **`[DMK-S40]` `[BLOCKING]` The batch test does not run Damask.** It draws random p-values and checks the Benjamini–Hochberg step. Simulate 200 comparisons as sequences and call the public batch function.
+- **`[DMK-S41]` `[BLOCKING]` False positives are tested for the omnibus form only.** Those settings run with `use_sig=False`; the frozen-signature form appears only in power and direction. That is the form the paper relies on. Compute both forms in the same runs, on the same simulated data.
+- **`[DMK-S42]` `[BLOCKING]` Match the public functions.** The exam uses internal functions for speed. On at least 50 runs per detector, show that `detect_strand` and `detect_activity` give the same estimate, p-value and label, including the strand-flip check.
+- **Strict level:** also count p ≤ .01 in every false-positive setting. Limits are in spec §5.
+- **Combined settings:** add the three in spec §5.
+- **Untested runs:** report them. A setting with fewer than 95% tested fails.
+- **Short sequences:** add 14, 30 and 40 bases to the 20, 40 and 200 already asked for, for two-group signatures with both strands pooled, at 4 letters. Report the share of planted signal kept, and of sequences with no distinct shuffle. The 22-protein test uses this to choose its control.
+
+Report rehearsal results at .01 whatever they show. The limits do not move.
+
 ## 4. Limits
 
 - Work on `signature-mode` in its own worktree. Do not merge or tag.
