@@ -449,11 +449,12 @@ def _gen_chain_matrix(rng: np.random.Generator, cums_2x4x4: np.ndarray, z: np.nd
 
 
 def _cnt_triplets_windowed(b: np.ndarray, w: int) -> np.ndarray:
+    g_n, l_n = b.shape
     x = b.reshape(-1, w).astype(np.int64)
     c = x[:, :-2] * 16 + x[:, 1:-1] * 4 + x[:, 2:]
-    k = _L29 // w
-    u = np.repeat(np.arange(_G29), k * (w - 2))
-    return np.bincount(u * 64 + c.ravel(), minlength=_G29 * 64).reshape(_G29, 64).astype(np.float64)
+    k = l_n // w
+    u = np.repeat(np.arange(g_n), k * (w - 2))
+    return np.bincount(u * 64 + c.ravel(), minlength=g_n * 64).reshape(g_n, 64).astype(np.float64)
 
 
 def _shuf_windows(b: np.ndarray, w: int, seed: int) -> np.ndarray:
