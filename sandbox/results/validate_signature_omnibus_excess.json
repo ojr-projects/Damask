@@ -1,0 +1,51 @@
+{
+  "experiment": "signature_excess_omnibus_null_addendum",
+  "status": "PASS",
+  "schema_version": "damask.signature.v2",
+  "seed_base": 750000,
+  "n_rep": 1000,
+  "git_commit": "82af58d",
+  "git_dirty": false,
+  "kernel_sha256": "8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "timestamp_utc": "2026-12-24T09:05:02Z",
+  "elapsed_sec": 26.027,
+  "check": {
+    "name": "omnibus_excess_null_panel",
+    "rows": [
+      {
+        "kind": "contrast",
+        "estimator": "_target_excess_omnibus_wb",
+        "window_bp": 100,
+        "n_shuffles": 5,
+        "n_units": 20,
+        "n_rep": 1000,
+        "n_tested": 1000,
+        "rej": 42,
+        "size": 0.042,
+        "cp95": [
+          0.030434706263140023,
+          0.05635029157574473
+        ],
+        "passed": true
+      },
+      {
+        "kind": "strand",
+        "estimator": "_target_excess_omnibus_wb",
+        "window_bp": 100,
+        "n_shuffles": 5,
+        "n_units": 20,
+        "n_rep": 1000,
+        "n_tested": 1000,
+        "rej": 31,
+        "size": 0.031,
+        "cp95": [
+          0.021158171970208632,
+          0.043715085006238906
+        ],
+        "passed": true
+      }
+    ],
+    "passed": true
+  }
+}

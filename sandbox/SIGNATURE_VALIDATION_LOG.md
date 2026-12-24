@@ -140,3 +140,10 @@ All 12/12 cells **PASS** (lowest lower 95% CP bound: `0.9574 >= 0.93`).
 #### F. Exact Verified Causes of the 2 `FAIL` Flags (No Code Altered)
 1. **`case5_strand_and_dup_invariance` (`exact_invariance_4x_dup=false`):** In a direct check on the same seed (`709000`), `theta_raw` is machine-precision invariant (`base=1.254205000183`, `dup=1.254205000183`, `diff=1.11e-15`), whereas `theta_composition` differed (`0.045911517080` vs `0.024769568526`, `diff=0.0211`, `theta_excess` `diff=0.0211`, `se_theta` `diff=0.0170`). Cause: `generate_dinucleotide_shuffle` draws an independent shuffle for each duplicated row, so `c_dup` (4× copies sharing `unit_ids`) averages over 4× as many independent shuffles per unit as `c_base`. This is a genuine implementation detail noted for Opus/O.J.R.
 2. **`dmk_s31_shared_units_paired_vs_indep` (`opposite`: `60/1000 [0.0461, 0.0766]` vs `upper_limit=0.07`):** Exact binomial tail `P(X >= 60 | n=1000, p=0.05) = 0.088` — ordinary sampling fluctuation at `n=1000` (0.0066 above the `0.07` upper-CI gate). A separate diagnostic on fresh seed `99931` (`n=2000`, not replacing Run #5) gave **`83/2000 = 0.0415 [0.0332, 0.0512]`**.
+
+### Run #5b — `82af58d`, `seed_base=750000`, `n_rep=1000` (**`status=PASS`**, `26.0 s`, v2 excess-omnibus addendum)
+- Command: `PYTHONPATH=src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python sandbox/validate_signature_project.py --only-omnibus-excess --n-rep 1000 --seed-base 750000`
+- Addresses Pass 18 `[IMPORTANT-2]` by validating the v2 **`signature._target_excess_omnibus_wb`** directly on windowed dinucleotide-shuffled nulls (`W=100 nt`, `S=5`, `G=20`, `L=2000`), leaving Run #5 (`sandbox/results/validate_signature_project.json` at `7d8bdab`) untouched.
+- Provenance: `git_commit="82af58d"`, `git_dirty=false`, `kernel_sha256="8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0"`, JSON: `sandbox/results/validate_signature_omnibus_excess.json`.
+  - `contrast` (`subspace="full"`): **`42/1000 = 0.0420 [0.0304, 0.0564]`** (`<= 0.07`, **PASS**)
+  - `strand` (`subspace="antisymmetric"`): **`31/1000 = 0.0310 [0.0212, 0.0437]`** (`<= 0.07`, **PASS**)
