@@ -88,6 +88,19 @@ Returns collections of words, word groups and gap patterns that appear to carry 
 
 A lead is confirmed by freezing it and running a detector on fresh data.
 
+### 4.1 Signature map (first job after the version 1.0 freeze)
+
+Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen signature is strong, weak or reversed. It is an exploratory view, ships after version 1.0, and does not reopen the freeze or delay the transfer study.
+
+- **Compute once, project many.** Estimate the whole control-subtracted top-order vector in each window (starting size 100 kb, no overlap, repeats masked), and store it with its uncertainty. Each signature is then a projection of that stored vector, so adding one costs almost nothing.
+- **Any number of signatures.** A signature is shown as a main track if its one-sided 95% lower limit for reproducibility is at least 0.7. Others may be shown, labelled "not reproducible enough".
+- **Group signatures that say the same thing.** One contiguous 3-letter pattern shape has only 27 independent directions, 15 of them strand-specific; a 4-letter shape has 81 and 36. Past that, extra signatures are mixtures of earlier ones. Report how many independent directions the library covers, and cluster similar signatures.
+- **Strand is fixed to the chromosome's plus strand.** Gene direction is drawn alongside, because a transcription-linked signature should reverse with it.
+- **Each track shows** the estimate, its uncertainty and its rank against decoy signatures. A false discovery rate covers all windows and signatures together. Neighbouring windows are not treated as independent.
+- **One long-region check first.** One simulation, with settings and pass level written down beforehand: null sequence, and mixed composition, at the chosen window size. If it fails, the map shows estimates and decoy ranks without p-values.
+- **Hold-outs.** Human maps use chromosomes 17, 20, 21 and 22 only until the main transfer test is finished. The signature library is fixed before any other chromosome is opened.
+- **In the paper** the map gives context and leads. The headline remains the single planned transfer test.
+
 ## 5. Tests before release
 
 **Core: accuracy.** On simulated data with known truth, for one dataset, two datasets and strand, with each kind of control: 95% intervals cover the true pooled value, with a lower 95% limit of at least 93%; the reproducibility limit does the same at true values .5, .7 and .9. This includes composition mixtures, where the *pooled* value is the truth.
@@ -141,6 +154,7 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 1. Overseer checks Neon's signature repairs (`DMK-S29`–`S38`).
 2. Neon adds: user controls, the activity detector, the strand flip, labels and the exploration view. Most of the rest exists.
 3. Freeze, exam, external check, control gate, version 1.0.
+4. After the freeze: the signature map (§4.1), alongside the transfer study and never ahead of it.
 
 ## 9. Approved by O.J.R., 24 December 2026
 
