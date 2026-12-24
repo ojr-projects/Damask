@@ -443,3 +443,34 @@ def test_activity_strand_flip_sound_planted_halved_se_and_ungrouped() -> None:
         )[0]
     assert r_d.strand_flip_check is not None and r_d.strand_flip_check.passed is False
     assert r_d.calibration_label == "failed self-check"
+
+
+def test_omnibus_strand_flip_same_planted_both_groups_and_strong_strand_hit() -> None:
+    """Fails if omnibus strand-flip check strips mu*mu^T from WB null and flags real signal."""
+    m3 = Mask((0, 1, 2))
+    cx15, _ = _planted_strand(50, 2000, (3, 0, 2), 15, seed=1301)
+    cy15, _ = _planted_strand(50, 2000, (3, 0, 2), 15, seed=1302)
+    lbl = np.array([1] * 50 + [0] * 50, dtype=np.int32)
+    u_act = [f"x{i}" for i in range(50)] + [f"y{i}" for i in range(50)]
+    c_both = io.corpus_from_sequences(
+        [cx15.seq_view(i) for i in range(50)] + [cy15.seq_view(i) for i in range(50)],
+        strand_mode="single", labels=lbl,
+    )
+    r_both = detect_activity(
+        c_both, [m3], unit_ids=u_act,
+        n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=11,
+    )[0]
+    assert r_both.strand_flip_check is not None
+    assert r_both.strand_flip_check.passed is True, f"reject_rate={r_both.strand_flip_check.reject_rate}"
+    assert r_both.strand_flip_check.reject_rate < 0.08
+    assert r_both.calibration_label == "calibrated"
+
+    cs20, u_s = _planted_strand(50, 2000, (3, 0, 2), 20, seed=1303)
+    r_str = detect_strand(
+        cs20, [m3], unit_ids=u_s,
+        n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=12,
+    )[0]
+    assert r_str.strand_flip_check is not None
+    assert r_str.strand_flip_check.passed is True, f"reject_rate={r_str.strand_flip_check.reject_rate}"
+    assert r_str.strand_flip_check.reject_rate < 0.08
+    assert r_str.calibration_label == "calibrated"

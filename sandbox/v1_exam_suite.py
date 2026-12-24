@@ -162,9 +162,17 @@ def _trans_cdf(probs: tuple[float, float, float, float] | float, oe: float) -> n
         p = np.array([(1.0 - g) / 2.0, g / 2.0, g / 2.0, (1.0 - g) / 2.0])
     else:
         p = np.asarray(probs, dtype=np.float64)
-    m = np.tile(p, (4, 1))
-    m[1, 2] *= oe
-    return (m / m.sum(axis=1, keepdims=True)).cumsum(axis=1)
+    J = np.outer(p, p)
+    J[1, 2] *= oe
+    # Sinkhorn scaling preserves exact stationary distribution p and exact
+    # reverse-complement symmetry J(a,b) == J(3-b,3-a) whenever p is symmetric.
+    for _ in range(50):
+        J *= (p / J.sum(axis=1))[:, None]
+        J *= (p / J.sum(axis=0))[None, :]
+    P = J / J.sum(axis=1, keepdims=True)
+    cdf = P.cumsum(axis=1)
+    cdf[:, -1] = 1.0
+    return cdf
 
 
 def _island_cdf_for_skew(gc_skew: float, gc_frac: float = 0.65, oe: float = 0.90) -> np.ndarray:
@@ -275,6 +283,7 @@ def _gen_seq_list(
 
 
 def _plant_mask_motif(arr: np.ndarray, mask: Mask, bases: tuple[int, ...], n_copies: int, rng: np.random.Generator, *, reverse: bool = False) -> None:
+    assert len(bases) == mask.order, f"Expected {mask.order} bases for mask {mask.positions}, got {len(bases)}"
     span = mask.span
     if arr.size < span or n_copies <= 0:
         return
@@ -1060,7 +1069,7 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
             for arr_s in sx:
                 for mm in EXAM_MASKS:
                     n_c = int(r_s.poisson(cp_use * (arr_s.size / 2000.0)))
-                    _plant_mask_motif(arr_s, mm, MOTIF_MAP[mm], n_c, r_s, reverse=reverse)
+                    _plant_mask_motif(arr_s, mm, WORD_MAP[mm], n_c, r_s, reverse=reverse)
         if det_kind == "strand":
             sy = []
         else:
@@ -1069,7 +1078,7 @@ def _exam_fp_power_worker(args: dict[str, Any]) -> dict[str, Any]:
                 for arr_s in sy:
                     for mm in EXAM_MASKS:
                         n_c = int(r_s.poisson(15.0 * (arr_s.size / 2000.0)))
-                        _plant_mask_motif(arr_s, mm, MOTIF_MAP[mm], n_c, r_s, reverse=False)
+                        _plant_mask_motif(arr_s, mm, WORD_MAP[mm], n_c, r_s, reverse=False)
 
         if setting in ("labelled_families", "comb_unbal_uneven_families"):
             mut_x = []

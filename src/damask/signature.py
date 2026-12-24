@@ -2622,43 +2622,33 @@ def _run_strand_flip_check(
         n_rej = int(np.count_nonzero(np.abs(theta_f) >= t_crit * eff_se))
     else:
         # Omnibus flip check: flipped Q_obs / (se_scale^2 * tr_k^(sigma)) vs WB critical quantile.
+        # Compute wb_stats with the EXACT same uncentered per-group formula as t_f so shared
+        # real signal (mu mu^T) enters both numerator and null distribution identically and
+        # does not trigger false "failed self-check" on strong hits or equal-planted pairs.
         q = _interaction_basis(order, subspace=subspace)
         d_sub = q.shape[1]
-        k_grp = len(flip_score_groups)
+        n_wb = 1999
+        wb_rng = np.random.default_rng(_derive_seed(seed, 91, int(mask_code_hash(est.mask))))
         u_q_f = np.zeros((n_flips, d_sub), dtype=np.float64)
         tr_k_f = np.zeros(n_flips, dtype=np.float64)
-        z_obs_parts: list[np.ndarray] = []
-        w_parts: list[np.ndarray] = []
+        u_q_wb = np.zeros((n_wb, d_sub), dtype=np.float64)
+        tr_k_wb = np.zeros(n_wb, dtype=np.float64)
         for a_mat, s_mat in flip_score_groups:
             aq = a_mat @ q                      # (G, d)
             n_g = aq.shape[0]
             grp_sum = s_mat @ aq                # (F, d)
             u_q_f += grp_sum
+            r_k = wb_rng.choice([-1.0, 1.0], size=(n_wb, n_g))
+            grp_wb = r_k @ aq                   # (B, d)
+            u_q_wb += grp_wb
             if n_g >= 2:
                 sum_sq = float(np.sum(aq * aq))
                 c_g = 1.0 / max(1.0 - 1.0 / float(n_g), 1e-12)
                 tr_k_f += c_g * np.maximum(sum_sq - np.sum(grp_sum * grp_sum, axis=1) / float(n_g), 1e-30)
-                zk = (aq - aq.mean(axis=0, keepdims=True)).T
-                z_obs_parts.append(zk)
-                w_parts.append(np.full(n_g, 1.0 / float(n_g * k_grp), dtype=np.float64))
+                tr_k_wb += c_g * np.maximum(sum_sq - np.sum(grp_wb * grp_wb, axis=1) / float(n_g), 1e-30)
         q_f = np.sum(u_q_f * u_q_f, axis=1)
-        # Estimate WB 1-alpha quantile directly from the flipped-dataset variance geometry.
-        # Under H_0 with exact unit grouping, z_flip rows are symmetric -> use observed unit norms
-        # scaled by 1/se_scale^2.
         t_f = q_f / np.maximum(tr_k_f * (float(se_scale) ** 2), 1e-30)
-        z_c = np.hstack(z_obs_parts)
-        wts = np.concatenate(w_parts)
-        wts = wts / float(wts.sum())
-        sum_w2 = float(np.dot(wts, wts))
-        c_w = 1.0 / max(1.0 - sum_w2, 1e-12)
-        tr_raw = float(np.sum(z_c * z_c))
-        wb_rng = np.random.default_rng(_derive_seed(seed, 91, int(mask_code_hash(est.mask))))
-        r_mat = wb_rng.choice([-1.0, 1.0], size=(z_c.shape[1], 1999))
-        u_star = z_c @ r_mat
-        u2 = np.sum(u_star * u_star, axis=0)
-        cross = np.sum(((z_c * wts[None, :]) @ r_mat) * u_star, axis=0)
-        tr_k_star = c_w * np.maximum(tr_raw - 2.0 * cross + sum_w2 * u2, 1e-30)
-        wb_stats = (c_w * u2) / tr_k_star
+        wb_stats = np.sum(u_q_wb * u_q_wb, axis=1) / np.maximum(tr_k_wb, 1e-30)
         wb_crit = float(np.quantile(wb_stats, 1.0 - alpha))
         n_rej = int(np.count_nonzero(t_f >= wb_crit))
 
