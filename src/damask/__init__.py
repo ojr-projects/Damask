@@ -40,10 +40,12 @@ from damask.regions import WindowRecord, WindowsResult, windows_from_annotation
 from damask.signature import (
     FrozenSignature,
     ProjectionResult,
+    ReproducibilityResult,
     build_signature,
     load_signature,
     project_signature,
     project_signatures,
+    reproducibility_cosine,
     save_signature,
 )
 from damask.types import (
@@ -133,6 +135,7 @@ __all__ = [
     "PostPeelState",
     "ProjectionResult",
     "RegimeLabel",
+    "ReproducibilityResult",
     "ScanConfig",
     "WindowRecord",
     "WindowsResult",
@@ -163,6 +166,7 @@ __all__ = [
     "project_signature",
     "project_signatures",
     "regions",
+    "reproducibility_cosine",
     "save_signature",
     "scan_background",
     "scan_contrast",

@@ -195,12 +195,17 @@ def _sha256_inputs(
     labels: np.ndarray | None,
     masks: Sequence[Mask],
     kind: str,
+    *,
+    label_x: int | None = None,
+    label_y: int | None = None,
 ) -> str:
     h = hashlib.sha256()
     h.update(corpus.concat_bases.tobytes())
     h.update(corpus.offsets.tobytes())
     h.update(corpus.strand_mode.encode("utf-8"))
     h.update(kind.encode("utf-8"))
+    if kind == "contrast":
+        h.update(f"lx={label_x};ly={label_y};".encode("utf-8"))
     if labels is not None:
         h.update(np.asarray(labels, dtype=np.int32).tobytes())
     if unit_ids is not None:
@@ -929,6 +934,7 @@ def _prepare_windowed_corpus(
     unit_ids: Sequence[Hashable] | None,
     unit_mode: Literal["sequence", "block"],
     block_size: int,
+    max_blocks: int = 256,
     labels: np.ndarray | None,
     label_x: int,
     label_y: int,
@@ -943,6 +949,7 @@ def _prepare_windowed_corpus(
     if unit_mode == "block":
         if unit_ids is not None:
             raise ValueError("Pass either unit_ids or unit_mode='block', not both")
+        cap = max(2, int(max_blocks))
         if target_kind == "contrast":
             lbl = target.labels if labels is None else np.asarray(labels, dtype=np.int32)
             if lbl is None:
@@ -955,22 +962,30 @@ def _prepare_windowed_corpus(
                 raise ValueError(f"target_kind='contrast' requires non-empty classes {label_x} and {label_y}")
             cx_c, _ = target.take(mx, keep_strata=False).chunk(int(block_size))
             cy_c, _ = target.take(my, keep_strata=False).chunk(int(block_size))
+            nx_blk = min(cx_c.n_seqs, cap)
+            ny_blk = min(cy_c.n_seqs, cap)
             macro_seqs = [cx_c.seq_view(i) for i in range(cx_c.n_seqs)] + [cy_c.seq_view(i) for i in range(cy_c.n_seqs)]
-            macro_uids = [f"x_{i}" for i in range(cx_c.n_seqs)] + [f"y_{i}" for i in range(cy_c.n_seqs)]
+            macro_uids = [f"x_{(i * nx_blk) // max(cx_c.n_seqs, 1)}" for i in range(cx_c.n_seqs)] + [
+                f"y_{(i * ny_blk) // max(cy_c.n_seqs, 1)}" for i in range(cy_c.n_seqs)
+            ]
             macro_cls = np.array([1] * cx_c.n_seqs + [0] * cy_c.n_seqs, dtype=np.int32)
             paired = False
-            n_x_units, n_y_units = cx_c.n_seqs, cy_c.n_seqs
+            x_names = [f"x_{b}" for b in range(nx_blk)]
+            y_names = [f"y_{b}" for b in range(ny_blk)]
+            uid_map_x = {u: i for i, u in enumerate(x_names)}
+            uid_map_y = {u: i for i, u in enumerate(y_names)}
+            unit_labels = x_names + y_names
         else:
             cc, _ = target.chunk(int(block_size))
+            n_blk = min(cc.n_seqs, cap)
             macro_seqs = [cc.seq_view(i) for i in range(cc.n_seqs)]
-            macro_uids = [f"blk_{i}" for i in range(cc.n_seqs)]
+            macro_uids = [f"blk_{(i * n_blk) // max(cc.n_seqs, 1)}" for i in range(cc.n_seqs)]
             macro_cls = np.ones(cc.n_seqs, dtype=np.int32)
             paired = (target_kind == "strand")
-            n_x_units, n_y_units = cc.n_seqs, 0
-        # Build window index maps.
-        uid_map_x = {macro_uids[i]: i for i in range(n_x_units)}
-        uid_map_y = {macro_uids[n_x_units + i]: i for i in range(n_y_units)}
-        unit_labels = macro_uids
+            x_names = [f"blk_{b}" for b in range(n_blk)]
+            uid_map_x = {u: i for i, u in enumerate(x_names)}
+            uid_map_y = {}
+            unit_labels = x_names
     else:
         if unit_ids is not None and len(unit_ids) != target.n_seqs:
             raise ValueError(f"unit_ids length {len(unit_ids)} != corpus.n_seqs {target.n_seqs}")
@@ -986,14 +1001,20 @@ def _prepare_windowed_corpus(
             if not np.any(mx) or not np.any(my):
                 raise ValueError(f"target_kind='contrast' requires non-empty classes {label_x} and {label_y}")
             lx: list[str] = []
+            seen_x: set[str] = set()
             for i in np.flatnonzero(mx).tolist():
-                if raw_uids[i] not in lx:
-                    lx.append(raw_uids[i])
+                u = raw_uids[i]
+                if u not in seen_x:
+                    seen_x.add(u)
+                    lx.append(u)
             ly: list[str] = []
+            seen_y: set[str] = set()
             for i in np.flatnonzero(my).tolist():
-                if raw_uids[i] not in ly:
-                    ly.append(raw_uids[i])
-            set_x, set_y = set(lx), set(ly)
+                u = raw_uids[i]
+                if u not in seen_y:
+                    seen_y.add(u)
+                    ly.append(u)
+            set_x, set_y = seen_x, seen_y
             shared = set_x & set_y
             if unit_ids is not None and shared:
                 if set_x != set_y:
@@ -1110,13 +1131,14 @@ def _count_windowed_raw_and_shuffled(
     unit_ids: Sequence[Hashable] | None,
     unit_mode: Literal["sequence", "block"],
     block_size: int,
+    max_blocks: int = 256,
     labels: np.ndarray | None,
     label_x: int,
     label_y: int,
     window_bp: int,
     n_shuffles: int,
     seed: int,
-    mask_idx: int,
+    mask_tag: int,
 ) -> tuple[np.ndarray, np.ndarray | None, list[np.ndarray], list[np.ndarray] | None, bool]:
     """Return raw & ``n_shuffles`` dinucleotide-shuffled unit count matrices on identical windows."""
     w_corp, w_uid, w_cls, _, u_labels, paired = _prepare_windowed_corpus(
@@ -1125,6 +1147,7 @@ def _count_windowed_raw_and_shuffled(
         unit_ids=unit_ids,
         unit_mode=unit_mode,
         block_size=block_size,
+        max_blocks=max_blocks,
         labels=labels,
         label_x=label_x,
         label_y=label_y,
@@ -1145,7 +1168,7 @@ def _count_windowed_raw_and_shuffled(
     cy_shufs: list[np.ndarray] | None = [] if cy_raw is not None else None
     for s_i in range(int(n_shuffles)):
         s_corp = surrogates.generate_dinucleotide_shuffle(
-            w_corp, seed=_derive_seed(seed, 3, mask_idx, s_i)
+            w_corp, seed=_derive_seed(seed, 3, mask_tag, s_i)
         )
         cxs, cys = _aggregate_windowed_counts(
             s_corp, mask, target_kind=target_kind, win_uid_idx=w_uid, win_cls=w_cls, n_x=n_x, n_y=n_y
@@ -1590,7 +1613,7 @@ def build_signature(
         block_size=stored_block_size,
         n_splits=int(n_splits),
         entries=tuple(entries),
-        input_hash=_sha256_inputs(corpus, unit_ids, lbl_arr, mask_list, kind),
+        input_hash=_sha256_inputs(corpus, unit_ids, lbl_arr, mask_list, kind, label_x=label_x, label_y=label_y),
         git_commit=_git_commit(),
         git_dirty=_git_dirty(),
         seed=int(seed),
@@ -1857,7 +1880,7 @@ def _precompute_excess_loo(
     target_kind: SignatureKind,
     *,
     paired: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None]:
     """Precompute ``(u_raw, u_comp, u_excess, loo_x_excess, loo_y_excess_or_none)``."""
     tx_r = cx_raw.sum(axis=0)
     S = len(cx_shufs)
@@ -1873,7 +1896,7 @@ def _precompute_excess_loo(
         u_exc = u_raw - u_comp
         loo_x_exc = np.log(tx_r[None, :] - cx_raw) - (loo_x_shuf / float(S))
         loo_x_exc -= loo_x_exc.mean(axis=0, keepdims=True)
-        return u_raw, u_comp, u_exc, u_raw, loo_x_exc, None
+        return u_raw, u_comp, u_exc, loo_x_exc, None
 
     assert cy_raw is not None and cy_shufs is not None
     ty_r = cy_raw.sum(axis=0)
@@ -1889,7 +1912,7 @@ def _precompute_excess_loo(
         u_exc = u_raw - u_comp
         loo_exc = (np.log(tx_r[None, :] - cx_raw) - np.log(ty_r[None, :] - cy_raw)) - (loo_shuf / float(S))
         loo_exc -= loo_exc.mean(axis=0, keepdims=True)
-        return u_raw, u_comp, u_exc, u_raw, loo_exc, None
+        return u_raw, u_comp, u_exc, loo_exc, None
 
     # Unpaired contrast: independent LOO differences per class.
     loo_x_shuf = np.zeros_like(cx_raw, dtype=np.float64)
@@ -1905,7 +1928,7 @@ def _precompute_excess_loo(
     loo_x_exc -= loo_x_exc.mean(axis=0, keepdims=True)
     loo_y_exc = -np.log(ty_r[None, :] - cy_raw) - (loo_y_shuf / float(S))
     loo_y_exc -= loo_y_exc.mean(axis=0, keepdims=True)
-    return u_raw, u_comp, u_exc, u_raw, loo_x_exc, loo_y_exc
+    return u_raw, u_comp, u_exc, loo_x_exc, loo_y_exc
 
 
 def _excess_stat_from_loo(
@@ -2016,20 +2039,24 @@ def _target_excess_omnibus_wb(
     q = _interaction_basis(order, subspace=subspace)
     u_use = _antisymmetric_part(u_exc, order) if subspace == "antisymmetric" else u_exc
     if loo_y_exc is None:
-        wx = w_x.astype(np.float64)
+        wx_all = w_x.astype(np.float64)
+        kx = wx_all > 0.0
+        wx = wx_all[kx]
         wx = wx / float(wx.sum())
-        z_raw = -(loo_x_exc @ q) * (1.0 - wx)[:, None]
+        z_raw = -(loo_x_exc[kx] @ q) * (1.0 - wx)[:, None]
         z_c = (z_raw - z_raw.mean(axis=0, keepdims=True)).T
         weights = wx
     else:
         assert w_y is not None
-        wx = w_x.astype(np.float64)
-        wy = w_y.astype(np.float64)
-        wx = wx / float(wx.sum())
-        wy = wy / float(wy.sum())
-        zx = -(loo_x_exc @ q) * (1.0 - wx)[:, None]
+        wx_all = w_x.astype(np.float64)
+        wy_all = w_y.astype(np.float64)
+        kx = wx_all > 0.0
+        ky = wy_all > 0.0
+        wx = wx_all[kx] / float(wx_all[kx].sum())
+        wy = wy_all[ky] / float(wy_all[ky].sum())
+        zx = -(loo_x_exc[kx] @ q) * (1.0 - wx)[:, None]
         zx = zx - zx.mean(axis=0, keepdims=True)
-        zy = -(loo_y_exc @ q) * (1.0 - wy)[:, None]
+        zy = -(loo_y_exc[ky] @ q) * (1.0 - wy)[:, None]
         zy = zy - zy.mean(axis=0, keepdims=True)
         z_c = np.hstack([zx.T, zy.T])
         weights = np.concatenate([0.5 * wx, 0.5 * wy])
@@ -2267,13 +2294,19 @@ def project_signatures(
         _validate_sig_coords(dsig, "unrelated_decoy")
     _validate_unrelated_decoys(signatures, unrelated_decoys)
 
-    lbl_arr = None if labels is None else np.asarray(labels, dtype=np.int32)
+    lbl_arr = (
+        (target.labels if target_kind == "contrast" else None)
+        if labels is None
+        else np.asarray(labels, dtype=np.int32)
+    )
     target_hash = _sha256_inputs(
         target,
         unit_ids,
         lbl_arr,
         sorted({e.mask for s in signatures for e in s.entries}, key=lambda mm: mm.positions),
         target_kind,
+        label_x=label_x,
+        label_y=label_y,
     )
     g_commit = _git_commit()
     g_dirty = _git_dirty()
@@ -2360,6 +2393,7 @@ def project_signatures(
                     raw_results.append(_untested("zero_source_norm"))
                     continue
 
+            mask_tag = _derive_seed(300, *m.positions)
             if m not in mask_cache:
                 mask_cache[m] = _count_windowed_raw_and_shuffled(
                     target,
@@ -2368,13 +2402,14 @@ def project_signatures(
                     unit_ids=unit_ids,
                     unit_mode=unit_mode,
                     block_size=block_size,
+                    max_blocks=max_blocks,
                     labels=lbl_arr,
                     label_x=label_x,
                     label_y=label_y,
                     window_bp=int(composition_window_bp),
                     n_shuffles=int(n_composition_shuffles),
                     seed=seed,
-                    mask_idx=pair_idx,
+                    mask_tag=mask_tag,
                 )
             cx_r, cy_r, cx_sh, cy_sh, paired = mask_cache[m]
 
@@ -2422,7 +2457,7 @@ def project_signatures(
                 continue
 
             if m not in pre_cache:
-                u_raw, u_comp, u_exc, _, loo_x_exc, loo_y_exc = _precompute_excess_loo(
+                u_raw, u_comp, u_exc, loo_x_exc, loo_y_exc = _precompute_excess_loo(
                     cx_r, cy_r, cx_sh, cy_sh, order, target_kind, paired=paired
                 )
                 if target_kind == "strand" or (target_kind == "contrast" and paired):
@@ -2475,6 +2510,7 @@ def project_signatures(
             )
             okey = (m, eff_subspace)
             if okey not in omni_cache:
+                sub_code_o = {"full": 0, "antisymmetric": 1, "symmetric": 2}[eff_subspace]
                 omni_cache[okey] = _target_excess_omnibus_wb(
                     u_exc,
                     loo_x_exc,
@@ -2484,7 +2520,7 @@ def project_signatures(
                     order,
                     subspace=eff_subspace,
                     n_boot=n_omnibus_boot,
-                    seed=_derive_seed(seed, 4, pair_idx),
+                    seed=_derive_seed(seed, 4, mask_tag, sub_code_o),
                 )
             omni_stat, omni_p = omni_cache[okey]
 

@@ -840,26 +840,87 @@ def _run_case8_replaced(n_rep: int, seed_base: int) -> dict[str, Any]:
     }
 
 
-def _run_omnibus_null(n_rep: int, seed_base: int) -> dict[str, Any]:
+def _omnibus_excess_worker(args: tuple[str, list[int]]) -> tuple[int, int]:
+    """Validate v2 ``signature._target_excess_omnibus_wb`` on windowed dinuc-shuffled nulls."""
+    kind, seeds = args
+    rej = n_tested = 0
+    L = 2000
+    G = 20
+    for rs in seeds:
+        rng = np.random.default_rng(rs)
+        if kind == "strand":
+            X = rng.integers(0, 4, size=(G, L), dtype=np.uint8)
+            cf_r = _cnt_triplets_windowed(X, _W29)
+            cr_r = cf_r[:, _RC3]
+            tx, ty = cf_r.sum(0), cr_r.sum(0)
+            if np.any(tx < 15) or np.any(ty < 15) or not np.all((tx - cf_r) > 0) or not np.all((ty - cr_r) > 0):
+                continue
+            cf_sh, cr_sh = [], []
+            ok = True
+            for si in range(_S29):
+                xs = _shuf_windows(X, _W29, signature._derive_seed(rs, 91, si))
+                csx = _cnt_triplets_windowed(xs, _W29)
+                csy = csx[:, _RC3]
+                if np.any(csx.sum(0) < 15) or np.any(csy.sum(0) < 15) or not np.all((csx.sum(0) - csx) > 0) or not np.all((csy.sum(0) - csy) > 0):
+                    ok = False
+                    break
+                cf_sh.append(csx)
+                cr_sh.append(csy)
+            if not ok:
+                continue
+            n_tested += 1
+            _, _, u_exc, lx_e, ly_e = signature._precompute_excess_loo(cf_r, cr_r, cf_sh, cr_sh, 3, "strand", paired=True)
+            wx = cf_r.sum(1) + cr_r.sum(1)
+            _, p_om = signature._target_excess_omnibus_wb(u_exc, lx_e, ly_e, wx, None, 3, subspace="antisymmetric", n_boot=199, seed=signature._derive_seed(rs, 92))
+        else:
+            X = rng.integers(0, 4, size=(G, L), dtype=np.uint8)
+            Y = rng.integers(0, 4, size=(G, L), dtype=np.uint8)
+            cx_r, cy_r = _cnt_triplets_windowed(X, _W29), _cnt_triplets_windowed(Y, _W29)
+            tx, ty = cx_r.sum(0), cy_r.sum(0)
+            if np.any(tx < 15) or np.any(ty < 15) or not np.all((tx - cx_r) > 0) or not np.all((ty - cy_r) > 0):
+                continue
+            cx_sh, cy_sh = [], []
+            ok = True
+            for si in range(_S29):
+                xs = _shuf_windows(X, _W29, signature._derive_seed(rs, 93, si))
+                ys = _shuf_windows(Y, _W29, signature._derive_seed(rs, 94, si))
+                csx, csy = _cnt_triplets_windowed(xs, _W29), _cnt_triplets_windowed(ys, _W29)
+                if np.any(csx.sum(0) < 15) or np.any(csy.sum(0) < 15) or not np.all((csx.sum(0) - csx) > 0) or not np.all((csy.sum(0) - csy) > 0):
+                    ok = False
+                    break
+                cx_sh.append(csx)
+                cy_sh.append(csy)
+            if not ok:
+                continue
+            n_tested += 1
+            _, _, u_exc, lx_e, ly_e = signature._precompute_excess_loo(cx_r, cy_r, cx_sh, cy_sh, 3, "contrast", paired=False)
+            _, p_om = signature._target_excess_omnibus_wb(u_exc, lx_e, ly_e, cx_r.sum(1), cy_r.sum(1), 3, subspace="full", n_boot=199, seed=signature._derive_seed(rs, 95))
+        if math.isfinite(p_om) and p_om <= 0.05:
+            rej += 1
+    return rej, n_tested
+
+
+def _run_omnibus_null(n_rep: int, seed_base: int, n_workers: int = 1) -> dict[str, Any]:
     rows = []
-    p0 = np.full(64, 1.0 / 64.0)
     ok = True
-    for kind in ("contrast", "strand"):
-        rng = np.random.default_rng(signature._derive_seed(seed_base, 88, 0 if kind == "contrast" else 1))
-        rej = 0
-        for r_i in range(n_rep):
-            cx = rng.multinomial(2000, p0, size=20).astype(np.float64)
-            cy = cx[:, _RC3] if kind == "strand" else rng.multinomial(2000, p0, size=20).astype(np.float64)
-            sub = "antisymmetric" if kind == "strand" else "full"
-            _, p_om = signature._target_omnibus_wb(cx, cy, 3, kind, subspace=sub, n_boot=199, seed=signature._derive_seed(seed_base, 89, r_i))
-            if math.isfinite(p_om) and p_om <= 0.05:
-                rej += 1
-        lo, hi = _clopper_pearson(rej, n_rep)
-        rp = bool(hi <= 0.07)
-        if not rp:
-            ok = False
-        rows.append({"kind": kind, "n_units": 20, "n_rep": n_rep, "rej": rej, "size": rej / n_rep, "cp95": [lo, hi], "passed": rp})
-    return {"name": "omnibus_null_panel", "rows": rows, "passed": ok}
+    with ProcessPoolExecutor(max_workers=max(1, n_workers)) as pool:
+        for ki, kind in enumerate(("contrast", "strand")):
+            all_seeds = [signature._derive_seed(seed_base, 88, ki, r_i) for r_i in range(n_rep)]
+            chunks = [(kind, all_seeds[i::max(1, n_workers)]) for i in range(max(1, n_workers))]
+            parts = list(pool.map(_omnibus_excess_worker, chunks))
+            rej = sum(p[0] for p in parts)
+            nt = sum(p[1] for p in parts)
+            lo, hi = _clopper_pearson(rej, nt)
+            rp = bool(nt >= int(0.9 * n_rep) and hi <= 0.07)
+            if not rp:
+                ok = False
+            rows.append({
+                "kind": kind, "estimator": "_target_excess_omnibus_wb",
+                "window_bp": _W29, "n_shuffles": _S29,
+                "n_units": 20, "n_rep": n_rep, "n_tested": nt,
+                "rej": rej, "size": rej / nt if nt else None, "cp95": [lo, hi], "passed": rp,
+            })
+    return {"name": "omnibus_excess_null_panel", "rows": rows, "passed": ok}
 
 
 # ---------------------------------------------------------------------------
@@ -997,6 +1058,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--n-rep", type=int, default=1000)
     parser.add_argument("--seed-base", type=int, default=700000)
+    parser.add_argument("--only-omnibus-excess", action="store_true", help="Run only the v2 _target_excess_omnibus_wb null panel (Run #5b addendum).")
     args = parser.parse_args()
 
     t0 = time.perf_counter()
@@ -1005,6 +1067,30 @@ def main() -> None:
     mc = signature.DEFAULT_MIN_CELL_COUNT
     ms = signature.DEFAULT_MAX_UNIT_SHARE
     n_workers = min(10, max(1, (os.cpu_count() or 4) // 2))
+
+    if args.only_omnibus_excess:
+        omni = _run_omnibus_null(n_rep, sb, n_workers=n_workers)
+        out_p = RESULTS_PATH.parent / "validate_signature_omnibus_excess.json"
+        payload = {
+            "experiment": "signature_excess_omnibus_null_addendum",
+            "status": "PASS" if omni["passed"] else "FAIL",
+            "schema_version": signature.SIGNATURE_SCHEMA_VERSION,
+            "seed_base": sb,
+            "n_rep": n_rep,
+            "git_commit": _git_commit(),
+            "git_dirty": _git_dirty(),
+            "kernel_sha256": _kernel_sha256(),
+            "platform": platform.platform(),
+            "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "elapsed_sec": round(time.perf_counter() - t0, 3),
+            "check": omni,
+        }
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(_sanitize(payload), indent=2, allow_nan=False), encoding="utf-8")
+        print(f"Wrote {out_p} ({payload['status']}, {payload['elapsed_sec']}s)")
+        for r in omni["rows"]:
+            print(f"  {r['kind']}: {r['rej']}/{r['n_tested']} = {r['size']:.4f} {r['cp95']} passed={r['passed']}")
+        return
 
     p_low_x = _indep_base_probs((0.40, 0.15, 0.15, 0.30), 3)
     p_low_y = _indep_base_probs((0.20, 0.30, 0.30, 0.20), 3)
@@ -1054,7 +1140,7 @@ def main() -> None:
 
     print("[panel] running Case 8 replaced + omnibus null...", flush=True)
     case8 = _run_case8_replaced(n_rep, sb + 12000)
-    omni = _run_omnibus_null(n_rep, sb + 13000)
+    omni = _run_omnibus_null(n_rep, sb + 13000, n_workers=n_workers)
 
     case3 = _run_case3_aligned_reversed_power(n_rep, sb + 7000)
     case4b = _run_case4b_dominant(sb + 8000)

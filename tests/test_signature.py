@@ -475,3 +475,57 @@ def test_cli_signature_project_v2_and_keyerror_exit2(tmp_path: Path) -> None:
         "--labels", str(lbl), "--out", str(tmp_path / "bad_out.json"),
     ])
     assert rc_bad == 2
+
+
+def test_pass18_fixes_target_hash_max_blocks_rankp_order_and_zero_weight() -> None:
+    """Pass 18 fixes: [IMPORTANT-1] target_input_hash, [MINOR-3..6]."""
+    m3 = Mask((0, 1, 2))
+    lbl = np.array([0] * 15 + [1] * 15, dtype=np.int32)
+    c_no_lbl = _rand_corpus(30, 500, seed=1801, strand_mode="single")
+    c_with_lbl = io.corpus_from_sequences([c_no_lbl.seq_view(i) for i in range(30)], strand_mode="single", labels=lbl)
+    c_flip_lbl = io.corpus_from_sequences([c_no_lbl.seq_view(i) for i in range(30)], strand_mode="single", labels=1 - lbl)
+
+    s1 = signature.build_signature(c_with_lbl, [m3], name="s1", kind="contrast", n_decoys=19, seed=1)
+    s2 = signature.build_signature(
+        _rand_corpus(30, 500, seed=1802, strand_mode="single", labels=lbl),
+        [m3], name="s2", kind="contrast", n_decoys=19, seed=2,
+    )
+
+    # [IMPORTANT-1]: Corpus.labels vs labels= give identical target_input_hash; flipping labels changes it.
+    r_attr = signature.project_signature(s1, c_with_lbl, target_kind="contrast", n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=5)[0]
+    r_kwarg = signature.project_signature(s1, c_no_lbl, target_kind="contrast", labels=lbl, n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=5)[0]
+    r_flip = signature.project_signature(s1, c_flip_lbl, target_kind="contrast", n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=5)[0]
+    assert r_attr.target_input_hash == r_kwarg.target_input_hash
+    assert r_attr.target_input_hash != r_flip.target_input_hash
+    # Also label_x/label_y affect hash.
+    r_swap = signature.project_signature(s1, c_with_lbl, target_kind="contrast", label_x=0, label_y=1, n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=5)[0]
+    assert r_attr.target_input_hash != r_swap.target_input_hash
+
+    # [MINOR-5]: tested run reports finite numeric permuted_source.rank_p in (0, 1].
+    ps_rk = r_attr.decoy_ranks["permuted_source"]
+    assert ps_rk.refused_reason is None
+    assert math.isfinite(ps_rk.rank_p) and 0.0 < ps_rk.rank_p <= 1.0
+
+    # [MINOR-6]: reordering signatures yields bit-identical theta_excess and omnibus_p.
+    r_12 = signature.project_signatures([s1, s2], c_with_lbl, target_kind="contrast", n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=7)
+    r_21 = signature.project_signatures([s2, s1], c_with_lbl, target_kind="contrast", n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=7)
+    assert math.isclose(r_12[0].theta_excess, r_21[1].theta_excess, rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(r_12[0].omnibus_p, r_21[1].omnibus_p, rel_tol=1e-12, abs_tol=1e-12)
+
+    # [MINOR-3]: unit_mode='block' caps units at max_blocks in project_signature.
+    c_long = _rand_corpus(1, 50_000, seed=1803, strand_mode="single")
+    s_blk = signature.build_signature(c_long, [m3], name="sb", kind="state", unit_mode="block", block_size=500, max_blocks=20, n_decoys=5, seed=3)
+    r_blk = signature.project_signature(s_blk, c_long, target_kind="state", unit_mode="block", block_size=500, max_blocks=20, n_composition_shuffles=2, n_random_decoys=20, n_omnibus_boot=99, seed=3)[0]
+    assert s_blk.entries[0].n_units == 20
+    assert r_blk.n_units == 20
+
+    # [MINOR-4]: _target_excess_omnibus_wb handles zero-weight unit row cleanly.
+    rng = np.random.default_rng(1804)
+    u_e = signature._center_vec(rng.standard_normal(64) * 0.01, 3)
+    lx = rng.standard_normal((10, 64)) * 0.01
+    wx = np.ones(10, dtype=np.float64)
+    _, p_nz = signature._target_excess_omnibus_wb(u_e, lx, None, wx, None, 3, subspace="full", n_boot=99, seed=42)
+    lx_z = np.vstack([lx, np.zeros((1, 64))])
+    wx_z = np.concatenate([wx, [0.0]])
+    _, p_wz = signature._target_excess_omnibus_wb(u_e, lx_z, None, wx_z, None, 3, subspace="full", n_boot=99, seed=42)
+    assert math.isfinite(p_wz) and math.isclose(p_nz, p_wz, rel_tol=1e-12, abs_tol=1e-12)
