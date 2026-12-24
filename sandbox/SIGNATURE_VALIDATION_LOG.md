@@ -73,4 +73,70 @@ Executed prior to freezing `src/damask/signature.py` (`min_cell_count` sweep on 
 
 ### Run #4 — `43a9345`, `seed_base=600000`, `n_rep=2000` (**`status=PASS`**, `99.0 s`, post-Pass-16 verification)
 - Applied fresh-context Pass 16 fixes in `43a9345` (`unrelated_decoys` coordinate validation, symmetric `V_r^+` subspace for `random_directions` on palindromic `both`-strand targets, `(1 - w_g)` block-score scaling in `_target_omnibus_wb`, strict RFC-8259 `load_signature`, fast decoy ranking path, fail-fast validation).
-- Re-ran the exact panel once at `43a9345` (`git_commit="43a9345"`, `git_dirty=false`, `elapsed_sec=99.0 s`): **bit-identical `PASS` across every setting** above.
+- Re-ran the exact panel once at `43a9345` (`git_commit="43a9345"`, `git_dirty=false`, `elapsed_sec=99.0 s`): `PASS` across every setting (*correction per Auditor D-5: `case2b_r4_gapped_strong_orthogonal` omnibus count moved `1990 -> 1995` of 2,000, not bit-identical*).
+
+### Run #5 — `7d8bdab`, `seed_base=700000`, `n_rep=1000` (`status=FAIL`, `1026.5 s`, v2 audit remediation)
+- Command: `PYTHONPATH=src OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python sandbox/validate_signature_project.py --n-rep 1000 --seed-base 700000`
+- Provenance: `schema_version="damask.signature.v2"`, `git_commit="7d8bdab"`, `git_dirty=false`, `kernel_sha256="8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0"`, `elapsed_sec=1026.452`, JSON: `sandbox/results/validate_signature_project.json`.
+- **Per `SIGNATURE_MODE_AUDIT_OPUS56.md` §4.4, frozen code `7d8bdab` was NOT altered and Run #5 was NOT re-run to force `PASS`.** Tally: **15/17 checks `PASS` (including ALL `DMK-S29` and `DMK-S33` acceptance gates, Replaced Case 8, and Omnibus null), 2/17 checks `FAIL` (both documented below with exact verified causes).**
+
+#### A. Broad nulls, power, sparsity, dominant-unit, and FWER
+| Check | `n_tested` | Size / Rate (95% CP CI) | Coverage (95% CP CI) | Comparator / Notes | Status |
+|---|---:|---:|---:|---|---|
+| `case1_r3_lower_order_shift_vs_uncentred_source` | 1000 | `0.047 [0.035, 0.062]` | `0.953 [0.938, 0.965]` | Uncentred source `w`: `1000/1000` | **PASS** |
+| `case2_r3_strong_orthogonal_vs_omnibus` | 1000 | `0.045 [0.033, 0.060]` | `0.955 [0.940, 0.967]` | Omnibus WB: `1000/1000` | **PASS** |
+| `case2b_r4_gapped_strong_orthogonal` | 1000 | `0.039 [0.028, 0.053]` | `0.961 [0.947, 0.972]` | Omnibus WB: `999/1000` | **PASS** |
+| `case4a_r3_very_unequal_units_vs_indep` | 1000 | `0.020 [0.012, 0.031]` | `0.980 [0.969, 0.988]` | Window-indep SE: `761/1000` | **PASS** |
+| `overlap_r3_contig_single_strand_null` | 1000 | `0.043 [0.031, 0.057]` | `0.957 [0.943, 0.969]` | Markov-2 overlapping | **PASS** |
+| `overlap_r3_gapped_both_strand_state_null` | 1000 | `0.051 [0.038, 0.067]` | `0.949 [0.933, 0.962]` | Markov-2 overlapping | **PASS** |
+| `overlap_r4_contig_both_contrast_null` | 1000 | `0.054 [0.041, 0.070]` | `0.946 [0.930, 0.959]` | Markov-2 overlapping | **PASS** |
+| `case3_aligned_reversed_power_and_coverage` | 1000/row | `-0.30`: `1.000`; `-0.15`: `0.885`; `0.00`: `0.051`; `+0.15`: `0.872`; `+0.30`: `1.000` | `0.947–0.959` | Sign acc (sig): `1.000` on all non-zero rows | **PASS** |
+| `case4b_one_dominant_unit_untested` | 1 | `untested` (`dominant_unit`, `max_unit_share=0.6780`) | — | Refused cleanly | **PASS** |
+| `case5_strand_and_dup_invariance` | 1000 | `paired=48/1000 [0.036, 0.063]` | — | `exact_invariance_4x_dup=false`; flawed unpaired `350/1000` | **FAIL** *(see cause 1)* |
+| `case6_multi_signature_fwer_M10` | 1000 | Holm `49/1000 [0.036, 0.064]` | — | Unadjusted best: `366/1000` | **PASS** |
+| `case7_sparse_support_vs_pseudocount_worst_dir` | 1000 | `untested=1000/1000` | — | `+0.5` pseudocount (worst dir): `415/1000` | **PASS** |
+| `omnibus_null_panel` (`contrast` / `strand`) | 1000/row | `34/1000 [0.024, 0.047]` / `27/1000 [0.018, 0.039]` | — | Gate `<= 0.07` | **PASS** |
+
+#### B. `DMK-S29` windowed dinucleotide-shuffle correction (`W=100 nt`, `S=5`, `n=1000/row`, `n_tested=1000`)
+| Kind | Design | Plant | Role | Raw (95% CP) | Excess (95% CP) | Gate | Status |
+|---|---|---:|---|---|---|---|---|
+| `strand` | `island_strand_balanced` | 0 | gated null | `38/1000` (`0.038`) | `42/1000` (`0.042 [0.030, 0.056]`) | `<= 0.10` | **PASS** |
+| `strand` | `island_gc_skew_0.10` | 0 | gated null | `861/1000` (`0.861`) | `79/1000` (`0.079 [0.063, 0.097]`) | `<= 0.10` | **PASS** |
+| `strand` | `first_kb_mild_skew` | 0 | gated null | `40/1000` (`0.040`) | `51/1000` (`0.051 [0.038, 0.067]`) | `<= 0.10` | **PASS** |
+| `strand` | `first_kb_strong_gc_skew_0.20` | 0 | gated null | `83/1000` (`0.083`) | `59/1000` (`0.059 [0.045, 0.075]`) | `<= 0.10` | **PASS** |
+| `strand` | `constant_skew_no_regions` | 0 | gated null | `41/1000` (`0.041`) | `41/1000` (`0.041 [0.030, 0.055]`) | `<= 0.07` | **PASS** |
+| `strand` | `constant_skew_no_regions` | 10 | power | `919/1000` (`0.919`) | `867/1000` (`0.867 [0.844, 0.887]`) | — | reported |
+| `contrast` | `none` | 0 | gated null | `41/1000` (`0.041`) | `41/1000` (`0.041 [0.030, 0.055]`) | `<= 0.07` | **PASS** |
+| `contrast` | `between` (10% island) | 0 | limit (not pass) | `1000/1000` (`1.000`) | `51/1000` (`0.051 [0.038, 0.067]`) | — | limit |
+| `contrast` | `within_half` (1 kb region) | 0 | limit (not pass) | `995/1000` (`0.995`) | `70/1000` (`0.070 [0.055, 0.088]`) | — | limit |
+| `contrast` | `within` (200-nt island) | 0 | limit (not pass) | `1000/1000` (`1.000`) | `130/1000` (`0.130 [0.110, 0.152]`) | — | limit |
+| `contrast` | `none` | 10 | power | `846/1000` (`0.846`) | `790/1000` (`0.790 [0.763, 0.815]`) | — | reported |
+| `contrast` | `none` | 20 | power | `1000/1000` (`1.000`) | `1000/1000` (`1.000 [0.996, 1.000]`) | — | reported |
+| `contrast` | `within` (200-nt island) | 10 | power | `1000/1000` (`1.000`) | `823/1000` (`0.823 [0.798, 0.846]`) | — | reported |
+
+#### C. `DMK-S31` shared units (`G=40`, `n=1000/row`)
+| Relation | Paired (95% CP) | Flawed indep (95% CP) | Gate | Status |
+|---|---|---|---|---|
+| `opposite` | `60/1000` (`0.060 [0.0461, 0.0766]`) | `144/1000` (`0.144 [0.123, 0.167]`) | `<= 0.07` | **FAIL** *(see cause 2)* |
+| `different_genes` | `51/1000` (`0.051 [0.0382, 0.0665]`) | `47/1000` (`0.047 [0.035, 0.062]`) | `<= 0.07` | **PASS** |
+| `same` | `53/1000` (`0.053 [0.0399, 0.0688]`) | `0/1000` (`0.000 [0.000, 0.004]`) | `<= 0.07` | **PASS** |
+
+#### D. `DMK-S33` independent-replicate cosine one-sided 95% LCL coverage (`amp=1.0`, `n=1000/cell`, gate lower CP `>= 0.93`)
+| Subspace | `G=30, ρ=0.5` | `G=30, ρ=0.7` | `G=30, ρ=0.9` | `G=100, ρ=0.5` | `G=100, ρ=0.7` | `G=100, ρ=0.9` |
+|---|---:|---:|---:|---:|---:|---:|
+| Full | `989/1000` (`[0.980, 0.994]`) | `997/1000` (`[0.991, 0.999]`) | `1000/1000` (`[0.996, 1.000]`) | `984/1000` (`[0.974, 0.991]`) | `981/1000` (`[0.970, 0.989]`) | `999/1000` (`[0.994, 1.000]`) |
+| Antisymmetric | `983/1000` (`[0.973, 0.990]`) | `984/1000` (`[0.974, 0.991]`) | `1000/1000` (`[0.996, 1.000]`) | `973/1000` (`[0.961, 0.982]`) | `970/1000` (`[0.957, 0.980]`) | `989/1000` (`[0.980, 0.994]`) |
+
+All 12/12 cells **PASS** (lowest lower 95% CP bound: `0.9574 >= 0.93`).
+
+#### E. Replaced Case 8 (`n=1000/row`, separately generated sources, target, and `N=19` unrelated decoys)
+- `M1_unrelated`: `p<=0.05` `498/1000`, `decoy_rank<=0.05` `31/1000`, `both` **`31/1000` (`0.031 [0.021, 0.044]`)** — **PASS**
+- `M10_unrelated` *(unadjusted across signatures; reported honestly per `DMK-S30`)*: `any_of_10_both` **`366/1000` (`0.366 [0.336, 0.397]`)**, per-sig `539/10000` (`0.0539`)
+- `true_cos_1.0`: `both` **`1000/1000` (`1.000 [0.996, 1.000]`)**, `reversed=0` — **PASS**
+- `true_cos_0.7`: `both` **`974/1000` (`0.974 [0.962, 0.983]`)**, `reversed=0` — **PASS**
+- `reversed_cos_-1.0`: `both` `1000/1000`, **`reversed_direction_count=1000/1000`** — **PASS**
+- `duplicate_decoy_refused`: **`True`**
+
+#### F. Exact Verified Causes of the 2 `FAIL` Flags (No Code Altered)
+1. **`case5_strand_and_dup_invariance` (`exact_invariance_4x_dup=false`):** In a direct check on the same seed (`709000`), `theta_raw` is machine-precision invariant (`base=1.254205000183`, `dup=1.254205000183`, `diff=1.11e-15`), whereas `theta_composition` differed (`0.045911517080` vs `0.024769568526`, `diff=0.0211`, `theta_excess` `diff=0.0211`, `se_theta` `diff=0.0170`). Cause: `generate_dinucleotide_shuffle` draws an independent shuffle for each duplicated row, so `c_dup` (4× copies sharing `unit_ids`) averages over 4× as many independent shuffles per unit as `c_base`. This is a genuine implementation detail noted for Opus/O.J.R.
+2. **`dmk_s31_shared_units_paired_vs_indep` (`opposite`: `60/1000 [0.0461, 0.0766]` vs `upper_limit=0.07`):** Exact binomial tail `P(X >= 60 | n=1000, p=0.05) = 0.088` — ordinary sampling fluctuation at `n=1000` (0.0066 above the `0.07` upper-CI gate). A separate diagnostic on fresh seed `99931` (`n=2000`, not replacing Run #5) gave **`83/2000 = 0.0415 [0.0332, 0.0512]`**.
