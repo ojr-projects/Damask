@@ -1,0 +1,123 @@
+{
+  "mode": "pass19_targeted_addendum",
+  "n_rep": 400,
+  "seed_base": 850000,
+  "elapsed_s": 126.18151482099893,
+  "git_commit": "aaee37c",
+  "git_dirty": false,
+  "status": "FAIL",
+  "parity": {
+    "passed": true,
+    "rows": [
+      {
+        "detector": "strand",
+        "form": "omnibus",
+        "n_runs": 50,
+        "n_exact_runs": 50,
+        "max_abs_stat_diff": 0.0,
+        "max_abs_p_diff": 0.0,
+        "max_abs_flip_diff": 0.0,
+        "passed": true
+      },
+      {
+        "detector": "strand",
+        "form": "signature",
+        "n_runs": 50,
+        "n_exact_runs": 50,
+        "max_abs_stat_diff": 0.0,
+        "max_abs_p_diff": 0.0,
+        "max_abs_flip_diff": 0.0,
+        "passed": true
+      },
+      {
+        "detector": "activity",
+        "form": "omnibus",
+        "n_runs": 50,
+        "n_exact_runs": 50,
+        "max_abs_stat_diff": 0.0,
+        "max_abs_p_diff": 0.0,
+        "max_abs_flip_diff": 0.0,
+        "passed": true
+      },
+      {
+        "detector": "activity",
+        "form": "signature",
+        "n_runs": 50,
+        "n_exact_runs": 50,
+        "max_abs_stat_diff": 0.0,
+        "max_abs_p_diff": 0.0,
+        "max_abs_flip_diff": 0.0,
+        "passed": true
+      }
+    ]
+  },
+  "batch": [
+    {
+      "n_real": 0,
+      "n_trials": 40,
+      "comparisons_per_trial": 200,
+      "avg_fdr": 0.075,
+      "passed": false
+    },
+    {
+      "n_real": 20,
+      "n_trials": 40,
+      "comparisons_per_trial": 200,
+      "avg_fdr": 0.043352827727827725,
+      "passed": true
+    }
+  ],
+  "repro_seq_cos": [
+    {
+      "target_label": "~0.5",
+      "c1": 14.0,
+      "c2": 20.0,
+      "ortho_motif": [
+        0,
+        2,
+        3
+      ],
+      "true_cos_measured": 0.5502492807843903,
+      "n_tested": 400,
+      "covered": 400,
+      "cov_rate": 1.0,
+      "cp_low": 0.9908201954163347,
+      "cp_high": 1.0,
+      "passed": true
+    },
+    {
+      "target_label": "~0.7",
+      "c1": 18.0,
+      "c2": 18.0,
+      "ortho_motif": [
+        0,
+        2,
+        3
+      ],
+      "true_cos_measured": 0.6802608172125779,
+      "n_tested": 400,
+      "covered": 400,
+      "cov_rate": 1.0,
+      "cp_low": 0.9908201954163347,
+      "cp_high": 1.0,
+      "passed": true
+    },
+    {
+      "target_label": "~0.9",
+      "c1": 25.0,
+      "c2": 10.0,
+      "ortho_motif": [
+        0,
+        2,
+        3
+      ],
+      "true_cos_measured": 0.916730334692773,
+      "n_tested": 400,
+      "covered": 400,
+      "cov_rate": 1.0,
+      "cp_low": 0.9908201954163347,
+      "cp_high": 1.0,
+      "passed": true
+    }
+  ]
+}

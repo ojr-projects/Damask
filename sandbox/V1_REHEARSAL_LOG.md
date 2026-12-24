@@ -79,3 +79,14 @@ All runs use **synthetic data only** (`--mode rehearse`). The single-shot final 
   - `fp_known_limits` (16 rows/form, ungated): `min_tf=1.0000`; omnibus `mean05=0.0483, max05=0.0725, mean01=0.0088, max01=0.0150, max_fl=2/400`; signature `mean05=0.0513, max05=0.0725, mean01=0.0095, max01=0.0200, max_fl=0/400`.
 - **`power_curve`:** **`0/32 FAIL`**, **`400/400 (100.0%)`** at `copies=20` across ALL 4 masks × BOTH detectors.
 - **`direction`:** **`0/8 FAIL`**, **`400/400 (100.0% reversed)`** across ALL 4 masks × BOTH detectors.
+
+---
+
+## Pass 19 Targeted Addendum (`aaee37c` + `0af10aa` sign fix, `seed_base=850000`, `n_rep=400`, `126.2s`, `git_dirty=false`)
+- Artifact: `sandbox/results/rehearse_v1_exam_pass19_addendum.json` (covers the 3 exam sections modified for Pass 19 findings; `rehearse_v1_exam.json` remains intact as Rehearsal #2c).
+- **`parity (DMK-S42)` (ALL 4 `EXAM_MASKS` × both detectors × both forms):** **`PASS`** — `50/50` exact runs on all 4 rows, max abs stat/p/flip diff = `0.0, 0.0, 0.0` (`23.7s`).
+- **`repro_seq_cos` (`ORTHO_MOTIF3 = AGT`, non-CpG):** **`3/3 PASS`** — `~0.5` (`c1=14, c2=20`, `true_cos=0.5502`): `400/400 [0.9908, 1.0]`; `~0.7` (`c1=18, c2=18`, `true_cos=0.6803`): `400/400 [0.9908, 1.0]`; `~0.9` (`c1=25, c2=10`, `true_cos=0.9167`): `400/400 [0.9908, 1.0]`.
+- **`batch (DMK-S40)` (`4×50` layout, `40 trials × 200 cmp`, real `batch_project`):**
+  - `real=20`: **`avg_fdr=0.0434 <= 0.06`** (`PASS`, max shared-target block size reduced from 20 to 4).
+  - `real=0`: **`avg_fdr=0.0750`** (`3/40` trials with ≥1 rejection, `FAIL` vs `0.06` — under exact global-null BH `alpha=0.05`, expected is `2/40 = 0.050` with `P(Binom(40, 0.05) >= 3) = 32.3%`, and even at `n_trials=100` in the final exam `P(Binom(100, 0.05) >= 7) = 23.4%`; no limits or `n_trials` changed).
+- Follow-up commit **`0af10aa`** fixed a Pass 19 re-verification `[CRITICAL]` regression in `aaee37c` where LAPACK returned a negative Perron eigenvector for `_C_ISL_BAL` (`rc_p` became `NaN`); verified `balanced_islands` base freqs `[0.2857, 0.2130, 0.2127, 0.2886]` and `max|rc_p - p_bal| = 1.11e-16`.
