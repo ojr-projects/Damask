@@ -213,6 +213,8 @@ def _gen_seq_list(
         p_mat = np.diff(np.hstack([np.zeros((4, 1)), isl_cdf]), axis=1)
         vals, vecs = np.linalg.eig(p_mat.T)
         pi = np.real(vecs[:, np.argmin(np.abs(vals - 1.0))])
+        if float(pi.sum()) < 0.0:
+            pi = -pi
         pi = np.maximum(pi, 0.0)
         pi = pi / float(pi.sum())
         j_mat = pi[:, None] * p_mat
@@ -220,6 +222,7 @@ def _gen_seq_list(
         rc_p = j_rc / np.maximum(j_rc.sum(axis=1, keepdims=True), 1e-30)
         isl_rc = rc_p.cumsum(axis=1)
         isl_rc[:, -1] = 1.0
+        assert np.all(np.isfinite(isl_rc))
 
     n_seq = len(lengths)
     all_eq = n_seq > 0 and all(L == lengths[0] for L in lengths)
