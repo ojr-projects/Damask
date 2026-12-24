@@ -1,6 +1,6 @@
 # Damask version 1.0: core, detectors and exploration
 
-**Draft 2, 24 December 2026.** For O.J.R., who approves it, and for Neon, who builds it. Replaces draft 1, which described only a strand tool.
+**Approved by O.J.R., 24 December 2026.** For Neon, who builds it. Replaces draft 1, which described only a strand tool.
 
 **Aim.** A general module that describes how sequence datasets differ once lower-order patterns are removed, two calibrated detectors built on it, and an open exploratory side. Specialists can build their own analyses on the core without waiting for us.
 
@@ -130,7 +130,7 @@ A surprising result outside the calibrated scope, or from a user's own control, 
 2. Neon adds: user controls, the activity detector, the strand flip, labels and the exploration view. Most of the rest exists.
 3. Freeze, exam, external check, control gate, version 1.0.
 
-## 9. For O.J.R. to approve
+## 9. Approved by O.J.R., 24 December 2026
 
 1. The three layers, and "warn, do not block".
 2. Two calibrated detectors in version 1.0: strand, and activity by strand difference.
