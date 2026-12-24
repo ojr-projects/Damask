@@ -474,3 +474,50 @@ def test_omnibus_strand_flip_same_planted_both_groups_and_strong_strand_hit() ->
     assert r_str.strand_flip_check.passed is True, f"reject_rate={r_str.strand_flip_check.reject_rate}"
     assert r_str.strand_flip_check.reject_rate < 0.08
     assert r_str.calibration_label == "calibrated"
+
+
+def test_detector_signature_subset_unequal_groups_and_decoy_ranks_json() -> None:
+    """Fails if detector wrapper over-adjusts Holm across omitted masks, clobbers X/Y counts, or drops decoy_ranks."""
+    import math
+
+    m3 = Mask((0, 1, 2))
+    m3_sym = Mask((0, 2, 4))
+    c_src, u_src = _planted_strand(40, 2000, (3, 0, 2), 15, seed=1401)
+    sig_multi = build_signature(
+        c_src, [m3, m3_sym], name="multi", kind="strand", unit_ids=u_src,
+        n_decoys=19, n_composition_shuffles=2, n_omnibus_boot=99, seed=1402,
+    )
+    assert len(sig_multi.entries) == 2
+
+    # 1) Subset mask=[m3] must yield family_size==1 and p_adj==p_value, and serialize decoy_ranks
+    r_sub = detect_strand(
+        c_src, [m3], signature=sig_multi, unit_ids=u_src,
+        n_composition_shuffles=2, n_random_decoys=50, n_omnibus_boot=99, n_strand_flips=100, seed=1403,
+    )
+    assert len(r_sub) == 1
+    d0 = r_sub[0]
+    assert d0.family_size == 1
+    assert d0.p_adj == d0.p_value
+    assert math.isfinite(d0.raw_norm) and math.isfinite(d0.control_norm)
+    js = d0.to_dict()
+    assert "decoy_ranks" in js
+    assert set(js["decoy_ranks"].keys()) == set(d0.decoy_ranks.keys())
+    assert len(js["decoy_ranks"]) == 3
+
+    # 2) detect_activity(..., signature=sig) preserves unequal X/Y unit counts & shares
+    cx, _ = _planted_strand(35, 2000, (3, 0, 2), 10, seed=1404)
+    cy, _ = _planted_strand(45, 2000, (3, 0, 2), 0, seed=1405)
+    lbl = np.array([1] * 35 + [0] * 45, dtype=np.int32)
+    c_act = io.corpus_from_sequences(
+        [cx.seq_view(i) for i in range(35)] + [cy.seq_view(i) for i in range(45)],
+        strand_mode="single", labels=lbl,
+    )
+    u_act = [f"x{i}" for i in range(35)] + [f"y{i}" for i in range(45)]
+    ra = detect_activity(
+        c_act, [m3], signature=sig_multi, unit_ids=u_act,
+        n_composition_shuffles=2, n_random_decoys=50, n_omnibus_boot=99, n_strand_flips=100, seed=1406,
+    )[0]
+    assert ra.family_size == 1
+    assert ra.n_units_x == 35 and ra.n_units_y == 45
+    assert ra.effective_n_units_x != ra.effective_n_units_y
+    assert math.isfinite(ra.raw_norm) and math.isfinite(ra.control_norm)

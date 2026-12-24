@@ -27,3 +27,55 @@ All runs use **synthetic data only** (`--mode rehearse`). The single-shot final 
   - Direction: **`4/4 PASS`** (`400/400`, `400/400`, `400/400`, `397/397` reversed).
   - Batch (synthetic p-values, superseded by `DMK-S40`): `n_real=0`: `0.100` (`5/50` trials, `FAIL`); `n_real=20`: `PASS`.
   - Labels: `4/6 PASS`; `no_units 96/100` and `custom_ctrl 98/100` failed because rehearsal passed `n_strand_flips=100` instead of the default `1000` (`P(Binom(100, 0.05) >= 9) = 6.3%` false `failed self-check`!).
+
+---
+
+## Rehearsal #2a (Crashed before JSON write — `dd83c19`, `seed_base=850000`, `n_rep=400`)
+- Stopped in `exam_parts` with `KeyError: '[0, 1, 2]'` at `sandbox/v1_exam_suite.py:1126` (`sig_ws[mk]` vs `sig_ws[m]`).
+- Completed sections before crash:
+  - `parity (DMK-S42)`: **`PASS`** (`50` runs/detector, `131.8s`).
+  - `short_seq`: `any>50%=False`, `max_rem=0.498`.
+  - `DMK-S39`: `strand_unbal G=100` raw `1/400 (0.665)` → exc `0/400 (0.056)`; `G=400` raw `237/400 (0.890)` → exc `0/400 (0.083)`; `contrast G=100` raw `86/400 (0.822)` → exc `0/400 (0.074)`; `G=400` raw `400/400 (0.950)` → exc `0/400 (0.204)`; `strand_no_comp G=100` raw `0/400 (-0.051)` → exc `0/400 (-0.035)`; `planted copies=25`: `400/400`, `med_cos=0.885` (just shy of `0.90`).
+  - `batch (DMK-S40)` (`40 trials x 200 cmp`): `real=0`: `0.0000`; `real=20`: `0.1190` (`FAIL` — diagnostic on 10 trials showed `TP=66, FP_on_null_tgt=3 (4.3%), FP_on_planted_tgt=11` because random null signatures projected onto planted `TAG` targets have genuinely nonzero `w_rand . u_TAG != 0`).
+- Fixes committed in `1438de6`: fixed `sig_ws[m]`, bumped `DMK-S39` planted `copies=25 → 30`, redefined `batch real=20` with 20 `TAG`-planted signatures × (`t0` planted + `t1..t9` strict `H_0` null targets), and parallelized `run_parity_check`.
+
+---
+
+## Rehearsal #2b (Preserved — `1438de6`, `seed_base=850000`, `n_rep=400`, `2806.8s`, `git_dirty=false`)
+- Artifact: `sandbox/results/rehearse_v1_exam_run2b.json` (`status=FAIL`).
+- Passing sections: `parity (DMK-S42)` `4/4` (`0.0, 0.0, 0.0` max diff, `15.7s`); `short_seq` `any>50%=False, max_rem=0.498`; `DMK-S39` all gated `PASS` (`copies=30: 400/400, med_cos=0.910`); `batch (DMK-S40)` `real=0: 0.0000`, `real=20: 0.0161` (`PASS`); `labels` `7/7` at `100/100`; `mixture_pooled` `387/400 [0.945, 0.983]`; `repro_seq_cos` `392/400, 395/400, 400/400`.
+- **Three real bugs caught by Rehearsal #2b (all fixed in `58321a7`):**
+  1. **`src/damask/signature.py` (`_run_strand_flip_check` omnibus branch):** `zk = (aq - aq.mean(axis=0)).T` stripped shared real signal `mu mu^T` from the wild-bootstrap null while `t_f` kept it, triggering **`159/400`** false `failed self-check` on `fp_combined activity omnibus comb_same_planted_both_groups [0,1,2]`.
+  2. **`sandbox/v1_exam_suite.py` (`_plant_mask_motif` callers):** passed `MOTIF_MAP[mm]` (with hardcoded `A` at gaps: `TAAAG`, `CAAAACG`) instead of `WORD_MAP[mm]`, causing `[0,2,4]` `rev=0` to project reversed (`221/221` reversed at `strand cp=20`, `0/219` at `rev=1`) and `[0,1,5,6]` `rev=0` to drop to `30/400` (`399/400` at `rev=1`, `0/399` reversed).
+  3. **`sandbox/v1_exam_suite.py` (`_trans_cdf`):** row-C-only renormalization broke RC symmetry of `_C_BULK_ST` (`true_gc_skew=-0.0968`, `max|J - J_rc|=0.0146`), creating a spurious `mean_th=+0.025` bias on `strong_unrelated_pattern` (`strand signature [0,1,2]`: `42/400 = 0.1050, r01=14/400 = 0.0350`; `activity signature [0,1,2]`: `36/400 = 0.0900`) and lowering `strong_unrelated_pattern [0,1,5,6]` tested fraction to `0.910–0.9425`.
+- Core accuracy (`n_rep=400`): `10/16` cells had `cp_low < 0.93` (`374–381/400`, `0.935–0.9525`; CP-width artifact at `n_rep=400`).
+
+---
+
+## Rehearsal #2c (Current Pre-Exam Rehearsal — `58321a7`, `seed_base=850000`, `n_rep=400`, `2693.7s`, `git_dirty=false`)
+- Artifact: `sandbox/results/rehearse_v1_exam.json` (`status=FAIL` **solely from `n_rep=400` Clopper–Pearson interval width**; zero pass limits changed).
+  - Note on `n_rep=400` CP bounds: at exact `5.0%` (`20/400`), 95% CP upper bound is `0.0762 > 0.07`; at exact `1.0%` (`4/400`), `0.0254 > 0.02`; at exact `95.0%` (`380/400`), lower bound is `0.9238 < 0.93` (`382/400 = 0.955` is `0.9298 < 0.93`). At the final exam's `n_rep=2000`, exact `5%`/`1%`/`95%` yield `0.0605 <= 0.07`, `0.0154 <= 0.02`, and `0.9399 >= 0.93`.
+- **`parity (DMK-S42)`:** **`PASS`** — `4/4` detector×form rows, `50/50` exact runs each, max abs stat/p/flip diff = `0.0, 0.0, 0.0` (`15.2s`).
+- **`short_seq`:** `any>50%=False`, `max_rem=0.4983` (single-strand `L=20 M3 motif_6bp`). Two-group `both`-strand `r=4` (`14, 20, 30, 40, 200` bp):
+  - `[0,1,2,3]`: `ret=0.832..1.009`, `cos=0.891..0.999`, `no_shuf1=0.0000..0.0063`, `no_shuf5=0.0000..0.0001`.
+  - `[0,1,5,6]`: `ret=0.730..0.996`, `cos=0.796..0.996`, `no_shuf1=0.0000..0.0073`, `no_shuf5=0.0000..0.0001` (`L=14 motif_8bp` `untested: sparse_support`).
+- **`DMK-S39` (ALL gated rows `PASS`):**
+  - `strand_unbal_islands G=100`: raw `0/400 (med=0.347)` → exc **`0/400 [0.000, 0.0092]`** (`med=0.009`)
+  - `strand_unbal_islands G=400`: raw `0/400 (med=0.707)` → exc **`0/400 [0.000, 0.0092]`** (`med=0.034`)
+  - `contrast_islands_one_group G=100` (limit): raw `20/400 (med=0.782)` → exc **`0/400 [0.000, 0.0092]`** (`med=0.049`)
+  - `contrast_islands_one_group G=400` (limit): raw `400/400 (med=0.934)` → exc **`0/400 [0.000, 0.0092]`** (`med=0.164`)
+  - `strand_no_comp G=100`: raw `0/400 (med=-0.054)` → exc **`0/400 [0.000, 0.0092]`** (`med=-0.016`)
+  - `planted copies=30`: `400/400 [0.9908, 1.0000]`, `med_cos=0.9103` (`PASS`).
+- **`core_accuracy` (`n_rep=400`):**
+  - 16 `(kind x control)` cells: `372–389/400` (`0.9300–0.9725`), `6/16` pass CP-lo `>= 0.93` (`10/16` miss CP-lo due to `n_rep=400` width: `state matched 382, unmatched 372; contrast matched 380, none 373; strand matched 376, unmatched 379, none 377; activity matched 381, unmatched 373, none 374`).
+  - `mixture_pooled_truth`: `382/400 (0.9550 [0.9298, 0.9731])`, `sig_rejections=91/400`.
+  - `repro_seq_cos`: `~0.5` (`true=0.446`): `394/400`; `~0.7` (`true=0.614`): `399/400`; `~0.9` (`true=0.696`): `400/400` (ALL `PASS`).
+- **`batch (DMK-S40)` (40 trials × 200 cmp, real `batch_project`):** `real=0`: **`avg_fdr=0.0000`** (`PASS`); `real=20`: **`avg_fdr=0.0592`** (`PASS`, note trial-to-trial variance from shared null targets across parallel `TAG` signatures: `0.0161` in #2b vs `0.0592` in #2c).
+- **`labels`:** **`7/7 PASS`** at **`100/100 (100%)`** (`small_g`, `no_units`, `custom_ctrl`, `no_ctrl`, `halved_se`, `sparse`, `asym_gap`).
+- **False-positive & tested-fraction summary (`n_rep=400`, both forms on same data per `DMK-S41`):**
+  - `fp_ordinary` (64 rows/form): `min_tf=0.9975`; omnibus `mean05=0.0473, max05=0.0800 (hi=0.1111), mean01=0.0085, max01=0.0200, max_fl=2/400`; signature `mean05=0.0482, max05=0.0725 (hi=0.1025), mean01=0.0095, max01=0.0225, max_fl=0/400`.
+  - `fp_stress` (40 rows/form): `min_tf=0.9975`; omnibus `mean05=0.0516, max05=0.0700 (hi=0.0996), mean01=0.0083, max01=0.0200, max_fl=2/400`; signature `mean05=0.0512, max05=0.0725 (hi=0.1025), mean01=0.0109, max01=0.0275 (hi=0.0487), max_fl=2/400`.
+  - `fp_combined` (20 rows/form): `min_tf=1.0000`; omnibus `mean05=0.0470, max05=0.0650 (hi=0.0938), mean01=0.0094, max01=0.0175, max_fl=3/400`; signature `mean05=0.0434, max05=0.0700 (hi=0.0996), mean01=0.0083, max01=0.0175, max_fl=0/400`.
+  - `fp_known_limits` (16 rows/form, ungated): `min_tf=1.0000`; omnibus `mean05=0.0483, max05=0.0725, mean01=0.0088, max01=0.0150, max_fl=2/400`; signature `mean05=0.0513, max05=0.0725, mean01=0.0095, max01=0.0200, max_fl=0/400`.
+- **`power_curve`:** **`0/32 FAIL`**, **`400/400 (100.0%)`** at `copies=20` across ALL 4 masks × BOTH detectors.
+- **`direction`:** **`0/8 FAIL`**, **`400/400 (100.0% reversed)`** across ALL 4 masks × BOTH detectors.

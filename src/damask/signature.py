@@ -804,6 +804,27 @@ class DecoyFamilyRank:
     decoy_details: tuple[dict[str, Any], ...] = ()
 
 
+def _serialize_decoy_ranks(decoy_ranks: dict[str, DecoyFamilyRank]) -> dict[str, Any]:
+    return {
+        k: {
+            "family": v.family,
+            "rank_stat": v.rank_stat,
+            "n_decoys": v.n_decoys,
+            "n_decoys_requested": v.n_decoys_requested,
+            "n_ge": v.n_ge,
+            "rank_p": v.rank_p,
+            "method": v.method,
+            "observed_stat": v.observed_stat,
+            "decoy_max_stat": v.decoy_max_stat,
+            "decoy_median_stat": v.decoy_median_stat,
+            "refused_reason": v.refused_reason,
+            "decoy_quality_warning": v.decoy_quality_warning,
+            "decoy_details": list(v.decoy_details),
+        }
+        for k, v in decoy_ranks.items()
+    }
+
+
 @dataclass(frozen=True)
 class ProjectionResult:
     """Projection evidence for one ``(signature, mask)`` pair on a target corpus."""
@@ -874,6 +895,14 @@ class ProjectionResult:
     )
     alpha: float = 0.05
     rank_stat: RankStat = "abs_cos"
+    raw_norm: float = float("nan")
+    control_norm: float = float("nan")
+    n_units_x: int = 0
+    n_units_y: int = 0
+    effective_n_units_x: float = 0.0
+    effective_n_units_y: float = 0.0
+    max_unit_share_x: float = 1.0
+    max_unit_share_y: float = 1.0
 
     def to_dict(self) -> dict[str, Any]:
         return _sanitize_json(
@@ -920,24 +949,7 @@ class ProjectionResult:
                 "strand_flip_check": (
                     None if self.strand_flip_check is None else self.strand_flip_check.to_dict()
                 ),
-                "decoy_ranks": {
-                    k: {
-                        "family": v.family,
-                        "rank_stat": v.rank_stat,
-                        "n_decoys": v.n_decoys,
-                        "n_decoys_requested": v.n_decoys_requested,
-                        "n_ge": v.n_ge,
-                        "rank_p": v.rank_p,
-                        "method": v.method,
-                        "observed_stat": v.observed_stat,
-                        "decoy_max_stat": v.decoy_max_stat,
-                        "decoy_median_stat": v.decoy_median_stat,
-                        "refused_reason": v.refused_reason,
-                        "decoy_quality_warning": v.decoy_quality_warning,
-                        "decoy_details": list(v.decoy_details),
-                    }
-                    for k, v in self.decoy_ranks.items()
-                },
+                "decoy_ranks": _serialize_decoy_ranks(self.decoy_ranks),
                 "family_size": self.family_size,
                 "signature_content_hash": self.signature_content_hash,
                 "signature_input_hash": self.signature_input_hash,
@@ -1125,6 +1137,7 @@ class DetectorResult:
                 "strand_flip_check": (
                     None if self.strand_flip_check is None else self.strand_flip_check.to_dict()
                 ),
+                "decoy_ranks": _serialize_decoy_ranks(self.decoy_ranks),
                 "family_size": self.family_size,
                 "target_input_hash": self.target_input_hash,
                 "control_input_hash": self.control_input_hash,
@@ -3578,6 +3591,7 @@ def project_signatures(
     target: Corpus,
     *,
     target_kind: SignatureKind,
+    masks: Sequence[Mask] | None = None,
     control: ControlSpec | ControlKind | None = "builtin",
     unit_ids: Sequence[Hashable] | None = None,
     unit_mode: Literal["sequence", "block"] = "sequence",
@@ -3655,7 +3669,11 @@ def project_signatures(
         if labels is None
         else np.asarray(labels, dtype=np.int32)
     )
-    all_masks = sorted({e.mask for s in signatures for e in s.entries}, key=lambda mm: mm.positions)
+    mask_filter: set[Mask] | None = None if masks is None else set(masks)
+    all_masks = sorted(
+        {e.mask for s in signatures for e in s.entries if mask_filter is None or e.mask in mask_filter},
+        key=lambda mm: mm.positions,
+    )
     target_hash = _sha256_inputs(
         target, unit_ids, lbl_arr, all_masks, target_kind, label_x=label_x, label_y=label_y
     )
@@ -3700,6 +3718,8 @@ def project_signatures(
             )
         for entry in sig.entries:
             m = entry.mask
+            if mask_filter is not None and m not in mask_filter:
+                continue
             order = entry.order
             use_anti = target_kind in ("strand", "activity")
             pair_warns = list(base_warnings)
@@ -3735,9 +3755,17 @@ def project_signatures(
                     "alignment_cos": float("nan"),
                     "direction": "untested",
                     "target_norm": float("nan"),
+                    "raw_norm": float("nan"),
+                    "control_norm": float("nan"),
                     "n_units": 0 if est_opt is None else est_opt.n_units,
+                    "n_units_x": 0 if est_opt is None else est_opt.n_units_x,
+                    "n_units_y": 0 if est_opt is None else est_opt.n_units_y,
                     "effective_n_units": 0.0 if est_opt is None else est_opt.effective_n_units,
+                    "effective_n_units_x": 0.0 if est_opt is None else est_opt.effective_n_units_x,
+                    "effective_n_units_y": 0.0 if est_opt is None else est_opt.effective_n_units_y,
                     "max_unit_share": 1.0 if est_opt is None else est_opt.max_unit_share,
+                    "max_unit_share_x": 1.0 if est_opt is None else est_opt.max_unit_share_x,
+                    "max_unit_share_y": 1.0 if est_opt is None else est_opt.max_unit_share_y,
                     "min_observed_cell": 0 if est_opt is None else est_opt.min_observed_cell,
                     "omnibus_stat": float("nan"),
                     "omnibus_p": float("nan"),
@@ -4063,9 +4091,17 @@ def project_signatures(
                     "alignment_cos": align,
                     "direction": direction,
                     "target_norm": t_norm,
+                    "raw_norm": float(np.linalg.norm(_antisymmetric_part(est.u_raw, order) if use_anti else est.u_raw)),
+                    "control_norm": float(np.linalg.norm(_antisymmetric_part(est.u_ctrl, order) if use_anti else est.u_ctrl)),
                     "n_units": est.n_units,
+                    "n_units_x": est.n_units_x,
+                    "n_units_y": est.n_units_y,
                     "effective_n_units": est.effective_n_units,
+                    "effective_n_units_x": est.effective_n_units_x,
+                    "effective_n_units_y": est.effective_n_units_y,
                     "max_unit_share": est.max_unit_share,
+                    "max_unit_share_x": est.max_unit_share_x,
+                    "max_unit_share_y": est.max_unit_share_y,
                     "min_observed_cell": est.min_observed_cell,
                     "omnibus_stat": est.omnibus_stat,
                     "omnibus_p": est.omnibus_p,
@@ -4151,6 +4187,14 @@ def project_signatures(
                 git_dirty=g_dirty,
                 alpha=alpha,
                 rank_stat=rank_stat,
+                raw_norm=r["raw_norm"],
+                control_norm=r["control_norm"],
+                n_units_x=r["n_units_x"],
+                n_units_y=r["n_units_y"],
+                effective_n_units_x=r["effective_n_units_x"],
+                effective_n_units_y=r["effective_n_units_y"],
+                max_unit_share_x=r["max_unit_share_x"],
+                max_unit_share_y=r["max_unit_share_y"],
             )
         )
     return out
@@ -4220,6 +4264,7 @@ def _run_detector(
             [sig_subset],
             corpus,
             target_kind=detector_kind,
+            masks=mask_list,
             control=ctrl,
             unit_ids=unit_ids,
             unit_mode=unit_mode,
@@ -4276,14 +4321,14 @@ def _run_detector(
                     mask=r.mask, status=r.status, untested_reason=r.untested_reason,
                     calibration_label=r.calibration_label, scope_reasons=r.scope_reasons, warnings=r.warnings,
                     control_kind=r.control_kind, paired_units=r.paired_units,
-                    raw_norm=float("nan"), control_norm=float("nan"), excess_norm=r.target_norm,
+                    raw_norm=r.raw_norm, control_norm=r.control_norm, excess_norm=r.target_norm,
                     stat=r.theta_excess, raw_stat=r.theta_raw, control_stat=r.theta_composition,
                     se=r.se_theta, ci_low=r.ci_low, ci_high=r.ci_high, df=r.df,
                     p_value=r.p_value, p_adj=r.p_adj, rejected=rej,
                     alignment_cos=r.alignment_cos, direction=r.direction,
-                    n_units=r.n_units, n_units_x=r.n_units, n_units_y=r.n_units,
-                    effective_n_units=r.effective_n_units, effective_n_units_x=r.effective_n_units, effective_n_units_y=r.effective_n_units,
-                    max_unit_share=r.max_unit_share, max_unit_share_x=r.max_unit_share, max_unit_share_y=r.max_unit_share,
+                    n_units=r.n_units, n_units_x=r.n_units_x, n_units_y=r.n_units_y,
+                    effective_n_units=r.effective_n_units, effective_n_units_x=r.effective_n_units_x, effective_n_units_y=r.effective_n_units_y,
+                    max_unit_share=r.max_unit_share, max_unit_share_x=r.max_unit_share_x, max_unit_share_y=r.max_unit_share_y,
                     min_observed_cell=r.min_observed_cell, composition_match=r.composition_match,
                     short_sequence_used_whole=r.short_sequence_used_whole, n_short_sequences=r.n_short_sequences,
                     strand_flip_check=r.strand_flip_check, decoy_ranks=r.decoy_ranks, family_size=r.family_size,

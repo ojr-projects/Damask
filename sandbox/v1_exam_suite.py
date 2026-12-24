@@ -70,7 +70,7 @@ WORD_MAP: dict[Mask, tuple[int, ...]] = {
     M4: (1, 0, 1, 2),
     M4_SYM: (1, 0, 1, 2),
 }
-ORTHO_MOTIF3 = (1, 2, 0)  # CGA (orthogonal/distinct from TAG in V_3^-)
+ORTHO_MOTIF3 = (0, 2, 3)  # AGT (non-CpG, RC ACT, distinct from TAG/CTA in V_3^-)
 
 REHEARSE_OUT = Path(__file__).resolve().parent / "results" / "rehearse_v1_exam.json"
 FINAL_OUT = Path(__file__).resolve().parent / "results" / "v1_final_exam.json"
@@ -211,7 +211,13 @@ def _gen_seq_list(
     isl_rc = None
     if isl_cdf is not None and isl_flip_prob > 0.0:
         p_mat = np.diff(np.hstack([np.zeros((4, 1)), isl_cdf]), axis=1)
-        rc_p = p_mat[3::-1, 3::-1]
+        vals, vecs = np.linalg.eig(p_mat.T)
+        pi = np.real(vecs[:, np.argmin(np.abs(vals - 1.0))])
+        pi = np.maximum(pi, 0.0)
+        pi = pi / float(pi.sum())
+        j_mat = pi[:, None] * p_mat
+        j_rc = j_mat[3::-1, 3::-1].T
+        rc_p = j_rc / np.maximum(j_rc.sum(axis=1, keepdims=True), 1e-30)
         isl_rc = rc_p.cumsum(axis=1)
         isl_rc[:, -1] = 1.0
 
@@ -444,22 +450,13 @@ def _short_seq_worker(args: dict[str, Any]) -> dict[str, Any]:
     n_w = w_orig.n_seqs
     unch_1 = 0
     unch_all5 = 0
-    if L <= 100 and n_w > 0:
-        for i in range(n_w):
-            orig_s = w_orig.seq_view(i)
-            same_flags = [np.array_equal(orig_s, sh_c.seq_view(i)) for sh_c in sc.shuf_corpora]
-            if same_flags[0]:
-                unch_1 += 1
-            if all(same_flags):
-                unch_all5 += 1
-    else:
-        for i in range(n_w):
-            orig_s = w_orig.seq_view(i)
-            same_flags = [np.array_equal(orig_s, sh_c.seq_view(i)) for sh_c in sc.shuf_corpora]
-            if same_flags[0]:
-                unch_1 += 1
-            if all(same_flags):
-                unch_all5 += 1
+    for i in range(n_w):
+        orig_s = w_orig.seq_view(i)
+        same_flags = [np.array_equal(orig_s, sh_c.seq_view(i)) for sh_c in sc.shuf_corpora]
+        if same_flags[0]:
+            unch_1 += 1
+        if all(same_flags):
+            unch_all5 += 1
 
     est = signature._estimate_dataset_mask(
         sc, mask, kind=kind, ctrl=ctrl, min_cell_count=5, compute_cov=False, compute_omnibus=False, seed=seed
@@ -776,7 +773,7 @@ def run_core_accuracy_suite(seed_base: int, n_rep: int, n_workers: int) -> dict[
 
     # End-to-end sequence-level reproducibility LCL at target true cosines ~0.5, ~0.7, ~0.9
     repro_seq = []
-    for t_i, (label_t, c1, c2) in enumerate((("~0.5", 13.0, 22.0), ("~0.7", 18.0, 18.0), ("~0.9", 25.0, 10.0))):
+    for t_i, (label_t, c1, c2) in enumerate((("~0.5", 14.0, 20.0), ("~0.7", 18.0, 18.0), ("~0.9", 25.0, 10.0))):
         # Measure actual pooled population cosine from two huge G=1000 corpora
         ra = np.random.default_rng(seed_base + 91000 + t_i * 50)
         rb = np.random.default_rng(seed_base + 91001 + t_i * 50)
@@ -866,7 +863,10 @@ def _parity_one_worker(args: tuple[str, str, int, int, dict[str, list[float]]]) 
             pub = signature.detect_strand(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
             fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
         else:
-            pub = signature.detect_strand(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            pub = [
+                signature.detect_strand(corp, [m], signature=fsigs[m], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)[0]
+                for m in EXAM_MASKS
+            ]
             fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
     else:
         sy = _gen_seq_list(rng, [2000] * 40, _C_BULK_ST)
@@ -877,7 +877,10 @@ def _parity_one_worker(args: tuple[str, str, int, int, dict[str, list[float]]]) 
             pub = signature.detect_activity(corp, list(EXAM_MASKS), unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
             fast = _exam_fast_one(corp, det_kind, uids, lbl, None, s)
         else:
-            pub = signature.detect_activity(corp, [M3], signature=fsigs[M3], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)
+            pub = [
+                signature.detect_activity(corp, [m], signature=fsigs[m], unit_ids=uids, n_omnibus_boot=999, n_strand_flips=1000, seed=s)[0]
+                for m in EXAM_MASKS
+            ]
             fast = _exam_fast_one(corp, det_kind, uids, lbl, fsigs, s)
     run_ok = True
     max_st = max_p = max_fl = 0.0
@@ -923,16 +926,17 @@ def run_parity_check(seed_base: int, n_runs: int = 50, n_workers: int = 1) -> di
 # Section E: DMK-S40 real batch test calling public signature.batch_project()
 # ---------------------------------------------------------------------------
 def _batch_trial_worker(args: tuple[int, int]) -> float:
-    """Real batch_project() on 200 sequence comparisons (20 sigs x 10 targets).
+    """Real batch_project() on 200 sequence comparisons (4 sigs x 50 targets).
 
-    When n_real == 20, all 20 signatures carry independent samples of the planted
-    TAG direction and target t0 carries TAG (20 true pairs), while t1..t9 are null
-    (180 strict H_0: w.u_target = 0 null pairs).
+    When n_real == 20, signatures s0..s3 carry independent samples of the planted
+    TAG direction and targets t0..t4 carry TAG (20 true pairs), while t5..t49 are
+    independent null targets (180 strict H_0: w.u_target = 0 null pairs; max
+    shared-target correlation block size is 4 rather than 20).
     """
     n_real, seed = args
     G, L = 40, 2000
     sigs = []
-    for s_i in range(20):
+    for s_i in range(4):
         rng = np.random.default_rng(seed * 100 + s_i)
         plant = 15.0 if n_real == 20 else 0.0
         seqs = _gen_seq_list(rng, [L] * G, _C_BULK_ST, motif=MOTIF_MAP[M3] if plant > 0 else None, copies_per_2kb=plant, poisson=True)
@@ -942,9 +946,9 @@ def _batch_trial_worker(args: tuple[int, int]) -> float:
             n_decoys=0, n_composition_shuffles=3, n_omnibus_boot=99, seed=seed * 100 + s_i,
         ))
     targets = []
-    for t_i in range(10):
+    for t_i in range(50):
         rng = np.random.default_rng(seed * 100 + 50 + t_i)
-        plant = 15.0 if (n_real == 20 and t_i == 0) else 0.0
+        plant = 15.0 if (n_real == 20 and t_i < 5) else 0.0
         seqs = _gen_seq_list(rng, [L] * G, _C_BULK_ST, motif=MOTIF_MAP[M3] if plant > 0 else None, copies_per_2kb=plant, poisson=True)
         c = io.corpus_from_sequences(seqs, strand_mode="single")
         targets.append(signature.TargetSpec(
@@ -956,7 +960,7 @@ def _batch_trial_worker(args: tuple[int, int]) -> float:
             sigs, targets, mode="explore", alpha=0.05,
             n_composition_shuffles=3, n_random_decoys=0, n_omnibus_boot=99, n_strand_flips=0, seed=seed,
         )
-    real_set = {(f"s{si}", "t0") for si in range(20)} if n_real == 20 else set()
+    real_set = {(f"s{si}", f"t{ti}") for si in range(4) for ti in range(5)} if n_real == 20 else set()
     n_rej = 0; n_fp = 0
     for r in tbl.rows:
         if r["rejected"]:

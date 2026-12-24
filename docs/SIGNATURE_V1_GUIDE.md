@@ -48,6 +48,8 @@ print(f"theta_excess={proj.theta_excess:.4f} (raw={proj.theta_raw:.4f}, ctrl={pr
 
 Tests `sense - rc` inside calibrated scope (`3`/`4`-letter masks, built-in control, family labels supplied, `n_units >= 30`, `effective_n_units >= 20`, `max_unit_share <= 0.20`, every cell `>= 15`) with an automatic 1,000-flip strand-flip self-check (`> 8%` rejection marks the row `"failed self-check"`).
 
+Strand mode supports contiguous patterns and **symmetric** gaps only (e.g., `0,2,4` or `0,1,5,6`); asymmetric gaps (e.g., `0,1,3`) return `untested` with reason `asymmetric_gap_not_supported_in_strand_mode`. **Known limit:** very strong local GC strand skew in 300-bp islands can elevate false positives; Damask emits a `UserWarning` (`"strong_local_strand_skew"`) when `>= 15%` of sequences contain a 300-bp window with `G+C >= 165` and `|G-C|/(G+C) >= 0.25`.
+
 ```python
 from damask import detect_strand
 

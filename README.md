@@ -119,7 +119,7 @@ All signature, reproducibility, split-half, decoy, projection, and detector path
 ```bash
 # Freeze an excess strand signature
 damask signature src.fa --name my_sig --kind strand --units units.tsv \
-  --masks '0,1,2;0,1,3' --control builtin --n-decoys 99 --out my_sig.sig.json
+  --masks '0,1,2;0,2,4' --control builtin --n-decoys 99 --out my_sig.sig.json
 
 # Run calibrated strand and activity detectors (with 1,000-flip self-check)
 damask detect-strand target.fa --units target_units.tsv --masks '0,1,2' --out strand.json
