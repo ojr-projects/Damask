@@ -96,6 +96,20 @@ Report rehearsal results at .01 whatever they show. The limits do not move.
 
 **Before handing back:** rehearse only what changed (the new signature rows at 400 runs, the forced retry, about 100 batch trials), run the suite, and commit. No full rehearsal. No limit or library statistic changes. Do not run the final exam. The coordinator checks the difference, then clears it.
 
+### 3.3 Final exam cleared (24 December 2026)
+
+**`DMK-S43` to `DMK-S46` are closed at `22afdaf`. The one-time final exam may run.** Library changes since `bb1668c` are wording only. Suite: 465 passed, run independently at `69b13c6`. One rehearsal row looked high (activity, 300-base islands in both groups, pattern 0,1,2,3, composition-aligned: 41/400). The coordinator repeated it with new seeds: 47/1000 with the same signature and 60/1000 with a newly built one. It was chance.
+
+**How to run it**
+
+1. From a clean tree on `signature-mode`, with no change to `src/` or `sandbox/*.py` since `22afdaf`. Do not merge `main` in first.
+2. Run `sandbox/run_v1_final_exam.py --confirm-single-shot` once, in the background, with all output saved to a log file. Expect about 5 to 6 hours, or up to about 9.5 if a slow part needs its retry. Leave other heavy jobs off the machine.
+3. The results file is written only at the end. If the run is interrupted before then (crash, reboot), start the same command again: the seeds are fixed, so it repeats the same exam. Record the interruption and keep the partial log. This is the only allowed restart.
+4. Once a results file exists, never run the exam again, whatever it says. The script handles the single retry itself.
+5. Commit the results file and the log unedited. Report every missed row, its retry, and the final verdict, including rows that passed on retry.
+6. If anything still fails, stop. Do not fix, tune or rerun. The coordinator narrows the calibrated scope under spec §5.
+7. Do not merge, tag, run the control gate or open real data.
+
 ## 4. Limits
 
 - Work on `signature-mode` in its own worktree. Do not merge or tag.
