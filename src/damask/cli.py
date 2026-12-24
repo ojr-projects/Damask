@@ -796,6 +796,8 @@ def _cmd_signature(args: argparse.Namespace) -> int:
         unit_ids=unit_ids,
         unit_mode=args.unit_mode,
         block_size=args.block_size,
+        label_x=args.label_x,
+        label_y=args.label_y,
         min_cell_count=args.min_cell_count,
         n_decoys=args.n_decoys,
         aligned=args.aligned,
@@ -838,11 +840,16 @@ def _cmd_project(args: argparse.Namespace) -> int:
         unit_ids=unit_ids,
         unit_mode=args.unit_mode,
         block_size=args.block_size,
+        label_x=args.label_x,
+        label_y=args.label_y,
         unrelated_decoys=unrelated,
         n_random_decoys=args.n_random_decoys,
+        required_n_permuted_decoys=args.required_n_permuted_decoys,
+        required_n_unrelated_decoys=args.required_n_unrelated_decoys,
+        composition_window_bp=args.composition_window_bp,
+        n_composition_shuffles=args.n_composition_shuffles,
         rank_stat=args.rank_stat,
         alpha=args.alpha,
-        decoy_alpha=args.decoy_alpha,
         min_cell_count=args.min_cell_count,
         seed=args.seed,
     )
@@ -1033,16 +1040,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_sig.add_argument("--kind", choices=("state", "contrast", "strand"), required=True, help="Signature kind.")
     p_sig.add_argument("--labels", type=Path, default=None, help="TSV labels (required for --kind contrast).")
     p_sig.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs (gene/construct/block).")
-    p_sig.add_argument("--unit-kind", default="sequence", help="Descriptive name for resampling unit (default: sequence).")
+    p_sig.add_argument("--unit-kind", default=None, help="Descriptive name for resampling unit (default: 'block' if --unit-mode block, else 'sequence').")
     p_sig.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
     p_sig.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block (default: 50000).")
+    p_sig.add_argument("--label-x", type=int, default=1, help="Label integer for class X in contrast mode (default: 1).")
+    p_sig.add_argument("--label-y", type=int, default=0, help="Label integer for class Y in contrast mode (default: 0).")
     p_sig.add_argument("--masks", default=None, help="Explicit semicolon-separated masks, e.g. '0,1,2;0,1,3'.")
     p_sig.add_argument("--orders", default="3", help="Orders when --masks omitted (default: 3).")
     p_sig.add_argument("--max-span", type=int, default=4, help="Max span when --masks omitted (default: 4).")
     p_sig.add_argument("--strand", choices=("single", "both"), default="single", help="Strand mode (default: single).")
     p_sig.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
     p_sig.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (no pseudocounts; default: 15).")
-    p_sig.add_argument("--n-decoys", type=int, default=50, help="Number of source-permuted decoys (default: 50).")
+    p_sig.add_argument("--n-decoys", type=int, default=99, help="Number of source-permuted decoys (default: 99).")
     p_sig.add_argument("--aligned", action="store_true", help="Use within-class column permutation for aligned equal-length libraries.")
     p_sig.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     p_sig.add_argument("--out", type=Path, required=True, help="Output frozen signature JSON path.")
@@ -1057,12 +1066,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj.add_argument("--units", type=Path, default=None, help="Optional TSV unit IDs.")
     p_proj.add_argument("--unit-mode", choices=("sequence", "block"), default="sequence", help="Unit mode (default: sequence).")
     p_proj.add_argument("--block-size", type=int, default=50_000, help="Block size for --unit-mode block.")
+    p_proj.add_argument("--label-x", type=int, default=1, help="Label integer for class X in contrast mode (default: 1).")
+    p_proj.add_argument("--label-y", type=int, default=0, help="Label integer for class Y in contrast mode (default: 0).")
     p_proj.add_argument("--strand", choices=("single", "both"), default="single", help="Target strand mode (default: single).")
     p_proj.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
     p_proj.add_argument("--n-random-decoys", type=int, default=1000, help="Number of isotropic subspace decoys (default: 1000).")
+    p_proj.add_argument("--required-n-permuted-decoys", type=int, default=None, help="Minimum surviving permuted-source decoys required to rank (e.g. 19 or 99).")
+    p_proj.add_argument("--required-n-unrelated-decoys", type=int, default=None, help="Minimum surviving unrelated-assay decoys required to rank (e.g. 19 or 99).")
+    p_proj.add_argument("--composition-window-bp", type=int, default=100, help="Window length (bp) for dinucleotide-shuffle composition correction (default: 100).")
+    p_proj.add_argument("--n-composition-shuffles", type=int, default=5, help="Number of dinucleotide shuffles per window (default: 5).")
     p_proj.add_argument("--rank-stat", choices=("abs_cos", "abs_theta", "abs_t"), default="abs_cos", help="Decoy ranking statistic (default: abs_cos).")
     p_proj.add_argument("--alpha", type=float, default=0.05, help="Holm FWER alpha (default: 0.05).")
-    p_proj.add_argument("--decoy-alpha", type=float, default=0.05, help="Mandatory decoy rank threshold (default: 0.05).")
     p_proj.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (default: 15).")
     p_proj.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     p_proj.add_argument("--out", type=Path, required=True, help="Output projection JSON path.")
@@ -1078,7 +1092,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(args.handler(args))
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 2
-    except (ValueError, TypeError, FileNotFoundError, ImportError) as exc:
+    except (KeyError, ValueError, TypeError, FileNotFoundError, ImportError) as exc:
         print(f"damask error: {exc}", file=sys.stderr)
         return 2
 
