@@ -57,7 +57,7 @@ The user supplies control sequences, and Damask reports target minus control. Th
 | Needs | Sequences with a known direction | The same, for both groups |
 | Cannot see | Patterns equal on both strands | The same |
 
-**Calibrated scope:** 3 and 4 letters, contiguous or with **symmetric** gaps (spacing that reads the same in both directions, such as positions 0,2,4 or 0,1,5,6). Strand mode cannot use asymmetric gaps such as 0,1,3, because the reverse complement falls on a different pattern; these return `untested`; at least 30 units per group, effective number at least 20, largest unit at most 20%; every word count at or above 15; family labels supplied. Results inside it are labelled `calibrated`. Outside it, or with a custom control, the detector still runs and says `outside calibrated scope`, with the reason. Counts that are too sparse give `untested`.
+**Calibrated scope:** 3 and 4 letters, contiguous or with **symmetric** gaps (spacing that reads the same in both directions, such as positions 0,2,4 or 0,1,5,6). Strand mode cannot use asymmetric gaps such as 0,1,3, because the reverse complement falls on a different pattern; these return `untested`; at least 30 units per group, effective number at least 20, largest unit at most 20%; every word count at or above 15; family labels supplied; the examined settings (100-base control window, at least 5 shuffles, at least 999 omnibus resamples, 1,000 strand flips; `DMK-S47`). Results inside it are labelled `calibrated`. Outside it, or with a custom control, the detector still runs and says `outside calibrated scope`, with the reason. Counts that are too sparse give `untested`.
 
 **Why the activity detector uses strand differences.** False results of 400, 100 genes per group, built-in control, no real pattern (about 20 expected):
 
@@ -124,6 +124,8 @@ Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen
 **What the exam does not show.** It grades the detectors. It does not grade the choice of a source signature, two-group signatures, or the study's final verdict, which has its own rehearsal ([transfer plan §11.3](SIGNATURE_TRANSFER_PLAN.md)). Do not claim exact 5% or 1% error rates; quote the measured rates and limits.
 
 **One retry, fixed now.** Both runs are published. With this many settings a sound tool can miss one by chance. A setting that misses is rerun once with 10,000 new runs, and that result is final. No setting or limit changes after the exam starts. If a setting still fails, the calibrated scope is narrowed to exclude it.
+
+**Result, 25 December 2026: passed** (`d974e70`, code `22afdaf`). Of 332 false-positive and accuracy rows, 8 missed first time and passed the retry; none failed. Pooled false positives were 4.0% to 4.9% at .05 and 0.6% to 1.0% at .01, by group and form. The exam is not run again.
 
 **Exploration** is not examined for false positives. It is tested only for correct arithmetic, grouping and labels.
 

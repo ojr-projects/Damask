@@ -110,6 +110,26 @@ Report rehearsal results at .01 whatever they show. The limits do not move.
 6. If anything still fails, stop. Do not fix, tune or rerun. The coordinator narrows the calibrated scope under spec §5.
 7. Do not merge, tag, run the control gate or open real data.
 
+### 3.4 After the exam: one label fix (25 December 2026)
+
+**The final exam passed and is closed (`d974e70`).** The coordinator recomputed every false-positive and core verdict from the raw counts: 332 rows, 8 missed first time, all 8 passed the 10,000-run retry, none failed. Code was unchanged from `22afdaf`, the tree was clean, and the log shows one uninterrupted run. **Never run it again.**
+
+- **`[DMK-S47]` `[BLOCKING]` Settings the exam never tested are still labelled `calibrated`.** `_evaluate_scope` looks at the kind of control but not its settings. Coordinator test, 300-base islands (GC skew .10), 100 genes, pattern 0,1,2, omnibus, 400 runs, every row labelled `calibrated`:
+
+| Setting | False positives at .05 |
+|---|---:|
+| Default (window 100, 5 shuffles) | 21 |
+| 1 shuffle | 16 |
+| Window 500 | 31 |
+| Window 2,000 | 122 |
+
+  **Fix the label only.** Add a reason, and so `outside calibrated scope`, when any of these differs from the examined default: control window not 100; fewer than 5 shuffles; smallest word count below 15 in a tested row (the floor can be lowered by the user); fewer than 999 omnibus resamples in omnibus mode. In `detect_strand` and `detect_activity`, also when fewer than 1,000 strand flips were run. Apply the first three everywhere `_evaluate_scope` is used, including projections, signatures and batch. Test each reason, through Python and the command line. No statistic, p-value or default may change: show that default outputs are identical to `22afdaf` apart from provenance fields.
+  The exam's label cases use 2 shuffles. Their expected labels do not change, because each already has another reason or a label that takes priority. Do not edit the exam script or its results.
+- **`[DMK-S48]` `[WORDING]` Exploration ranks unknown reproducibility as perfect.** In `_explore_entry`, missing reproducibility gets weight 1.0, so an unmeasured lead can outrank a measured one. Rank such leads after the measured ones and show the reproducibility as missing.
+- **Publish the measured rates** in the README and guide, from `v1_final_exam.json`: pooled and worst false-positive rates by group, the power curve for both forms, the known-limit curve, and all 8 rows that needed the retry. Say that the exam covered four patterns (0,1,2; 0,2,4; 0,1,2,3; 0,1,5,6), and that the 95% reproducibility limit is cautious: it held in 99.95% to 100% of runs, so it understates agreement.
+
+**Before handing back:** run the suite and commit on `signature-mode`. Do not merge, tag, run the control gate or open real data.
+
 ## 4. Limits
 
 - Work on `signature-mode` in its own worktree. Do not merge or tag.
