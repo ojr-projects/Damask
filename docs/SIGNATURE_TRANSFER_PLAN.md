@@ -181,15 +181,15 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 - **Source.** One SELEX set per protein: most reads, then longest insert, then alphabetical. Bound reads against that set's own unbound input. Each source must meet the 0.7 reproducibility rule on two disjoint halves.
 - **Target.** The existing ChIP files cannot be used: they are genome-wide, carry no coordinates, and would include the held-out chromosomes. Rebuild from the peak files using **chromosomes 1, 3, 17, 20, 21 and 22 only** (already seen; hg38, 201-base regions). Background: regions from the same six chromosomes, matched on GC and repeat content, five per peak, overlapping no peak of any listed protein. Coordinates are kept.
 - **Pattern.** Contiguous 4-letter words, both strands pooled, is primary. The 3-letter version is secondary and cannot rescue a failure.
-- **Control.** The built-in control if Neon's synthetic short-sequence test keeps at least half the planted signal at every source length used (14, 20, 30 and 40 bases). Otherwise the uncorrected contrast against each set's own background, labelled as such. The same choice applies to every source and target, and is made before any of these files is opened.
-- **Dropping proteins.** Sources that fail reproducibility or count support are dropped from both sides before targets are opened. Fewer than 15 left means "inconclusive".
+- **Control (settled: built-in).** It kept 83% to 101% of the planted signal at 14 to 200 bases. The rule was: the built-in control if Neon's synthetic short-sequence test keeps at least half the planted signal at every source length used (14, 20, 30 and 40 bases). Otherwise the uncorrected contrast against each set's own background, labelled as such. The same choice applies to every source and target, and is made before any of these files is opened.
+- **Dropping proteins.** Sources that fail reproducibility or count support are dropped from both sides before targets are opened. A target with fewer than 300 usable peak regions, or an untested status, also drops its protein, judged from counts before any score. **Fewer than 12 left means "inconclusive"** (O.J.R., 25 December 2026; lowered from 15 before any of these files was opened for this test, because 43 of 60 other proteins met the reproducibility rule in the control gate, which suggests about 16 of 22 here).
 - **Score.** Cosine between every frozen signature and every target, with row and column means removed so that a target resembling everything has no advantage. For each protein, rank its own target among all targets.
 - **Test.** Mean rank of the correct target, against 99,999 random reassignments of protein labels.
-- **Pass.** p at most .01 **and** the correct target in the top three for at least half of the proteins. By chance that is about 3 of 22. One run.
+- **Pass.** p at most .01 **and** the correct target in the top three for at least half of the proteins. By chance that is 3 correct in the top three, however many proteins remain. One run. Full method: [`HANDOFF_NEON_TRANSFER22.md`](audit/HANDOFF_NEON_TRANSFER22.md).
 
 **Always reported:** the full table; uncentred results; how often the right target ranks first (about 1 of 22 by chance); and confusions within related families (for example ELF1, ELK1, ELK4 and GABPA; E2F1 and E2F4). A second shuffle within families asks whether the match is to the protein or only to its family.
 
-**Compared on identical inputs:** a signature made only from single-letter and two-letter frequencies, the short script of spec §7, and a Markov-corrected profile. If the lower-order signature does as well, the paper says so, and may not claim that top-order structure is what transfers.
+**Compared on identical inputs:** a signature made only from single-letter and two-letter frequencies, the short script of spec §7, and a Markov-corrected profile. The paper may claim that top-order structure is what transfers only if Damask's mean rank beats the lower-order signature's with paired p ≤ .05.
 
 **Limits.** This shows the method works, and is not new biology. The two-group signature is outside the calibrated detectors, so the claim rests on the label shuffle and not on per-pair p-values. The regions are centred on peaks; Damask is not given that centre. Some of these public files were used in O.J.R.'s other projects, which the paper should disclose.
 
@@ -248,7 +248,7 @@ Written by the coordinator at O.J.R.'s request, before any result. Script: [`run
 
 A1 agrees with a 5% rate but does not rule out a somewhat higher one. A2 shows why decoys are compulsory: an unrelated protein looked significant against zero.
 
-**Warning for §11.2.** Only 43 of the 60 unrelated proteins reached the 0.7 reproducibility limit, which the exam showed to be strict. At that rate about 16 of the 22 test proteins would qualify, close to the minimum of 15 below which the test is inconclusive.
+**Warning for §11.2.** Only 43 of the 60 unrelated proteins reached the 0.7 reproducibility limit, which the exam showed to be strict. At that rate about 16 of the 22 test proteins would qualify, close to the minimum of 15 then in force. O.J.R. lowered it to 12 on 25 December 2026, before any of those files was opened for this test.
 
 **Software.** Run every planned test in one Python environment. Between the two on this machine, test results agree to the last digits, but the random-direction reference panel is drawn differently. That panel decides nothing.
 
