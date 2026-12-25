@@ -131,7 +131,7 @@ Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen
 
 ## 6. Freeze
 
-After the exam, an external check and the plan's small control gate on real data, tag version 1.0. Reopen only for:
+**Frozen as `v1.0.0` on 25 December 2026**, after the exam, the external audit (log passes 10 to 15) and the control gate. Reopen only for:
 
 - a wrong core readout;
 - a detector failing **inside** its calibrated scope;

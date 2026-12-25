@@ -106,7 +106,7 @@ wi_res = pipeline.scan_within_sequence(single_strand_corp, mode="C7_strand", n_b
 - **`C8` (multi-genome meta-analysis):** Deferred post-Phase 4B.
 - **External data:** Never modify raw datasets in place; all validation and benchmark scripts read external corpora read-only.
 
-## Signature & Detector Mode (v1.0, `damask.signature.v3`, branch `signature-mode`)
+## Signature & Detector Mode (v1.0.0, `damask.signature.v3`)
 
 All signature, reproducibility, split-half, decoy, projection, and detector paths share ONE unified control engine (`DMK-S39`). **Excess (`raw - control`) is the default everywhere**; raw and control vectors are stored alongside it. Controls may be `"builtin"` (100-nt windowed dinucleotide shuffles, `S=5`, paired unit+shuffle deletion), `"matched"` (user controls matched to units), `"unmatched"` (independent control corpus with its uncertainty added), or `"none"` (`no control`). Sequences shorter than one window use the whole sequence and record it.
 

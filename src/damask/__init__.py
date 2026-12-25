@@ -102,7 +102,7 @@ try:
 except ImportError:  # pragma: no cover - pure-Python fallback before build.sh
     _core = None
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 
 def core_available() -> bool:

@@ -237,4 +237,19 @@ Written by the coordinator at O.J.R.'s request, before any result. Script: [`run
 - A sound tool fails A1 about 10% of the time, the false-transfer check at most about 5%, and Arm B's shuffled control about 5%. A pass is a safety check, not proof of a 5% error rate.
 - A1 and B test the word scan. Only A2 tests the signature tool on real sequence.
 
+**Result, 25 December 2026: passed** (`1624c00`, [`v1_control_gate.json`](../sandbox/results/v1_control_gate.json)).
+
+| Arm | Result |
+|---|---|
+| A1 | **6 of 80 sets, exactly at the limit** (7.5%; 95% interval 2.8% to 15.6%). Four of the six are among the 20 sets with 50 sequences. Plain counting was fooled in 54 |
+| A2, false transfer | No transfer claimed. MAX gave p = .0017 against zero, reversed, but ranked only .09 against its shuffled copies and .16 against 43 unrelated proteins |
+| A2, gene splits | 7 of 200 (projection) and 5 of 200 (activity detector) |
+| B | `TGTA` first in both halves (z = 16.4 and 16.8, adjusted p = .001). Shuffled control: 0 hits |
+
+A1 agrees with a 5% rate but does not rule out a somewhat higher one. A2 shows why decoys are compulsory: an unrelated protein looked significant against zero.
+
+**Warning for §11.2.** Only 43 of the 60 unrelated proteins reached the 0.7 reproducibility limit, which the exam showed to be strict. At that rate about 16 of the 22 test proteins would qualify, close to the minimum of 15 below which the test is inconclusive.
+
+**Software.** Run every planned test in one Python environment. Between the two on this machine, test results agree to the last digits, but the random-direction reference panel is drawn differently. That panel decides nothing.
+
 **Open problem for the contest (§11.3), found on 25 December 2026.** Its reporter source was to be built from "unseen" constructs in APARENT library 11. The pilot used 106,392 of the 107,454 rows with at least 20 reads. The 58,188 rows with 10 to 19 reads are unseen but noisier. O.J.R. decides the source before the contest is planned further. The gate, version 1.0 and the 22-protein test do not depend on it.
