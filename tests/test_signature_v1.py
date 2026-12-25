@@ -163,7 +163,7 @@ def test_activity_detector_disjoint_and_paired_units() -> None:
     uids_disj = [f"x{i}" for i in range(40)] + [f"y{i}" for i in range(40)]
     corp_disj = io.corpus_from_sequences(seqs, strand_mode="single", labels=lbl)
 
-    res = detect_activity(corp_disj, [m3], unit_ids=uids_disj, n_composition_shuffles=5, n_omnibus_boot=499, n_strand_flips=200, seed=10)[0]
+    res = detect_activity(corp_disj, [m3], unit_ids=uids_disj, n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=10)[0]
     assert res.status == "tested"
     assert res.calibration_label == "calibrated"
     assert res.paired_units is False
@@ -182,7 +182,7 @@ def test_strand_flip_self_check_sound_halved_se_and_ungrouped_copies() -> None:
     m3 = Mask((0, 1, 2))
     corp, uids = _planted_strand(50, 1500, (3, 0, 2), 0, seed=501)
 
-    r_ok = detect_strand(corp, [m3], unit_ids=uids, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=500, seed=1)[0]
+    r_ok = detect_strand(corp, [m3], unit_ids=uids, n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=1)[0]
     assert r_ok.strand_flip_check is not None
     assert r_ok.strand_flip_check.passed is True
     assert r_ok.strand_flip_check.reject_rate <= 0.08
@@ -218,7 +218,7 @@ def test_calibrated_scope_every_criterion_and_duplicate_family_warning() -> None
     corp, uids = _planted_strand(35, 1000, (3, 0, 2), 0, seed=601)
 
     # Valid calibrated run
-    ok = detect_strand(corp, [m3], unit_ids=uids, n_composition_shuffles=2, n_omnibus_boot=99, n_strand_flips=100, seed=1)[0]
+    ok = detect_strand(corp, [m3], unit_ids=uids, n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=1)[0]
     assert ok.calibration_label == "calibrated" and ok.scope_reasons == ()
 
     # Order outside {3, 4}: use order 2 with unmatched control so excess variance is non-zero
@@ -366,7 +366,7 @@ def test_asymmetric_gap_refused_and_symmetric_gaps_calibrated() -> None:
     c_act = io.corpus_from_sequences([cx.seq_view(i) for i in range(40)] + [cy.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
     u_act = [f"x{i}" for i in range(40)] + [f"y{i}" for i in range(40)]
 
-    sig = build_signature(cx, [m_asym, m_sym3, m_sym4], name="gaps", kind="strand", unit_ids=ux, n_decoys=0, n_composition_shuffles=2, seed=1)
+    sig = build_signature(cx, [m_asym, m_sym3, m_sym4], name="gaps", kind="strand", unit_ids=ux, n_decoys=0, n_composition_shuffles=5, seed=1)
     assert sig.entries[0].status == "untested"
     assert sig.entries[0].untested_reason == "asymmetric_gap_not_supported_in_strand_mode"
     assert sig.entries[1].status == "tested" and sig.entries[1].calibration_label == "calibrated"
@@ -416,11 +416,11 @@ def test_activity_strand_flip_sound_planted_halved_se_and_ungrouped() -> None:
     c_null = io.corpus_from_sequences([cx0.seq_view(i) for i in range(40)] + [cy0.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
     c_sig = io.corpus_from_sequences([cx20.seq_view(i) for i in range(40)] + [cy0.seq_view(i) for i in range(40)], strand_mode="single", labels=lbl)
 
-    r_null = detect_activity(c_null, [m3], unit_ids=u, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=1)[0]
+    r_null = detect_activity(c_null, [m3], unit_ids=u, n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=1)[0]
     assert r_null.strand_flip_check is not None and r_null.strand_flip_check.passed is True
     assert r_null.calibration_label == "calibrated"
 
-    r_sig = detect_activity(c_sig, [m3], unit_ids=u, n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=2)[0]
+    r_sig = detect_activity(c_sig, [m3], unit_ids=u, n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=2)[0]
     assert r_sig.strand_flip_check is not None and r_sig.strand_flip_check.passed is True
     assert r_sig.calibration_label == "calibrated"
 
@@ -458,7 +458,7 @@ def test_omnibus_strand_flip_same_planted_both_groups_and_strong_strand_hit() ->
     )
     r_both = detect_activity(
         c_both, [m3], unit_ids=u_act,
-        n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=11,
+        n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=11,
     )[0]
     assert r_both.strand_flip_check is not None
     assert r_both.strand_flip_check.passed is True, f"reject_rate={r_both.strand_flip_check.reject_rate}"
@@ -468,7 +468,7 @@ def test_omnibus_strand_flip_same_planted_both_groups_and_strong_strand_hit() ->
     cs20, u_s = _planted_strand(50, 2000, (3, 0, 2), 20, seed=1303)
     r_str = detect_strand(
         cs20, [m3], unit_ids=u_s,
-        n_composition_shuffles=2, n_omnibus_boot=199, n_strand_flips=1000, seed=12,
+        n_composition_shuffles=5, n_omnibus_boot=999, n_strand_flips=1000, seed=12,
     )[0]
     assert r_str.strand_flip_check is not None
     assert r_str.strand_flip_check.passed is True, f"reject_rate={r_str.strand_flip_check.reject_rate}"
@@ -521,3 +521,220 @@ def test_detector_signature_subset_unequal_groups_and_decoy_ranks_json() -> None
     assert ra.n_units_x == 35 and ra.n_units_y == 45
     assert ra.effective_n_units_x != ra.effective_n_units_y
     assert math.isfinite(ra.raw_norm) and math.isfinite(ra.control_norm)
+
+
+def test_dmk_s47_calibrated_scope_settings_python_and_cli(tmp_path: Path) -> None:
+    """Fails if unexamined control window, shuffle count, cell floor, boot count, or flip count is labelled calibrated."""
+    from damask.signature import FrozenSignature, TargetSpec, batch_project, project_signature, save_signature
+
+    m3 = Mask((0, 1, 2))
+    m4 = Mask((0, 1, 2, 3))
+    cx, ux = _planted_strand(35, 1500, (3, 0, 2), 20, seed=1501)
+    ct, ut = _planted_strand(35, 1500, (3, 0, 2), 10, seed=1505)
+    cy, uy = _planted_strand(35, 1500, (3, 0, 2), 0, seed=1502)
+    lbl = np.array([1] * 35 + [0] * 35, dtype=np.int32)
+    c_act = io.corpus_from_sequences(
+        [ct.seq_view(i) for i in range(35)] + [cy.seq_view(i) for i in range(35)],
+        strand_mode="single", labels=lbl,
+    )
+    u_act = [f"x{i}" for i in range(35)] + [f"y{i}" for i in range(35)]
+
+    # Default examined baseline is calibrated across all APIs.
+    sig_ok = build_signature(cx, [m3], name="ok", kind="strand", unit_ids=ux, n_decoys=0, seed=1)
+    assert sig_ok.calibration_label == "calibrated" and sig_ok.scope_reasons == ()
+    proj_ok = project_signature(sig_ok, ct, target_kind="strand", unit_ids=ut, n_random_decoys=20, seed=2)[0]
+    assert proj_ok.calibration_label == "calibrated" and proj_ok.scope_reasons == ()
+    bat_ok = batch_project(
+        [sig_ok], [TargetSpec(name="t", corpus=ct, target_kind="strand", unit_ids=ut)],
+        mode="confirm", n_random_decoys=20, seed=3,
+    )
+    assert bat_ok.rows[0]["calibration_label"] == "calibrated"
+    assert detect_strand(ct, [m3], unit_ids=ut, seed=4)[0].calibration_label == "calibrated"
+    assert detect_strand(ct, [m3], signature=sig_ok, unit_ids=ut, n_random_decoys=20, seed=5)[0].calibration_label == "calibrated"
+    assert detect_activity(c_act, [m3], unit_ids=u_act, seed=6)[0].calibration_label == "calibrated"
+    assert detect_activity(c_act, [m3], signature=sig_ok, unit_ids=u_act, n_random_decoys=20, seed=7)[0].calibration_label == "calibrated"
+
+    # 1) control_window_bp_ne_100
+    for r_win in (
+        build_signature(cx, [m3], name="w", kind="strand", unit_ids=ux, composition_window_bp=500, n_decoys=0, seed=1),
+        project_signature(sig_ok, ct, target_kind="strand", unit_ids=ut, composition_window_bp=500, n_random_decoys=20, seed=2)[0],
+        detect_strand(ct, [m3], unit_ids=ut, composition_window_bp=500, seed=4)[0],
+        detect_activity(c_act, [m3], unit_ids=u_act, composition_window_bp=500, seed=6)[0],
+    ):
+        assert r_win.calibration_label == "outside calibrated scope" and "control_window_bp_ne_100" in r_win.scope_reasons
+    b_win = batch_project(
+        [sig_ok], [TargetSpec(name="t", corpus=ct, target_kind="strand", unit_ids=ut)],
+        composition_window_bp=500, n_random_decoys=20, seed=3,
+    )
+    assert b_win.rows[0]["calibration_label"] == "outside calibrated scope" and "control_window_bp_ne_100" in b_win.rows[0]["scope_reasons"]
+
+    # 2) n_composition_shuffles_lt_5
+    s_sh = build_signature(cx, [m3], name="sh", kind="strand", unit_ids=ux, n_composition_shuffles=2, n_decoys=0, seed=1)
+    assert s_sh.calibration_label == "outside calibrated scope" and "n_composition_shuffles_lt_5" in s_sh.scope_reasons
+    p_sh = project_signature(sig_ok, ct, target_kind="strand", unit_ids=ut, n_composition_shuffles=2, n_random_decoys=20, seed=2)[0]
+    assert p_sh.calibration_label == "outside calibrated scope" and "n_composition_shuffles_lt_5" in p_sh.scope_reasons
+    b_sh = batch_project(
+        [sig_ok], [TargetSpec(name="t", corpus=ct, target_kind="strand", unit_ids=ut)],
+        n_composition_shuffles=2, n_random_decoys=20, seed=3,
+    )
+    assert b_sh.rows[0]["calibration_label"] == "outside calibrated scope" and "n_composition_shuffles_lt_5" in b_sh.rows[0]["scope_reasons"]
+    d_sh = detect_strand(ct, [m3], unit_ids=ut, n_composition_shuffles=2, seed=4)[0]
+    assert d_sh.calibration_label == "outside calibrated scope" and "n_composition_shuffles_lt_5" in d_sh.scope_reasons
+    da_sh = detect_activity(c_act, [m3], unit_ids=u_act, n_composition_shuffles=2, seed=6)[0]
+    assert da_sh.calibration_label == "outside calibrated scope" and "n_composition_shuffles_lt_5" in da_sh.scope_reasons
+
+    # 3) min_observed_cell_lt_15 (short sequences yield sparse r=4 cells with min_observed_cell < 15)
+    c_sp, u_sp = _planted_strand(35, 120, (3, 0, 2), 0, seed=1503)
+    cy_sp, _ = _planted_strand(35, 120, (3, 0, 2), 0, seed=1504)
+    c_sp_act = io.corpus_from_sequences(
+        [c_sp.seq_view(i) for i in range(35)] + [cy_sp.seq_view(i) for i in range(35)],
+        strand_mode="single", labels=lbl,
+    )
+    sig_m4_base = build_signature(cx, [m4], name="m4", kind="strand", unit_ids=ux, n_decoys=0, seed=1)
+    s_mc = build_signature(c_sp, [m4], name="mc", kind="strand", unit_ids=u_sp, min_cell_count=1, n_decoys=0, seed=1)
+    assert s_mc.entries[0].status == "tested" and s_mc.entries[0].min_observed_cell < 15
+    assert s_mc.calibration_label == "outside calibrated scope" and "min_observed_cell_lt_15" in s_mc.scope_reasons
+    p_mc = project_signature(sig_m4_base, c_sp, target_kind="strand", unit_ids=u_sp, min_cell_count=1, n_random_decoys=20, seed=2)[0]
+    assert p_mc.status == "tested" and p_mc.min_observed_cell < 15
+    assert p_mc.calibration_label == "outside calibrated scope" and "min_observed_cell_lt_15" in p_mc.scope_reasons
+    b_mc = batch_project(
+        [sig_m4_base], [TargetSpec(name="t", corpus=c_sp, target_kind="strand", unit_ids=u_sp)],
+        min_cell_count=1, n_random_decoys=20, seed=3,
+    )
+    assert b_mc.rows[0]["calibration_label"] == "outside calibrated scope" and "min_observed_cell_lt_15" in b_mc.rows[0]["scope_reasons"]
+    d_mc = detect_strand(c_sp, [m4], unit_ids=u_sp, min_cell_count=1, seed=4)[0]
+    assert d_mc.calibration_label == "outside calibrated scope" and "min_observed_cell_lt_15" in d_mc.scope_reasons
+    da_mc = detect_activity(c_sp_act, [m4], unit_ids=u_act, min_cell_count=1, seed=5)[0]
+    assert da_mc.calibration_label == "outside calibrated scope" and "min_observed_cell_lt_15" in da_mc.scope_reasons
+
+    # 4) n_omnibus_boot_lt_999 (omnibus mode only; signature mode does NOT add this reason)
+    ds_b = detect_strand(ct, [m3], unit_ids=ut, n_omnibus_boot=199, seed=8)[0]
+    assert ds_b.calibration_label == "outside calibrated scope" and "n_omnibus_boot_lt_999" in ds_b.scope_reasons
+    da_b = detect_activity(c_act, [m3], unit_ids=u_act, n_omnibus_boot=199, seed=9)[0]
+    assert da_b.calibration_label == "outside calibrated scope" and "n_omnibus_boot_lt_999" in da_b.scope_reasons
+    ds_sig_b = detect_strand(ct, [m3], signature=sig_ok, unit_ids=ut, n_omnibus_boot=199, n_random_decoys=20, seed=10)[0]
+    assert "n_omnibus_boot_lt_999" not in ds_sig_b.scope_reasons
+    assert ds_sig_b.calibration_label == "calibrated"
+
+    # 5) n_strand_flips_lt_1000 (detectors both modes; project_signature direct stays calibrated)
+    for r_fl in (
+        detect_strand(ct, [m3], unit_ids=ut, n_strand_flips=200, seed=11)[0],
+        detect_strand(ct, [m3], unit_ids=ut, n_strand_flips=0, seed=12)[0],
+        detect_strand(ct, [m3], signature=sig_ok, unit_ids=ut, n_strand_flips=200, n_random_decoys=20, seed=13)[0],
+        detect_activity(c_act, [m3], unit_ids=u_act, n_strand_flips=200, seed=14)[0],
+        detect_activity(c_act, [m3], signature=sig_ok, unit_ids=u_act, n_strand_flips=0, n_random_decoys=20, seed=15)[0],
+    ):
+        assert r_fl.calibration_label == "outside calibrated scope" and "n_strand_flips_lt_1000" in r_fl.scope_reasons
+
+    # 6) CLI verification across all 5 reasons and all 5 commands
+    def _write_fa(p: Path, corp: io.Corpus) -> None:
+        lines = []
+        alphabet = "ACGTN"
+        for i in range(corp.n_seqs):
+            lines.append(f">{corp.seq_ids[i]}")
+            lines.append("".join(alphabet[int(b)] for b in corp.seq_view(i)))
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def _write_tsv(p: Path, sids, vals) -> None:
+        p.write_text("\n".join(f"{s}\t{v}" for s, v in zip(sids, vals)) + "\n", encoding="utf-8")
+
+    fa_x = tmp_path / "x.fa"; u_x = tmp_path / "ux.tsv"
+    fa_t = tmp_path / "t.fa"; u_t = tmp_path / "ut.tsv"
+    fa_sp = tmp_path / "sp.fa"; u_sp_p = tmp_path / "usp.tsv"
+    fa_act = tmp_path / "act.fa"; u_act_p = tmp_path / "uact.tsv"; lbl_act_p = tmp_path / "lact.tsv"
+    sig_ok_p = tmp_path / "sig_ok.json"; sig_m4_p = tmp_path / "sig_m4.json"
+    _write_fa(fa_x, cx); _write_tsv(u_x, cx.seq_ids, ux)
+    _write_fa(fa_t, ct); _write_tsv(u_t, ct.seq_ids, ut)
+    _write_fa(fa_sp, c_sp); _write_tsv(u_sp_p, c_sp.seq_ids, u_sp)
+    _write_fa(fa_act, c_act); _write_tsv(u_act_p, c_act.seq_ids, u_act); _write_tsv(lbl_act_p, c_act.seq_ids, lbl.tolist())
+    save_signature(sig_ok, sig_ok_p)
+    save_signature(sig_m4_base, sig_m4_p)
+
+    # signature, project, batch-project: window=500, shuffles=2, min_cell=1
+    for tag, extra, fa_use, u_use, mask_use, exp_reason in (
+        ("win", ["--composition-window-bp", "500"], fa_t, u_t, "0,1,2", "control_window_bp_ne_100"),
+        ("shuf", ["--n-composition-shuffles", "2"], fa_t, u_t, "0,1,2", "n_composition_shuffles_lt_5"),
+        ("cell", ["--min-cell-count", "1"], fa_sp, u_sp_p, "0,1,2,3", "min_observed_cell_lt_15"),
+    ):
+        out_s = tmp_path / f"sig_{tag}.json"
+        assert cli.main(["signature", str(fa_use), "--name", tag, "--kind", "strand", "--units", str(u_use),
+                         "--masks", mask_use, "--n-decoys", "0", "--out", str(out_s), *extra]) == 0
+        s_sum = json.loads(out_s.with_suffix(".summary.json").read_text(encoding="utf-8"))
+        assert s_sum["calibration_label"] == "outside calibrated scope" and exp_reason in s_sum["scope_reasons"]
+
+        out_p = tmp_path / f"proj_{tag}.json"
+        sp_use = sig_m4_p if tag == "cell" else sig_ok_p
+        assert cli.main(["project", str(fa_use), "--signature", str(sp_use), "--target-kind", "strand",
+                         "--units", str(u_use), "--n-random-decoys", "20", "--out", str(out_p), *extra]) == 0
+        pr = json.loads(out_p.read_text(encoding="utf-8"))[0]
+        assert pr["calibration_label"] == "outside calibrated scope" and exp_reason in pr["scope_reasons"]
+
+        manifest = tmp_path / f"man_{tag}.json"
+        manifest.write_text(json.dumps([{"name": "t", "fasta": str(fa_use), "target_kind": "strand", "units": str(u_use)}]), encoding="utf-8")
+        out_b = tmp_path / f"bat_{tag}.json"
+        assert cli.main(["batch-project", "--signature", str(sp_use), "--targets-manifest", str(manifest),
+                         "--mode", "confirm", "--out", str(out_b), *extra]) == 0
+        br = json.loads(out_b.read_text(encoding="utf-8"))["rows"][0]
+        assert br["calibration_label"] == "outside calibrated scope" and exp_reason in br["scope_reasons"]
+
+    # detect-strand & detect-activity: boot=199 and flips=200
+    for extra, exp_reason in (
+        (["--n-omnibus-boot", "199"], "n_omnibus_boot_lt_999"),
+        (["--n-strand-flips", "200"], "n_strand_flips_lt_1000"),
+    ):
+        out_ds = tmp_path / f"ds_{exp_reason}.json"
+        assert cli.main(["detect-strand", str(fa_t), "--units", str(u_t), "--masks", "0,1,2", "--out", str(out_ds), *extra]) == 0
+        dsr = json.loads(out_ds.read_text(encoding="utf-8"))[0]
+        assert dsr["calibration_label"] == "outside calibrated scope" and exp_reason in dsr["scope_reasons"]
+
+        out_da = tmp_path / f"da_{exp_reason}.json"
+        assert cli.main(["detect-activity", str(fa_act), "--labels", str(lbl_act_p), "--units", str(u_act_p),
+                         "--masks", "0,1,2", "--out", str(out_da), *extra]) == 0
+        dar = json.loads(out_da.read_text(encoding="utf-8"))[0]
+        assert dar["calibration_label"] == "outside calibrated scope" and exp_reason in dar["scope_reasons"]
+
+
+def test_dmk_s48_explore_ranks_missing_reproducibility_after_measured() -> None:
+    """Fails if exploration ranks leads with missing reproducibility ahead of measured leads."""
+    import math
+    from dataclasses import replace
+
+    from damask.signature import FrozenSignature
+
+    m3 = Mask((0, 1, 2))
+    m3_sym = Mask((0, 2, 4))
+    cx, ux = _planted_strand(40, 2000, (3, 0, 2), 15, seed=1601)
+    sig = build_signature(cx, [m3, m3_sym], name="exp", kind="strand", unit_ids=ux, n_decoys=0, seed=1602)
+    e0 = replace(
+        sig.entries[0],
+        excess_vector=sig.entries[0].excess_vector * 1.0,
+        split_half_cosine_median=0.60,
+        antisymmetric_split_half_cosine_median=0.60,
+    )
+    e1 = replace(
+        sig.entries[1],
+        excess_vector=sig.entries[1].excess_vector * 5.0,
+        split_half_cosine_median=float("nan"),
+        antisymmetric_split_half_cosine_median=float("nan"),
+    )
+    tmp = replace(sig, entries=(e0, e1), content_hash="")
+    sig_mod = FrozenSignature(**{**tmp.__dict__, "content_hash": tmp.compute_content_hash()})
+
+    res = explore_signature(sig_mod, top_k_per_mask=5, top_k_overall=20)
+    idx_measured = [i for i, ld in enumerate(res.ranked_leads) if ld.mask == m3]
+    idx_missing = [i for i, ld in enumerate(res.ranked_leads) if ld.mask == m3_sym]
+    assert idx_measured and idx_missing
+    assert max(idx_measured) < min(idx_missing)
+    for ld in res.ranked_leads:
+        d = ld.to_dict()
+        if ld.mask == m3_sym:
+            assert math.isnan(ld.reproducibility)
+            assert math.isnan(ld.rank_score)
+            assert ld.reproducibility_status == "missing"
+            assert d["reproducibility"] is None
+            assert d["rank_score"] is None
+            assert d["reproducibility_status"] == "missing"
+        else:
+            assert math.isfinite(ld.reproducibility)
+            assert ld.reproducibility_status == "measured"
+            assert d["reproducibility_status"] == "measured"

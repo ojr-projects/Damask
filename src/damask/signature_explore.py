@@ -61,6 +61,7 @@ class WordLead:
     p_value: float
     reproducibility: float
     rank_score: float
+    reproducibility_status: Literal["measured", "missing"] = "measured"
     caution: str = EXPLORATION_CAUTION
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +78,7 @@ class WordLead:
                 "t_stat": self.t_stat,
                 "p_value": self.p_value,
                 "reproducibility": self.reproducibility,
+                "reproducibility_status": self.reproducibility_status,
                 "rank_score": self.rank_score,
                 "caution": self.caution,
             }
@@ -96,6 +98,7 @@ class MaskExploration:
     reproducibility: float
     n_groups: int
     leads: tuple[WordLead, ...]
+    reproducibility_status: Literal["measured", "missing"] = "measured"
     caution: str = EXPLORATION_CAUTION
 
     def to_dict(self) -> dict[str, Any]:
@@ -108,6 +111,7 @@ class MaskExploration:
                 "omnibus_stat": self.omnibus_stat,
                 "omnibus_p": self.omnibus_p,
                 "reproducibility": self.reproducibility,
+                "reproducibility_status": self.reproducibility_status,
                 "n_groups": self.n_groups,
                 "leads": [ld.to_dict() for ld in self.leads],
                 "caution": self.caution,
@@ -261,6 +265,15 @@ def _group_indistinguishable_words(
     return groups, reasons_map
 
 
+def _lead_sort_key(ld: WordLead) -> tuple[int, float, float, float]:
+    """Sort measured leads strictly before missing-reproducibility leads (DMK-S48)."""
+    p_key = ld.p_value if math.isfinite(ld.p_value) else 1.0
+    eff_key = -ld.effect_size if math.isfinite(ld.effect_size) else float("inf")
+    if ld.reproducibility_status == "measured" and math.isfinite(ld.rank_score):
+        return (0, -ld.rank_score, eff_key, p_key)
+    return (1, 0.0, eff_key, p_key)
+
+
 def _explore_entry(
     entry: SignatureMaskEntry,
     *,
@@ -277,7 +290,8 @@ def _explore_entry(
         return MaskExploration(
             mask=entry.mask, status="untested", untested_reason=entry.untested_reason,
             excess_norm=float("nan"), omnibus_stat=float("nan"), omnibus_p=float("nan"),
-            reproducibility=float("nan"), n_groups=0, leads=(), caution=EXPLORATION_CAUTION,
+            reproducibility=float("nan"), n_groups=0, leads=(),
+            reproducibility_status="missing", caution=EXPLORATION_CAUTION,
         )
 
     u = entry.excess_vector
@@ -293,7 +307,10 @@ def _explore_entry(
         entry, kind=kind, strand_mode=strand_mode, se=se, t_stat=t_stat
     )
 
-    repro_w = max(0.0, float(repro)) if math.isfinite(repro) else 1.0
+    has_repro = (repro is not None) and math.isfinite(float(repro))
+    repro_val = float(repro) if has_repro else float("nan")
+    repro_status: Literal["measured", "missing"] = "measured" if has_repro else "missing"
+    repro_w = max(0.0, repro_val) if has_repro else None
     leads: list[WordLead] = []
     for grp in groups:
         is_grp = len(grp) > 1
@@ -308,7 +325,10 @@ def _explore_entry(
         fin_t = np.abs(t_stat[list(grp)])
         fin_t = fin_t[np.isfinite(fin_t)]
         t_g = (float(t_stat[grp[0]]) if (not is_grp and math.isfinite(t_stat[grp[0]])) else (float(np.min(fin_t)) if fin_t.size > 0 else float("nan")))
-        score = eff * repro_w if math.isfinite(eff) else float("-inf")
+        if repro_w is None:
+            score = float("nan")
+        else:
+            score = eff * repro_w if math.isfinite(eff) else float("-inf")
         leads.append(
             WordLead(
                 mask=entry.mask,
@@ -321,21 +341,23 @@ def _explore_entry(
                 se=se_g,
                 t_stat=t_g,
                 p_value=p_g,
-                reproducibility=float(repro),
+                reproducibility=repro_val,
                 rank_score=score,
+                reproducibility_status=repro_status,
                 caution=EXPLORATION_CAUTION,
             )
         )
 
-    leads.sort(key=lambda ld: (-ld.rank_score, -ld.effect_size, ld.p_value if math.isfinite(ld.p_value) else 1.0))
+    leads.sort(key=_lead_sort_key)
     if top_k is not None:
         leads = leads[: int(top_k)]
     n_groups = sum(1 for ld in leads if ld.is_group)
     return MaskExploration(
         mask=entry.mask, status="tested", untested_reason=None,
         excess_norm=float(entry.norm), omnibus_stat=float(entry.omnibus_stat),
-        omnibus_p=float(entry.omnibus_p), reproducibility=float(repro),
-        n_groups=n_groups, leads=tuple(leads), caution=EXPLORATION_CAUTION,
+        omnibus_p=float(entry.omnibus_p), reproducibility=repro_val,
+        n_groups=n_groups, leads=tuple(leads),
+        reproducibility_status=repro_status, caution=EXPLORATION_CAUTION,
     )
 
 
@@ -391,7 +413,7 @@ def explore_signature(
         mask_exps.append(me)
         all_leads.extend(me.leads)
 
-    all_leads.sort(key=lambda ld: (-ld.rank_score, -ld.effect_size, ld.p_value if math.isfinite(ld.p_value) else 1.0))
+    all_leads.sort(key=_lead_sort_key)
     if top_k_overall is not None:
         all_leads = all_leads[: int(top_k_overall)]
     return ExplorationResult(
@@ -442,6 +464,7 @@ class ExplorationLedger:
                     "omnibus_stat": me.omnibus_stat,
                     "omnibus_p": me.omnibus_p,
                     "reproducibility": me.reproducibility,
+                    "reproducibility_status": me.reproducibility_status,
                     "top_lead_words": None if top is None else list(top.words),
                     "top_lead_is_group": None if top is None else bool(top.is_group),
                     "top_lead_effect": None if top is None else top.effect_size,

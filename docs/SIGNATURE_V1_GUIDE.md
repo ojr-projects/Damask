@@ -46,7 +46,7 @@ print(f"theta_excess={proj.theta_excess:.4f} (raw={proj.theta_raw:.4f}, ctrl={pr
 
 ## 2. Strand Detector (`detect_strand`)
 
-Tests `sense - rc` inside calibrated scope (`3`/`4`-letter masks, built-in control, family labels supplied, `n_units >= 30`, `effective_n_units >= 20`, `max_unit_share <= 0.20`, every cell `>= 15`) with an automatic 1,000-flip strand-flip self-check (`> 8%` rejection marks the row `"failed self-check"`). In omnibus mode the strand-flip check detects only mislabelled families (labelled copies not grouped by unit/family ID); neither form (omnibus nor frozen-signature) detects unlabelled copies or composition bias. Published exam power is for a frozen signature matching the planted pattern exactly, with ungated omnibus power reported alongside.
+Tests `sense - rc` inside calibrated scope (`3`/`4`-letter masks, built-in control with `composition_window_bp=100` and `n_composition_shuffles >= 5`, `min_observed_cell >= 15`, family labels supplied, `n_units >= 30`, `effective_n_units >= 20`, `max_unit_share <= 0.20`, `n_omnibus_boot >= 999` in omnibus mode, and `n_strand_flips >= 1000` in detectors) with an automatic 1,000-flip strand-flip self-check (`> 8%` rejection marks the row `"failed self-check"`). In omnibus mode the strand-flip check detects only mislabelled families (labelled copies not grouped by unit/family ID); neither form (omnibus nor frozen-signature) detects unlabelled copies or composition bias. Published exam power is for a frozen signature matching the planted pattern exactly, with ungated omnibus power reported alongside.
 
 Strand mode supports contiguous patterns and **symmetric** gaps only (e.g., `0,2,4` or `0,1,5,6`); asymmetric gaps (e.g., `0,1,3`) return `untested` with reason `asymmetric_gap_not_supported_in_strand_mode`. **Known limit:** very strong local GC strand skew in 300-bp islands can elevate false positives; Damask emits a `UserWarning` (`"strong_local_strand_skew"`) when `>= 15%` of sequences contain a 300-bp window with `G+C >= 165` and `|G-C|/(G+C) >= 0.25`.
 
@@ -153,3 +153,52 @@ batch = batch_project(
 )
 print("Batch family_size:", batch.family_size, "p_adj_holm:", batch.rows[0]["p_adj_holm"])
 ```
+
+---
+
+## 6. Final Exam Results (`v1.0`, `d974e70`)
+
+Single-shot run on `signature-mode` (`69b13c6`, code `22afdaf`, `git_dirty=false`, `sandbox/results/v1_final_exam.json`): **`PASS`**, `0` final failures. Covered **four patterns** (`0,1,2`; `0,2,4`; `0,1,2,3`; `0,1,5,6`), both detectors (`strand`, `activity`), `2,000` runs/setting (`2,000` batch trials × `200` comparisons: `real=0: avg_fdr=0.0460`, `real=20: avg_fdr=0.0373`), and a single automatic `10,000`-run retry.
+
+**Reproducibility lower limit is cautious:** the 95% lower confidence limit held in **`99.95%` to `100.0%`** of runs (`1999/2000` at `true=0.608`, `2000/2000` at `0.715`, `2000/2000` at `0.873`, and `2000/2000` at `1.0` with `copies=30`), so it understates agreement.
+
+### False-Positive Rates by Group (initial `n=2,000`)
+
+| Group | Rows | Pooled `p <= 0.05` | Worst `p <= 0.05` | Pooled `p <= 0.01` | Worst `p <= 0.01` |
+|---|---:|---:|---|---:|---|
+| Ordinary | 144 | 13,779/287,984 (`4.78%`) | `127/2000` (`6.35%`, `activity omnibus uneven_gene_lengths [0,1,2]`) | 2,541/287,984 (`0.88%`) | `31/2000` (`1.55%`, `strand signature constant_skew [0,2,4]`) |
+| Stress | 120 | 11,538/239,997 (`4.81%`) | `125/2000` (`6.25%`, `strand signature_comp_aligned unbal_islands_200_both [0,1,2]`) | 2,182/239,997 (`0.91%`) | `30/2000` (`1.50%`, `activity signature unbal_islands_200_both [0,1,5,6]`) |
+| Combined | 48 | 4,287/96,000 (`4.47%`) | `116/2000` (`5.80%`, `activity signature comb_same_planted_both_groups [0,1,2]`) | 716/96,000 (`0.75%`) | `25/2000` (`1.25%`, `strand signature comb_short_masked_repeats [0,2,4]`) |
+
+### Known-Limit Curve (300-bp Unbalanced Islands, Ungated)
+
+| GC Skew | Pooled `p <= 0.05` | Range `p <= 0.05` | Pooled `p <= 0.01` | `strand comp_aligned [0,1,2]` (corr vs uncorr) | `strand comp_aligned [0,2,4]` (corr vs uncorr) |
+|---:|---:|---:|---:|---|---|
+| 0.20 | 2,417/48,000 (`5.04%`) | `82–125/2000` (`4.10%–6.25%`) | 435/48,000 (`0.91%`) | `96/2000` (`4.80%`) vs `1994/2000` (`99.70%`) | `120/2000` (`6.00%`) vs `874/2000` (`43.70%`) |
+| 0.30 | 2,501/48,000 (`5.21%`) | `79–143/2000` (`3.95%–7.15%`) | 484/48,000 (`1.01%`) | `143/2000` (`7.15%`) vs `2000/2000` (`100.0%`) | `130/2000` (`6.50%`) vs `1618/2000` (`80.90%`) |
+
+### Power Curve (Exact-Match Frozen Signature `SG` / Ungated Omnibus `OM`)
+
+| Detector | Copies/2 kb | `[0,1,2]` (`SG`/`OM`) | `[0,2,4]` (`SG`/`OM`) | `[0,1,2,3]` (`SG`/`OM`) | `[0,1,5,6]` (`SG`/`OM`) |
+|---|---:|---|---|---|---|
+| `strand` | 5 | `99.2%` / `100.0%` | `85.3%` / `31.4%` | `100.0%` / `99.8%` | `100.0%` / `99.9%` |
+| `strand` | 10 | `100.0%` / `100.0%` | `99.95%` / `92.1%` | `100.0%` / `100.0%` | `100.0%` / `100.0%` |
+| `strand` | 15 | `100.0%` / `100.0%` | `100.0%` / `100.0%` | `100.0%` / `100.0%` | `100.0%` / `100.0%` |
+| `strand` | 20 | `100.0%` / `100.0%` | `100.0%` / `100.0%` | `100.0%` / `100.0%` | `100.0%` / `100.0%` |
+| `activity` | 5 | `85.7%` / `99.0%` | `54.7%` / `15.0%` | `99.4%` / `80.8%` | `99.9%` / `87.2%` |
+| `activity` | 10 | `99.95%` / `100.0%` | `96.8%` / `53.5%` | `100.0%` / `98.5%` | `100.0%` / `99.6%` |
+| `activity` | 15 | `100.0%` / `100.0%` | `99.95%` / `91.8%` | `100.0%` / `99.9%` | `100.0%` / `100.0%` |
+| `activity` | 20 | `100.0%` / `100.0%` | `100.0%` / `98.9%` | `100.0%` / `99.9%` | `100.0%` / `100.0%` |
+
+### All 8 Rows That Needed the `10,000`-Run Retry (All Passed)
+
+| Row | Initial (`n=2,000`) | Retry (`n=10,000`) | Final |
+|---|---|---|---|
+| `core_accuracy` `state:matched` `[0,1,2]` | `1882/2000` (`0.9410`, CI-lo `0.9298`) | `9513/10000` (`0.9513`, CI-lo `0.9469`) | `PASS` |
+| `strand omnibus no_comp_change [0,1,2,3]` | `r05=92/1999`, `r01=28/1999` (hi `0.0202`) | `r05=439/10000`, `r01=81/10000` (hi `0.0101`) | `PASS` |
+| `strand signature constant_skew [0,2,4]` | `r05=101/2000`, `r01=31/2000` (hi `0.0219`) | `r05=490/10000`, `r01=97/10000` (hi `0.0118`) | `PASS` |
+| `strand signature strong_unrelated_pattern [0,2,4]` | `r05=118/2000` (hi `0.0702`), `r01=25/2000` | `r05=509/10000` (hi `0.0554`), `r01=99/10000` | `PASS` |
+| `strand signature strong_unrelated_pattern [0,1,5,6]` | `r05=122/2000` (hi `0.0724`), `r01=27/2000` | `r05=474/9992` (hi `0.0518`), `r01=79/9992` | `PASS` |
+| `strand signature unequal_group_sizes [0,1,5,6]` | `r05=103/2000`, `r01=29/2000` (hi `0.0208`) | `r05=449/10000`, `r01=76/10000` (hi `0.0095`) | `PASS` |
+| `activity signature balanced_islands [0,2,4]` | `r05=118/2000` (hi `0.0702`), `r01=21/2000` | `r05=445/10000` (hi `0.0487`), `r01=93/10000` | `PASS` |
+| `activity omnibus uneven_gene_lengths [0,1,2]` | `r05=127/2000` (hi `0.0751`), `r01=16/2000` | `r05=499/10000` (hi `0.0544`), `r01=86/10000` | `PASS` |

@@ -2395,6 +2395,12 @@ def _evaluate_scope(
     paired_units: bool,
     strand_flip_check: StrandFlipCheck | None = None,
     extra_reasons: Sequence[str] = (),
+    control_window_bp: int = DEFAULT_COMPOSITION_WINDOW_BP,
+    n_composition_shuffles: int = DEFAULT_N_COMPOSITION_SHUFFLES,
+    min_observed_cell: int | None = None,
+    n_omnibus_boot: int | None = None,
+    require_strand_flips: bool = False,
+    n_strand_flips_run: int | None = None,
 ) -> tuple[CalibrationLabel, tuple[str, ...]]:
     reasons: list[str] = []
     if kind not in ("strand", "activity"):
@@ -2403,6 +2409,16 @@ def _evaluate_scope(
         reasons.append("order_outside_3_4")
     if control_kind != "builtin":
         reasons.append("custom_control" if control_kind in ("matched", "unmatched") else "no_control")
+    if control_kind != "none" and int(control_window_bp) != DEFAULT_COMPOSITION_WINDOW_BP:
+        reasons.append("control_window_bp_ne_100")
+    if control_kind == "builtin" and int(n_composition_shuffles) < DEFAULT_N_COMPOSITION_SHUFFLES:
+        reasons.append("n_composition_shuffles_lt_5")
+    if status == "tested" and min_observed_cell is not None and int(min_observed_cell) < DEFAULT_MIN_CELL_COUNT:
+        reasons.append("min_observed_cell_lt_15")
+    if n_omnibus_boot is not None and int(n_omnibus_boot) < 999:
+        reasons.append("n_omnibus_boot_lt_999")
+    if require_strand_flips and (n_strand_flips_run is None or int(n_strand_flips_run) < DEFAULT_N_STRAND_FLIPS):
+        reasons.append("n_strand_flips_lt_1000")
     if not unit_ids_supplied:
         reasons.append("unit_ids_missing")
     if kind == "activity" and not paired_units:
@@ -3085,6 +3101,9 @@ def build_signature(
             max_unit_share_x=est.max_unit_share_x,
             max_unit_share_y=est.max_unit_share_y,
             paired_units=est.paired_units,
+            control_window_bp=ctrl.window_bp,
+            n_composition_shuffles=ctrl.n_shuffles,
+            min_observed_cell=est.min_observed_cell,
         )
         for sr in scope_reasons:
             if sr not in all_scope_reasons:
@@ -3639,6 +3658,7 @@ def project_signatures(
     seed: int = 0,
     _se_scale: float = 1.0,
     _flip_unit_ids: Sequence[Hashable] | None = None,
+    _require_strand_flips: bool = False,
 ) -> list[ProjectionResult]:
     """Project frozen signature(s) onto ``target`` using the unified control engine."""
     if target_kind not in ("state", "contrast", "strand", "activity"):
@@ -3962,6 +3982,11 @@ def project_signatures(
                 paired_units=est.paired_units,
                 strand_flip_check=flip_res,
                 extra_reasons=pair_reasons,
+                control_window_bp=ctrl.window_bp,
+                n_composition_shuffles=ctrl.n_shuffles,
+                min_observed_cell=est.min_observed_cell,
+                require_strand_flips=_require_strand_flips,
+                n_strand_flips_run=int(n_strand_flips),
             )
 
             obs_rstat = (
@@ -4304,6 +4329,7 @@ def _run_detector(
             seed=seed,
             _se_scale=_se_scale,
             _flip_unit_ids=_flip_unit_ids,
+            _require_strand_flips=True,
         )
         by_mask = {r.mask: r for r in proj_res}
         out_sig: list[DetectorResult] = []
@@ -4420,6 +4446,12 @@ def _run_detector(
             max_unit_share_y=est.max_unit_share_y,
             paired_units=est.paired_units,
             strand_flip_check=flip_res,
+            control_window_bp=ctrl.window_bp,
+            n_composition_shuffles=ctrl.n_shuffles,
+            min_observed_cell=est.min_observed_cell,
+            n_omnibus_boot=int(n_omnibus_boot),
+            require_strand_flips=True,
+            n_strand_flips_run=int(n_strand_flips),
         )
         est_rows.append((m, est, flip_res, cal_lbl, s_reasons, tuple(m_warns)))
 

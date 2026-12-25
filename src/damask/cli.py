@@ -840,6 +840,7 @@ def _cmd_signature(args: argparse.Namespace) -> int:
         label_x=args.label_x,
         label_y=args.label_y,
         min_cell_count=args.min_cell_count,
+        n_omnibus_boot=args.n_omnibus_boot,
         n_decoys=args.n_decoys,
         aligned=args.aligned,
         seed=args.seed,
@@ -898,6 +899,7 @@ def _cmd_project(args: argparse.Namespace) -> int:
         rank_stat=args.rank_stat,
         alpha=args.alpha,
         min_cell_count=args.min_cell_count,
+        n_omnibus_boot=args.n_omnibus_boot,
         n_strand_flips=args.n_strand_flips,
         seed=args.seed,
     )
@@ -926,14 +928,15 @@ def _cmd_detect(args: argparse.Namespace) -> int:
     if args.detector_kind == "strand":
         res = sig_mod.detect_strand(
             corp, mlist, signature=sig, unit_ids=unit_ids, control=ctrl,
-            min_cell_count=args.min_cell_count, n_strand_flips=args.n_strand_flips,
-            alpha=args.alpha, seed=args.seed,
+            min_cell_count=args.min_cell_count, n_omnibus_boot=args.n_omnibus_boot,
+            n_strand_flips=args.n_strand_flips, alpha=args.alpha, seed=args.seed,
         )
     else:
         res = sig_mod.detect_activity(
             corp, mlist, signature=sig, labels=labels, label_x=args.label_x, label_y=args.label_y,
             unit_ids=unit_ids, control=ctrl, min_cell_count=args.min_cell_count,
-            n_strand_flips=args.n_strand_flips, alpha=args.alpha, seed=args.seed,
+            n_omnibus_boot=args.n_omnibus_boot, n_strand_flips=args.n_strand_flips,
+            alpha=args.alpha, seed=args.seed,
         )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     _write_json(args.out, [r.to_dict() for r in res])
@@ -1010,6 +1013,7 @@ def _cmd_batch_project(args: argparse.Namespace) -> int:
         min_cell_count=args.min_cell_count,
         composition_window_bp=args.composition_window_bp,
         n_composition_shuffles=args.n_composition_shuffles,
+        n_omnibus_boot=args.n_omnibus_boot,
         seed=args.seed,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -1216,6 +1220,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sig.add_argument("--strand", choices=("single", "both"), default="single", help="Strand mode (default: single).")
     p_sig.add_argument("--lowercase", choices=("upper", "mask"), default="upper", help="Soft-mask handling.")
     p_sig.add_argument("--min-cell-count", type=int, default=15, help="Minimum cell count floor (no pseudocounts; default: 15).")
+    p_sig.add_argument("--n-omnibus-boot", type=int, default=999, help="Wild-bootstrap draws for omnibus test (default: 999).")
     p_sig.add_argument("--n-decoys", type=int, default=99, help="Number of source-permuted decoys (default: 99).")
     p_sig.add_argument("--aligned", action="store_true", help="Use within-class column permutation for aligned equal-length libraries.")
     p_sig.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
@@ -1244,6 +1249,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj.add_argument("--required-n-unrelated-decoys", type=int, default=None, help="Minimum surviving unrelated-assay decoys required to rank (e.g. 19 or 99).")
     p_proj.add_argument("--composition-window-bp", type=int, default=100, help="Window length (bp) for control/shuffle (default: 100).")
     p_proj.add_argument("--n-composition-shuffles", type=int, default=5, help="Number of dinucleotide shuffles per window (default: 5).")
+    p_proj.add_argument("--n-omnibus-boot", type=int, default=999, help="Wild-bootstrap draws for omnibus test (default: 999).")
     p_proj.add_argument("--n-strand-flips", type=int, default=0, help="Optional strand-flip self-check draws (0 disables).")
     p_proj.add_argument("--rank-stat", choices=("abs_cos", "abs_theta", "abs_t"), default="abs_cos", help="Decoy ranking statistic (default: abs_cos).")
     p_proj.add_argument("--alpha", type=float, default=0.05, help="Holm FWER alpha (default: 0.05).")
@@ -1268,6 +1274,7 @@ def build_parser() -> argparse.ArgumentParser:
         p_det.add_argument("--control-labels", type=Path, default=None)
         p_det.add_argument("--composition-window-bp", type=int, default=100)
         p_det.add_argument("--n-composition-shuffles", type=int, default=5)
+        p_det.add_argument("--n-omnibus-boot", type=int, default=999)
         p_det.add_argument("--n-strand-flips", type=int, default=1000)
         p_det.add_argument("--masks", default=None)
         p_det.add_argument("--orders", default="3")
@@ -1308,6 +1315,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bat.add_argument("--mode", choices=("confirm", "explore"), default="confirm")
     p_bat.add_argument("--composition-window-bp", type=int, default=100)
     p_bat.add_argument("--n-composition-shuffles", type=int, default=5)
+    p_bat.add_argument("--n-omnibus-boot", type=int, default=499)
     p_bat.add_argument("--min-cell-count", type=int, default=15)
     p_bat.add_argument("--alpha", type=float, default=0.05)
     p_bat.add_argument("--seed", type=int, default=0)
