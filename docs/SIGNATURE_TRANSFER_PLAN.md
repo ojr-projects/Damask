@@ -212,8 +212,28 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 6. **Rehearse the whole decision first,** on synthetic data at the real sizes: no transfer, shared nuisance, reporter only, mutation only, both, and nearly identical signatures. Required: a wrong winner in at most 5% of runs in every no-transfer and shared-nuisance case, and the right confirmed verdict in at least 80% at an effect fixed beforehand. **If this cannot be met, the contest is not run and the vault stays closed.**
 7. **Wording.** A win means "predicts better", never "is the cause". A shared cause could produce either.
 
-### 11.4 Gate details still to fix before it runs
+### 11.4 The control gate, fixed before it runs (25 December 2026)
 
-- Arm A: 80 null sets, at most 6 rejections. A sound method at 5% fails this about 10% of the time, and passing does not prove a 5% rate. The limit is unchanged; a failure leads to diagnosis, not a new draw.
-- The false-transfer challenge needs a named source, target, sign and panel before it runs. A source that is ineligible or untested cannot count as a pass.
-- Arm B: write down the list of 1,024 words, the ranking statistic, the tie rule and the seeds.
+Written by the coordinator at O.J.R.'s request, before any result. Script: [`run_v1_control_gate.py`](../sandbox/run_v1_control_gate.py), tried only on made-up data. The coordinator also runs it, so it is not an independent check.
+
+**One run. All three arms must pass.** A crash before the results file is written may be fixed and rerun, and is recorded. A failure stops the programme for diagnosis, not a new draw. Limits come from the safari plan §1.2 unless marked *new*.
+
+| Arm | What runs | Pass |
+|---|---|---|
+| **A1. False positives** | 80 *P. falciparum* null sets; word scan, 3 and 4 letters, span up to 6, both strands, 999 permutations in GC strata. Exact duplicates removed, background capped at 500 | At most 6 of 80 sets with any hit, and plain 3-letter counting fooled in at least 32 |
+| **A2. False transfer** | MAX (test-tube binding, cycle 4 against cycle 0) projected on *P. falciparum* coding against intergenic sequence, up to 1,000 regions each, contiguous 4 letters, both strands | Runs properly, and does **not** claim transfer. A claim needs p ≤ .05 **and** the top 5% of both panels: 99 column-shuffled copies, and at least 19 unrelated proteins. Either sign counts |
+| **A2. Gene splits** *(limit new)* | The coding genes split in half at random, 200 times: MAX projection, and activity detector (omnibus) | At most 17 of 200 at p ≤ .05 for each. A sound tool exceeds this about 1% of the time |
+| **B. Known answer** | APARENT upstream random insert, top against bottom third of proximal use, single strand, two random halves, 999 permutations | `TGTA` (contiguous) first of 1,024 by absolute z in both halves, adjusted p ≤ .01, more common in the high group. Column-shuffled control: no hits. Ties count against |
+
+- **The 1,024 words** are the 256 four-letter words on each of four patterns: 0,1,2,3; 0,1,2,4; 0,1,3,4; 0,2,3,4.
+- **Unrelated proteins:** the first 60 by name in the local SELEX collection, one set each, leaving out the 22 proteins of §11.2 (never opened here) and E-box binders like MAX. Every source, MAX included, needs a reproducibility lower limit of at least 0.7 on two disjoint halves. If MAX or the panel falls short, the arm fails.
+- **Seed:** 20261225. Reads are grouped into 200 random blocks per class for their error bars.
+
+**What this gate can and cannot show**
+
+- **Arm B is not blind.** The plan asked for unseen constructs. There are none: the pilot used 157,620 of the 157,622 eligible rows and already found `TGTA` first. It is a check that the merged code still gives the known answer.
+- Arm A1 is not blind either. An earlier, smaller screen of the same 80 sets gave 2 hits (two patterns, 199 permutations).
+- A sound tool fails A1 about 10% of the time, the false-transfer check at most about 5%, and Arm B's shuffled control about 5%. A pass is a safety check, not proof of a 5% error rate.
+- A1 and B test the word scan. Only A2 tests the signature tool on real sequence.
+
+**Open problem for the contest (§11.3), found on 25 December 2026.** Its reporter source was to be built from "unseen" constructs in APARENT library 11. The pilot used 106,392 of the 107,454 rows with at least 20 reads. The 58,188 rows with 10 to 19 reads are unseen but noisier. O.J.R. decides the source before the contest is planned further. The gate, version 1.0 and the 22-protein test do not depend on it.
