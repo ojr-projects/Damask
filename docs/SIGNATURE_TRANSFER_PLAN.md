@@ -227,6 +227,7 @@ Written by the coordinator at O.J.R.'s request, before any result. Script: [`run
 
 - **The 1,024 words** are the 256 four-letter words on each of four patterns: 0,1,2,3; 0,1,2,4; 0,1,3,4; 0,2,3,4.
 - **Unrelated proteins:** the first 60 by name in the local SELEX collection, one set each, leaving out the 22 proteins of §11.2 (never opened here) and E-box binders like MAX. Every source, MAX included, needs a reproducibility lower limit of at least 0.7 on two disjoint halves. If MAX or the panel falls short, the arm fails.
+- **Recorded crash (25 December 2026).** The first attempt (`0d2b581`) passed A1 and B, then stopped in A2 before any A2 result existed: one candidate set (FOXL1) links to a missing background file. Sets with a missing file are now skipped, and the next name takes the place. Nothing else changed. The whole gate is rerun with the same seed, which repeats A1 and B exactly.
 - **Seed:** 20261225. Reads are grouped into 200 random blocks per class for their error bars.
 
 **What this gate can and cannot show**

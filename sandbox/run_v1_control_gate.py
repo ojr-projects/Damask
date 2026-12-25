@@ -273,7 +273,8 @@ def arm_a2(practice, ex, workers):
     else:
         coding, between = _regions()
         first = {}
-        for d in sorted(p.name for p in SELEX.iterdir() if p.is_dir() and (p / "fg.fa").exists()):
+        for d in sorted(p.name for p in SELEX.iterdir() if p.is_dir() and (p / "fg.fa").exists()
+                        and (p / "bg.fa").exists()):  # exists() is False for a broken link
             first.setdefault(d.split("_")[0], d)
         cands = [first[t] for t in sorted(first) if t not in RESERVED and t not in EBOX][:N_DECOY_CANDIDATES]
     n_all = (len(coding), len(between))
