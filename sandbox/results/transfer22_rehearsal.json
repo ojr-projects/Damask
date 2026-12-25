@@ -1,0 +1,1574 @@
+{
+  "mode": "rehearse",
+  "timestamp_utc": "2026-12-25T18:38:44.445422+00:00",
+  "git_commit": "f6cb93187deaf3551c618d94703e0703c1af55ff",
+  "git_dirty": true,
+  "src_diff_v1_0_0_lines": 0,
+  "damask_version": "1.0.0",
+  "damask_file": "/home/oliver/code/Damask-transfer-22/src/damask/__init__.py",
+  "kernel_sha256": "8891277026155362cef16d54d750916c12b5c8afdd024cd93cb0b2401eb97fc0",
+  "seed_base": 20261226,
+  "all_checks_passed": true,
+  "elapsed_total_s": 739.06,
+  "timings_s": {
+    "planted_22": 31.8,
+    "no_match_20x22": 590.4,
+    "scoring_null_2x2000": 8.82
+  },
+  "file_existence_only_22": {
+    "all_22_ok": true,
+    "hg38_exists": true,
+    "rows": [
+      {
+        "protein": "E2F1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "E2F1_CAATT14N_U"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "E2F1_ENCFF779ACE.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "E2F4",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "E2F4_AGCAG14N_U"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "E2F4_ENCFF133WOO.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "ELF1",
+        "n_valid_selex_sets": 2,
+        "valid_selex_sets": [
+          "ELF1_TATGGG20NCG_W",
+          "ELF1_TGGGTA20NGA_O"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "ELF1_ENCFF723THE.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "ELK1",
+        "n_valid_selex_sets": 3,
+        "valid_selex_sets": [
+          "ELK1_TAGCAG30NACT_AI",
+          "ELK1_TCGGAA20NAGT_AG",
+          "ELK1_TGAGTG20NTGA_AG"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "ELK1_ENCFF131APQ.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "ELK4",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "ELK4_TAGGGC40NGGT_AK"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "ELK4_ENCFF114MXP.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "ESRRA",
+        "n_valid_selex_sets": 2,
+        "valid_selex_sets": [
+          "ESRRA_TCGCAT20NACT_Z",
+          "ESRRA_TGACGA30NGCA_AI"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "ESRRA_ENCFF433ZWM.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "GABPA",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "GABPA_TGGCCC20NCCT_AG"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "GABPA_ENCFF956VBW.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "HNF4A",
+        "n_valid_selex_sets": 2,
+        "valid_selex_sets": [
+          "HNF4A_TCCGTG40NTGC_AI",
+          "HNF4A_TGACAG20NGA_AF"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "HNF4A_ENCFF808SYK.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "HSF1",
+        "n_valid_selex_sets": 2,
+        "valid_selex_sets": [
+          "HSF1_TACCAC20NACC_AA",
+          "HSF1_TATAGA20NGAG_Y"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "HSF1_ENCFF988TGF.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "IRF4",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "IRF4_TCAAGG20NCG_AD"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "IRF4_ENCFF271OQQ.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "MNT",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "MNT_TCTTCT20NGA_Y"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "MNT_ENCFF624ACI.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "NFE2",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "NFE2_TGTAGG20NGA_AC"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "NFE2_ENCFF379KBK.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "NFIL3",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "NFIL3_TAGACG20NCG_Y"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "NFIL3_ENCFF056WXQ.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "NR2F1",
+        "n_valid_selex_sets": 2,
+        "valid_selex_sets": [
+          "NR2F1_TCTGAC20NGA_AE",
+          "NR2F1_TCTGAC30NAGG_AI"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "NR2F1_ENCFF737YKD.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "NRF1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "NRF1_TAGCGA20NCG_AC"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "NRF1_ENCFF259YUE.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "PAX5",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "PAX5_TACAGG20NGAC_Y"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "PAX5_ENCFF220BTT.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "SP1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "SP1_TCTATG20NGA_O"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "SP1_ENCFF858NWA.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "TEAD1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "TEAD1_TCTTAG20NATG_W"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "TEAD1_ENCFF715HFB.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "THRB",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "THRB_TGGCAA30NACT_AI"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "THRB_ENCFF013IAW.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "USF1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "USF1_TGACGA20NGCA_Z"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "USF1_ENCFF913XQO.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "YY1",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "YY1_TCCGGC20NCG_AC"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "YY1_ENCFF044SHI.bed.gz"
+        ],
+        "ok": true
+      },
+      {
+        "protein": "ZNF143",
+        "n_valid_selex_sets": 1,
+        "valid_selex_sets": [
+          "ZNF143_TGCAAG20NCG_V"
+        ],
+        "broken_selex_sets": [],
+        "chip_bed_files": [
+          "ZNF143_ENCFF978YEJ.bed.gz"
+        ],
+        "ok": true
+      }
+    ]
+  },
+  "edge_checks": {
+    "chr_filter": {
+      "passed": true,
+      "n_candidates": 1,
+      "chroms_seen": [
+        "chr22"
+      ]
+    },
+    "broken_link_skipped": {
+      "passed": true,
+      "result": {
+        "protein": "FOO",
+        "selected": "FOO_20N_B",
+        "selected_path": "/tmp/tmpgmqu_dek/selex/FOO_20N_B",
+        "n_fg_records": 2,
+        "insert_len": 20,
+        "truth_tf": "FOO",
+        "truth_dataset": "FOO_20N_B",
+        "truth_cycle": null,
+        "skipped_broken": [
+          "FOO_20N_A"
+        ],
+        "n_candidates": 2,
+        "candidates_considered": [
+          {
+            "name": "FOO_20N_B",
+            "n_fg_records": 2,
+            "insert_len": 20
+          }
+        ],
+        "drop_reason": null
+      }
+    },
+    "truth_mismatch_drops": {
+      "passed": true,
+      "result": {
+        "protein": "BAR",
+        "selected": "BAR_20N_A",
+        "n_fg_records": 1,
+        "insert_len": 20,
+        "truth_tf": "WRONG",
+        "truth_dataset": "BAR_20N_A",
+        "skipped_broken": [],
+        "n_candidates": 1,
+        "drop_reason": "truth_json_mismatch"
+      }
+    },
+    "tied_ranks_against": {
+      "passed": true,
+      "diag_ranks": [
+        4,
+        4,
+        4,
+        4
+      ]
+    },
+    "too_few_peaks_dropped": {
+      "passed": true,
+      "result": {
+        "protein": "TINY",
+        "family": "TINY",
+        "n_peaks": 299,
+        "n_bg": 299,
+        "eligible": false,
+        "drop_reason": "fewer_than_300_peaks",
+        "target_m4_status": null,
+        "target_m3_status": null,
+        "elapsed_s": 7.003000064287335e-06
+      }
+    }
+  },
+  "planted_match": {
+    "n_kept": 22,
+    "verdict": "Pass",
+    "primary_m4": {
+      "n_proteins": 22,
+      "proteins": [
+        "E2F1",
+        "E2F4",
+        "ELF1",
+        "ELK1",
+        "ELK4",
+        "ESRRA",
+        "GABPA",
+        "HNF4A",
+        "HSF1",
+        "IRF4",
+        "MNT",
+        "NFE2",
+        "NFIL3",
+        "NR2F1",
+        "NRF1",
+        "PAX5",
+        "SP1",
+        "TEAD1",
+        "THRB",
+        "USF1",
+        "YY1",
+        "ZNF143"
+      ],
+      "verdict": "Pass",
+      "mean_rank": 1.0,
+      "top1_count": 22,
+      "top3_count": 22,
+      "p_value": 1e-05,
+      "n_perm": 99999,
+      "n_as_good_or_better": 0,
+      "ranks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "uncentered": {
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "within_family_shuffle": {
+        "n_families_total": 13,
+        "n_nontrivial_families": 5,
+        "families": {
+          "E2F": [
+            "E2F1",
+            "E2F4"
+          ],
+          "ETS": [
+            "ELF1",
+            "ELK1",
+            "ELK4",
+            "GABPA"
+          ],
+          "E_box": [
+            "MNT",
+            "USF1"
+          ],
+          "Nuclear_receptors": [
+            "ESRRA",
+            "HNF4A",
+            "NR2F1",
+            "THRB"
+          ],
+          "bZIP": [
+            "NFE2",
+            "NFIL3"
+          ]
+        },
+        "total_exact_permutations": 4608,
+        "exact_p": 0.00021701388888888888,
+        "exact_n_as_good_or_better": 1,
+        "mc_n_perm": 99999,
+        "mc_p": 0.00022,
+        "mc_n_as_good_or_better": 21
+      }
+    },
+    "secondary_m3": {
+      "n_proteins": 22,
+      "proteins": [
+        "E2F1",
+        "E2F4",
+        "ELF1",
+        "ELK1",
+        "ELK4",
+        "ESRRA",
+        "GABPA",
+        "HNF4A",
+        "HSF1",
+        "IRF4",
+        "MNT",
+        "NFE2",
+        "NFIL3",
+        "NR2F1",
+        "NRF1",
+        "PAX5",
+        "SP1",
+        "TEAD1",
+        "THRB",
+        "USF1",
+        "YY1",
+        "ZNF143"
+      ],
+      "verdict": "Pass",
+      "mean_rank": 1.0,
+      "top1_count": 22,
+      "top3_count": 22,
+      "p_value": 1e-05,
+      "n_perm": 99999,
+      "n_as_good_or_better": 0,
+      "ranks": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "uncentered": {
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "within_family_shuffle": {
+        "n_families_total": 13,
+        "n_nontrivial_families": 5,
+        "families": {
+          "E2F": [
+            "E2F1",
+            "E2F4"
+          ],
+          "ETS": [
+            "ELF1",
+            "ELK1",
+            "ELK4",
+            "GABPA"
+          ],
+          "E_box": [
+            "MNT",
+            "USF1"
+          ],
+          "Nuclear_receptors": [
+            "ESRRA",
+            "HNF4A",
+            "NR2F1",
+            "THRB"
+          ],
+          "bZIP": [
+            "NFE2",
+            "NFIL3"
+          ]
+        },
+        "total_exact_permutations": 4608,
+        "exact_p": 0.00021701388888888888,
+        "exact_n_as_good_or_better": 1,
+        "mc_n_perm": 99999,
+        "mc_p": 0.00021,
+        "mc_n_as_good_or_better": 20
+      }
+    },
+    "comparators_m4": {
+      "lower_order_only": {
+        "n_proteins": 22,
+        "proteins": [
+          "E2F1",
+          "E2F4",
+          "ELF1",
+          "ELK1",
+          "ELK4",
+          "ESRRA",
+          "GABPA",
+          "HNF4A",
+          "HSF1",
+          "IRF4",
+          "MNT",
+          "NFE2",
+          "NFIL3",
+          "NR2F1",
+          "NRF1",
+          "PAX5",
+          "SP1",
+          "TEAD1",
+          "THRB",
+          "USF1",
+          "YY1",
+          "ZNF143"
+        ],
+        "verdict": "Pass",
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_perm": 99999,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncentered": {
+          "mean_rank": 1.0,
+          "top1_count": 22,
+          "top3_count": 22,
+          "p_value": 1e-05,
+          "n_as_good_or_better": 0,
+          "ranks": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "within_family_shuffle": {
+          "n_families_total": 13,
+          "n_nontrivial_families": 5,
+          "families": {
+            "E2F": [
+              "E2F1",
+              "E2F4"
+            ],
+            "ETS": [
+              "ELF1",
+              "ELK1",
+              "ELK4",
+              "GABPA"
+            ],
+            "E_box": [
+              "MNT",
+              "USF1"
+            ],
+            "Nuclear_receptors": [
+              "ESRRA",
+              "HNF4A",
+              "NR2F1",
+              "THRB"
+            ],
+            "bZIP": [
+              "NFE2",
+              "NFIL3"
+            ]
+          },
+          "total_exact_permutations": 4608,
+          "exact_p": 0.00021701388888888888,
+          "exact_n_as_good_or_better": 1,
+          "mc_n_perm": 99999,
+          "mc_p": 0.00022,
+          "mc_n_as_good_or_better": 21
+        },
+        "paired_vs_damask": {
+          "n_proteins": 22,
+          "mean_rank_diff_damask_minus_comp": 0.0,
+          "median_rank_diff": 0.0,
+          "per_protein_diff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "n_damask_better": 0,
+          "n_tied": 22,
+          "n_comp_better": 0,
+          "p_value_two_sided": 1.0,
+          "n_flips": 99999,
+          "n_as_extreme_or_more": 99999,
+          "damask_better_p_le_005": false
+        }
+      },
+      "short_script": {
+        "n_proteins": 22,
+        "proteins": [
+          "E2F1",
+          "E2F4",
+          "ELF1",
+          "ELK1",
+          "ELK4",
+          "ESRRA",
+          "GABPA",
+          "HNF4A",
+          "HSF1",
+          "IRF4",
+          "MNT",
+          "NFE2",
+          "NFIL3",
+          "NR2F1",
+          "NRF1",
+          "PAX5",
+          "SP1",
+          "TEAD1",
+          "THRB",
+          "USF1",
+          "YY1",
+          "ZNF143"
+        ],
+        "verdict": "Pass",
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_perm": 99999,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncentered": {
+          "mean_rank": 1.0,
+          "top1_count": 22,
+          "top3_count": 22,
+          "p_value": 1e-05,
+          "n_as_good_or_better": 0,
+          "ranks": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "within_family_shuffle": {
+          "n_families_total": 13,
+          "n_nontrivial_families": 5,
+          "families": {
+            "E2F": [
+              "E2F1",
+              "E2F4"
+            ],
+            "ETS": [
+              "ELF1",
+              "ELK1",
+              "ELK4",
+              "GABPA"
+            ],
+            "E_box": [
+              "MNT",
+              "USF1"
+            ],
+            "Nuclear_receptors": [
+              "ESRRA",
+              "HNF4A",
+              "NR2F1",
+              "THRB"
+            ],
+            "bZIP": [
+              "NFE2",
+              "NFIL3"
+            ]
+          },
+          "total_exact_permutations": 4608,
+          "exact_p": 0.00021701388888888888,
+          "exact_n_as_good_or_better": 1,
+          "mc_n_perm": 99999,
+          "mc_p": 0.00027,
+          "mc_n_as_good_or_better": 26
+        },
+        "paired_vs_damask": {
+          "n_proteins": 22,
+          "mean_rank_diff_damask_minus_comp": 0.0,
+          "median_rank_diff": 0.0,
+          "per_protein_diff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "n_damask_better": 0,
+          "n_tied": 22,
+          "n_comp_better": 0,
+          "p_value_two_sided": 1.0,
+          "n_flips": 99999,
+          "n_as_extreme_or_more": 99999,
+          "damask_better_p_le_005": false
+        }
+      },
+      "markov_corrected": {
+        "n_proteins": 22,
+        "proteins": [
+          "E2F1",
+          "E2F4",
+          "ELF1",
+          "ELK1",
+          "ELK4",
+          "ESRRA",
+          "GABPA",
+          "HNF4A",
+          "HSF1",
+          "IRF4",
+          "MNT",
+          "NFE2",
+          "NFIL3",
+          "NR2F1",
+          "NRF1",
+          "PAX5",
+          "SP1",
+          "TEAD1",
+          "THRB",
+          "USF1",
+          "YY1",
+          "ZNF143"
+        ],
+        "verdict": "Pass",
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_perm": 99999,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncentered": {
+          "mean_rank": 1.0,
+          "top1_count": 22,
+          "top3_count": 22,
+          "p_value": 1e-05,
+          "n_as_good_or_better": 0,
+          "ranks": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "within_family_shuffle": {
+          "n_families_total": 13,
+          "n_nontrivial_families": 5,
+          "families": {
+            "E2F": [
+              "E2F1",
+              "E2F4"
+            ],
+            "ETS": [
+              "ELF1",
+              "ELK1",
+              "ELK4",
+              "GABPA"
+            ],
+            "E_box": [
+              "MNT",
+              "USF1"
+            ],
+            "Nuclear_receptors": [
+              "ESRRA",
+              "HNF4A",
+              "NR2F1",
+              "THRB"
+            ],
+            "bZIP": [
+              "NFE2",
+              "NFIL3"
+            ]
+          },
+          "total_exact_permutations": 4608,
+          "exact_p": 0.00021701388888888888,
+          "exact_n_as_good_or_better": 1,
+          "mc_n_perm": 99999,
+          "mc_p": 0.00022,
+          "mc_n_as_good_or_better": 21
+        },
+        "paired_vs_damask": {
+          "n_proteins": 22,
+          "mean_rank_diff_damask_minus_comp": 0.0,
+          "median_rank_diff": 0.0,
+          "per_protein_diff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "n_damask_better": 0,
+          "n_tied": 22,
+          "n_comp_better": 0,
+          "p_value_two_sided": 1.0,
+          "n_flips": 99999,
+          "n_as_extreme_or_more": 99999,
+          "damask_better_p_le_005": false
+        }
+      },
+      "plain_counts": {
+        "n_proteins": 22,
+        "proteins": [
+          "E2F1",
+          "E2F4",
+          "ELF1",
+          "ELK1",
+          "ELK4",
+          "ESRRA",
+          "GABPA",
+          "HNF4A",
+          "HSF1",
+          "IRF4",
+          "MNT",
+          "NFE2",
+          "NFIL3",
+          "NR2F1",
+          "NRF1",
+          "PAX5",
+          "SP1",
+          "TEAD1",
+          "THRB",
+          "USF1",
+          "YY1",
+          "ZNF143"
+        ],
+        "verdict": "Pass",
+        "mean_rank": 1.0,
+        "top1_count": 22,
+        "top3_count": 22,
+        "p_value": 1e-05,
+        "n_perm": 99999,
+        "n_as_good_or_better": 0,
+        "ranks": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "uncentered": {
+          "mean_rank": 1.0,
+          "top1_count": 22,
+          "top3_count": 22,
+          "p_value": 1e-05,
+          "n_as_good_or_better": 0,
+          "ranks": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "within_family_shuffle": {
+          "n_families_total": 13,
+          "n_nontrivial_families": 5,
+          "families": {
+            "E2F": [
+              "E2F1",
+              "E2F4"
+            ],
+            "ETS": [
+              "ELF1",
+              "ELK1",
+              "ELK4",
+              "GABPA"
+            ],
+            "E_box": [
+              "MNT",
+              "USF1"
+            ],
+            "Nuclear_receptors": [
+              "ESRRA",
+              "HNF4A",
+              "NR2F1",
+              "THRB"
+            ],
+            "bZIP": [
+              "NFE2",
+              "NFIL3"
+            ]
+          },
+          "total_exact_permutations": 4608,
+          "exact_p": 0.00021701388888888888,
+          "exact_n_as_good_or_better": 1,
+          "mc_n_perm": 99999,
+          "mc_p": 0.00018,
+          "mc_n_as_good_or_better": 17
+        },
+        "paired_vs_damask": {
+          "n_proteins": 22,
+          "mean_rank_diff_damask_minus_comp": 0.0,
+          "median_rank_diff": 0.0,
+          "per_protein_diff": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "n_damask_better": 0,
+          "n_tied": 22,
+          "n_comp_better": 0,
+          "p_value_two_sided": 1.0,
+          "n_flips": 99999,
+          "n_as_extreme_or_more": 99999,
+          "damask_better_p_le_005": false
+        }
+      }
+    },
+    "claim_gates": {
+      "top_order_transfers": false,
+      "damask_beats": {
+        "lower_order_only": false,
+        "short_script": false,
+        "markov_corrected": false,
+        "plain_counts": false
+      }
+    }
+  },
+  "drop_outs": {
+    "n_11": {
+      "verdict": "Inconclusive",
+      "n_proteins": 11
+    },
+    "n_12": {
+      "verdict": "Pass",
+      "n_proteins": 12,
+      "p_value": 1e-05,
+      "top3_count": 12,
+      "mean_rank": 1.0
+    },
+    "passed": true
+  },
+  "no_match_20_runs": {
+    "n_runs": 20,
+    "n_pass": 0,
+    "n_inconclusive": 0,
+    "limit_max_pass": 1,
+    "passed": true,
+    "runs": [
+      {
+        "run": 0,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.5478,
+        "top3_count": 1,
+        "top1_count": 0,
+        "mean_rank": 11.636363636363637
+      },
+      {
+        "run": 1,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.95154,
+        "top3_count": 1,
+        "top1_count": 0,
+        "mean_rank": 13.772727272727273
+      },
+      {
+        "run": 2,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.12312,
+        "top3_count": 5,
+        "top1_count": 2,
+        "mean_rank": 9.863636363636363
+      },
+      {
+        "run": 3,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.71789,
+        "top3_count": 3,
+        "top1_count": 3,
+        "mean_rank": 12.272727272727273
+      },
+      {
+        "run": 4,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.20292,
+        "top3_count": 7,
+        "top1_count": 1,
+        "mean_rank": 10.318181818181818
+      },
+      {
+        "run": 5,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.28345,
+        "top3_count": 2,
+        "top1_count": 2,
+        "mean_rank": 10.681818181818182
+      },
+      {
+        "run": 6,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.94116,
+        "top3_count": 0,
+        "top1_count": 0,
+        "mean_rank": 13.636363636363637
+      },
+      {
+        "run": 7,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.33941,
+        "top3_count": 3,
+        "top1_count": 0,
+        "mean_rank": 10.909090909090908
+      },
+      {
+        "run": 8,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.42677,
+        "top3_count": 2,
+        "top1_count": 1,
+        "mean_rank": 11.227272727272727
+      },
+      {
+        "run": 9,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.49288,
+        "top3_count": 2,
+        "top1_count": 1,
+        "mean_rank": 11.454545454545455
+      },
+      {
+        "run": 10,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.2317,
+        "top3_count": 4,
+        "top1_count": 4,
+        "mean_rank": 10.454545454545455
+      },
+      {
+        "run": 11,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.00487,
+        "top3_count": 6,
+        "top1_count": 1,
+        "mean_rank": 7.954545454545454
+      },
+      {
+        "run": 12,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.33112,
+        "top3_count": 2,
+        "top1_count": 1,
+        "mean_rank": 10.863636363636363
+      },
+      {
+        "run": 13,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.78962,
+        "top3_count": 2,
+        "top1_count": 0,
+        "mean_rank": 12.590909090909092
+      },
+      {
+        "run": 14,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.92977,
+        "top3_count": 2,
+        "top1_count": 1,
+        "mean_rank": 13.5
+      },
+      {
+        "run": 15,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.03445,
+        "top3_count": 7,
+        "top1_count": 3,
+        "mean_rank": 8.954545454545455
+      },
+      {
+        "run": 16,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.46678,
+        "top3_count": 5,
+        "top1_count": 0,
+        "mean_rank": 11.363636363636363
+      },
+      {
+        "run": 17,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.07979,
+        "top3_count": 4,
+        "top1_count": 1,
+        "mean_rank": 9.545454545454545
+      },
+      {
+        "run": 18,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.9288,
+        "top3_count": 0,
+        "top1_count": 0,
+        "mean_rank": 13.5
+      },
+      {
+        "run": 19,
+        "n_kept": 22,
+        "verdict": "Fail",
+        "p_value": 0.92466,
+        "top3_count": 0,
+        "top1_count": 0,
+        "mean_rank": 13.454545454545455
+      }
+    ]
+  },
+  "scoring_step_null": {
+    "n_12": {
+      "n_tables": 2000,
+      "n_p_le_001": 19,
+      "rate": 0.0095,
+      "limit": 0.016,
+      "passed": true
+    },
+    "n_22": {
+      "n_tables": 2000,
+      "n_p_le_001": 16,
+      "rate": 0.008,
+      "limit": 0.016,
+      "passed": true
+    }
+  },
+  "real_file_readers": {
+    "ctcf": {
+      "allowed_chroms_loaded": [
+        "chr1",
+        "chr17",
+        "chr20",
+        "chr21",
+        "chr22",
+        "chr3"
+      ],
+      "chrom_lengths": {
+        "chr1": 248956422,
+        "chr3": 198295559,
+        "chr17": 83257441,
+        "chr20": 64444167,
+        "chr21": 46709983,
+        "chr22": 50818468
+      },
+      "peak_stats": {
+        "n_candidates_allowed_chrs": 14495,
+        "n_missing_summit": 0,
+        "n_out_of_bounds": 0,
+        "n_overlap_dropped": 3,
+        "n_non_acgt_dropped": 0,
+        "n_peaks_kept": 5000
+      },
+      "bg_pool_n_bins": 226,
+      "bg_pool_total_windows": 3220854,
+      "bg_stats": {
+        "n_bg_drawn": 25000,
+        "n_exact_bin": 25000,
+        "n_gc_fallback": 0,
+        "n_rep_fallback": 0,
+        "max_gc_fallback_dist": 0,
+        "max_rep_fallback_dist": 0
+      },
+      "target_m4_status": "tested",
+      "target_m3_status": "tested",
+      "target_m4_min_obs_cell": 977,
+      "calibration_label": "outside calibrated scope",
+      "scope_reasons": [
+        "non_detector_kind"
+      ],
+      "short_sequence_used_whole": false,
+      "n_short_sequences": 0,
+      "cos_windowed_raw_vs_unwindowed_short_script_201": 0.9989002435007538,
+      "timings_s": {
+        "load_hg38_6chrs": 21.64,
+        "read_ctcf_bed": 0.03,
+        "select_top5000_peaks": 0.03,
+        "build_bg_pool": 2.74,
+        "sample_5x_matched_bg": 0.13,
+        "build_target_boot999": 23.98,
+        "build_target_boot99": 24.22
+      }
+    },
+    "max_reads": {
+      "read_stats": {
+        "n_fg_raw": 126691,
+        "n_bg_raw": 7165,
+        "n_fg_dedup": 76036,
+        "n_bg_dedup": 7150
+      },
+      "repro_cos": 0.9514232898223657,
+      "repro_lower": 0.9262990600962288,
+      "eligible": true,
+      "source_m4_status": "tested",
+      "source_m3_status": "tested",
+      "source_m4_min_obs_cell": 642,
+      "calibration_label": "outside calibrated scope",
+      "scope_reasons": [
+        "non_detector_kind"
+      ],
+      "short_sequence_used_whole": true,
+      "timings_s": {
+        "read_and_dedup": 0.46,
+        "build_source_full_plus_halves_boot999": 34.59
+      }
+    }
+  }
+}
