@@ -166,7 +166,7 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 | 1 | Version 1.0 exam, external check, control gate, freeze | Narrow the scope or stop |
 | 2 | **Known-answer transfer test**, 22 proteins (§11.2) | Stop. O.J.R. decides whether transfer can still be the headline. No held-out chromosome is opened |
 | 3 | **On hold** (O.J.R., 26 December 2026): one contest between the reporter and mutation signatures (§11.3) | "Unresolved" is a valid result |
-| 4 | **Now running:** signature map ([`HANDOFF_NEON_MAP.md`](audit/HANDOFF_NEON_MAP.md)) | Exploratory only |
+| 4 | **Done** (26 December 2026): signature map. The resemblance map works; the chromosome tracks do not show binding ([`HANDOFF_NEON_MAP.md`](audit/HANDOFF_NEON_MAP.md) §7) | Exploratory only |
 
 **Cut:** the backup and companion pairs (`D5.1`, `M6`), the functional cleavage study, and optional `M7`. §10 condition 5 is withdrawn. The control gate must also wait for `DMK-S39`.
 

@@ -99,3 +99,26 @@ That last outcome is quite possible. Peaks cover little of a 500 kb window, so t
 - Commit and push results unedited, each file under 50 MB.
 
 **Hand back:** the commit; how many signatures were built, reproducible and shown, by group; Part A's five results; the made-up check against its limits; the track table; the binding answer; run times; and anything unclear or that looks wrong. Do not interpret further, draw figures, or start the contest.
+
+## 7. Result and check (26 December 2026, Opus 5.6)
+
+Neon's results at `b7bcdfa` are confirmed. "Extra" marks checks the coordinator added after seeing the results: descriptive only.
+
+**Library (4 letters / 3 letters, one per protein):** SELEX 121 / 126 of 166 reproducible, ChIP 29 / 48 of 83, reporters 1 / 2 of 2. No SELEX set had a name mismatch; five had a missing file.
+
+**Part A: the map of resemblance works.**
+- Repeat sets of one protein agree at a median cosine of .93 (23 pairs), against .04 for different proteins.
+- The library covers about 16 effective directions of a possible 45 (4 letters), and 8 of 12 (3 letters).
+- Clusters follow known families: homeodomain, posterior HOX, ETS, forkhead, POU, KLF/SP/EGR, nuclear receptors.
+- *Extra:* the nearest neighbour is from the same family for 59 of 76 proteins that have a relative in the map (78%; about 3% by chance). Families were assigned from gene names by the coordinator, so this needs repeating with a published classification. The plain version without the control gets 57 of 76. **Damask is not better at this.**
+- **Batch effect:** sets from the same batch are slightly more alike (mean cosine .10 against .07, p = .005). It remains with the transfer-test families removed. *Extra:* it also remains with same-family pairs removed (difference .03), and families are still found when only other batches are searched (71%). It must be stated beside the map.
+- **ChIP signatures look alike whatever the protein** (*extra:* median cosine .51; one shared direction holds about half the total). SELEX and ChIP should be shown as separate layers.
+- The same-protein comparison has only 8 proteins, all from the 22-protein test. §4 expected new ones; there are none, so this adds no new evidence.
+
+**Part B: the chromosome tracks do not show binding.**
+- The made-up check passed: 4.2% and 5.1% at .05, 0.6% and 0.9% at .01. P-values are allowed; 9.9% of values pass the 5% false discovery rate.
+- **Binding test: mean rank 8.6 of 16 (8.5 by chance), p = .67.** The wording fixed in advance applies: *the tracks show sequence texture, not where proteins bind*.
+- 87 of 176 tracks are reliable enough to show, but few are distinct. *Extra:* they amount to about 3.6 independent tracks.
+- They are not special. Only 4.6% beat 95% of their word-shuffled copies, about what chance gives. In the shown tracks, G+C, CpG, masking and genes explain a median 40% of the variance.
+- Neither reporter track is reliable enough to show (.47 and .24, against .70).
+- *Extra:* the same test on tracks from ChIP signatures does find a weak link (mean rank 21.4 of 48, 24.5 by chance, p = .0001), so the test can detect one. This was not planned and is not a claim.
