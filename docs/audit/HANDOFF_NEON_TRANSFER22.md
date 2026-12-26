@@ -110,3 +110,13 @@ The real run must refuse to start if the tree is not clean, `src/` differs from 
 ## 8. Hand back after job 1
 
 The commit, the rehearsal table with counts, run times, the exact comparator formulas, and anything here that was unclear or looks wrong. **Challenge the design now. It cannot change later.**
+
+## 9. Job 1 check and clearance for job 2 (26 December 2026, Opus 5.6)
+
+Job 1 at `27d764e` is accepted, with one fix needed first (`DMK-S49`). Job 2 is **cleared as soon as steps 1 and 2 below are done**; no second check by the coordinator is needed.
+
+1. In `_source_worker_job2`, replace `info.update(sel)` with `info = {**sel, **info}`. Today a protein dropped for poor reproducibility is recorded as `dropped:None`. Add a test on made-up reads that such a protein keeps `reproducibility_below_0.70`.
+2. Run the full test suite. Commit and push. Compared with `27d764e`, `sandbox/run_transfer22.py` must differ by that one line only. If anything else needs changing, stop and report it.
+3. Run job 2 as in §7. The rehearsal does not need repeating: the line is used only in job 2 and touches no number.
+
+If the lower-order comparison comes out in Damask's favour but the main verdict is not Pass, no claim follows from it. The claims in §5 apply only after a Pass.
