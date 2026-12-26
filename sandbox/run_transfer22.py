@@ -1942,7 +1942,7 @@ def _source_worker_job2(protein: str) -> tuple[str, dict[str, Any]]:
     sel_dir = Path(sel["selected_path"])
     fg, bg, rstats = load_selex_reads(sel_dir / "fg.fa", sel_dir / "bg.fa")
     sig, info = build_source_for_protein(protein, fg, bg, n_omnibus_boot=DEFAULT_OMNIBUS_BOOT)
-    info.update(sel)
+    info = {**sel, **info}
     info["read_stats"] = rstats
     info["fg_sha256"] = file_sha256(sel_dir / "fg.fa")
     info["bg_sha256"] = file_sha256(sel_dir / "bg.fa")

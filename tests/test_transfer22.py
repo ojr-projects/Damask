@@ -242,3 +242,32 @@ def test_bg_fallback_and_early_stop_ledger(tmp_path: Path) -> None:
     assert len(lines) == 1 + 22 + 1  # header + 22 sources + 1 score row
     assert "Inconclusive" in lines[-1]
     assert "dropped:reproducibility_below_0.70" in lines[-2]
+
+
+def test_dmk_s49_source_worker_preserves_repro_drop_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails if select_selex_set's drop_reason=None overwrites reproducibility_below_0.70."""
+    sroot = tmp_path / "selex"
+    out_dir = tmp_path / "sources"
+    ds = sroot / "FAKE_20N_A"
+    ds.mkdir(parents=True)
+    rng = np.random.default_rng(20261226)
+    alpha = np.array(list("ACGT"))
+    fg_lines = [f">f{i}\n{''.join(alpha[rng.integers(0, 4, size=20)])}\n" for i in range(4000)]
+    bg_lines = [f">b{i}\n{''.join(alpha[rng.integers(0, 4, size=20)])}\n" for i in range(4000)]
+    (ds / "fg.fa").write_text("".join(fg_lines), encoding="utf-8")
+    (ds / "bg.fa").write_text("".join(bg_lines), encoding="utf-8")
+    (ds / "truth.json").write_text(
+        json.dumps({"dataset": "FAKE_20N_A", "tf": "FAKE"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(t22, "SELEX_ROOT", sroot)
+    monkeypatch.setattr(t22, "SOURCES_DIR", out_dir)
+
+    prot, info = t22._source_worker_job2("FAKE")
+    assert prot == "FAKE"
+    assert info["eligible"] is False
+    assert info["selected"] == "FAKE_20N_A"
+    assert info["drop_reason"] == "reproducibility_below_0.70"
+    assert info["repro_lower"] is not None and info["repro_lower"] < 0.70
+    assert not (out_dir / "FAKE.sig.json").exists()
