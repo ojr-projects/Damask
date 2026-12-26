@@ -98,13 +98,20 @@ def test_utr5_csv_loaders_and_anchor_trim(tmp_path: Path) -> None:
     assert meta2["n_rows_unique"] == 6 and all(x.size == 50 for x in hi2 + lo2)
 
 
-def test_real_stage_guards(tmp_path: Path) -> None:
+def test_real_stage_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     out = tmp_path / "exists.json"
     out.write_text("{}", encoding="utf-8")
+    real_git = mc._git
+    status = {"text": " M some_file.py"}
+    monkeypatch.setattr(mc, "_git", lambda *a: status["text"] if a[0] == "status" else real_git(*a))
+
     reasons = mc.check_real_stage_guards(out, confirm=False)
     assert "missing_confirm_single_shot_flag" in reasons
     assert any(r.startswith("output_already_exists:") for r in reasons)
-    assert "git_tree_dirty" in reasons  # new sandbox files untracked during test
+    assert "git_tree_dirty" in reasons
+
+    status["text"] = ""
+    assert "git_tree_dirty" not in mc.check_real_stage_guards(out, confirm=False)
 
 
 def test_row_rank_matrix_rejects_nan_and_strand_pooled_cpg_oe() -> None:
