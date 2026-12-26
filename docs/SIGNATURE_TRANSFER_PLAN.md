@@ -193,6 +193,24 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 
 **Limits.** This shows the method works, and is not new biology. The two-group signature is outside the calibrated detectors, so the claim rests on the label shuffle and not on per-pair p-values. The regions are centred on peaks; Damask is not given that centre. Some of these public files were used in O.J.R.'s other projects, which the paper should disclose.
 
+**Result, 26 December 2026: passed** (`1e4f744` on `transfer-22`, `sandbox/results/transfer22_result.json`). One run, 14 proteins.
+
+- **Dropped before scoring (8):** E2F4, ELF1, GABPA, HSF1, MNT, TEAD1 and ZNF143 (reproducibility limit below 0.7); ESRRA (244 peak regions, minimum 300).
+- **Verdict:** mean rank of the right target 1.57 of 14 (7.5 by chance), p = .00001, the smallest possible with 99,999 shuffles. First for 9 of 14, top three for 13. The 3-letter version agrees (mean rank 1.43).
+
+| Method | Mean rank | First | Top three | Damask against it, paired p |
+|---|---|---|---|---|
+| Damask, 4 letters | 1.57 | 9 | 13 | |
+| Lower-order only | 5.50 | 2 | 5 | .0006, Damask better |
+| Plain counts | 2.07 | 9 | 11 | .25 |
+| Markov-corrected | 1.21 | 11 | 14 | .12, Damask nominally worse |
+| Short script | 1.14 | 12 | 14 | .12, Damask nominally worse |
+
+- **Allowed:** "top-order structure is what transfers", by the rule fixed beforehand.
+- **Not allowed:** "Damask does better than" the short script, Markov correction or plain counts. No protein ranked better with Damask than with the short script, and four ranked worse, so the built-in control gave no gain in matching here.
+- **Limits.** The background was matched on G+C, which removes some of what a lower-order signature could use; say so beside that comparison. The within-family shuffle (exact p = .17, only 4 arrangements) cannot separate protein from family: ELK1 matched ELK4 best, and THRB matched NR2F1 best. The result covers the 14 proteins that qualified, not all 22.
+- **After the fact, descriptive only:** in four subsets with some or all ETS and nuclear-receptor proteins removed, Damask's mean rank stayed between 1.5 and 1.8.
+
 ### 11.3 The contest
 
 1. **Decoys are a hurdle, not a p-value.** The earlier demand for 0.01 on every panel could not be met: about 77 unrelated assays exist, and 1/78 = 0.013. This came from the coordinator's condition 1 in §10. Now: the count and list are fixed in advance; the reporter must rank in the top 5% of **each** of two panels (99 permuted, and at least 19 vetted unrelated assays), ties counting against it. The mutation signature has only one credible panel (99 refits with orientation randomised), so it is held to that one, and the paper says so. The 0.01 level applies only to the target tests.
