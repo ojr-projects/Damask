@@ -1,0 +1,93 @@
+{
+  "mode": "rehearse",
+  "all_checks_passed": true,
+  "checks": {
+    "broken_link_skipped": true,
+    "truth_mismatch_excluded": true,
+    "failed_sig_kept_labelled": true,
+    "tiny_chip_dropped_untested": true,
+    "rbfox2_excluded": true,
+    "repeat_set_recorded": true,
+    "no_forbidden_chroms_in_outputs": true,
+    "planted_windows_recovered_top2": true,
+    "reporter_rc_sign_flip": true,
+    "ledger_populated": true
+  },
+  "planted_alpha_values": {
+    "planted_min": 1.069672998860022,
+    "other_max": -0.11686717886995714
+  },
+  "reporter_rc_test": {
+    "raw_fwd": 0.9462198672987907,
+    "raw_rc": -0.9462198672987907,
+    "excess_fwd": 0.9188795306296621,
+    "excess_rc": -0.8935459691230652
+  },
+  "timings_s": {
+    "build_library": {
+      "selex": 12.48,
+      "chip": 9.1,
+      "reporters": 11.51,
+      "total": 33.12
+    },
+    "part_a": 0.73,
+    "part_b": {
+      "load_genome_and_gtf": 0.12,
+      "window_vectors": 23.56,
+      "null_check": 12.35,
+      "tracks_and_binding": 0.43,
+      "total": 36.48
+    }
+  },
+  "lib_counts": {
+    "SELEX": {
+      "total": 5,
+      "main": 4,
+      "repro_m4": 4,
+      "repro_m4_main": 3,
+      "repro_m3": 4,
+      "repro_m3_main": 3,
+      "repro_m3_anti_main": 0,
+      "failed_m4": 1,
+      "untested_m4": 0,
+      "failed_m3": 1,
+      "untested_m3": 0
+    },
+    "SELEX_excluded_mismatch": 1,
+    "SELEX_skipped_broken": 1,
+    "CHIP": {
+      "total": 3,
+      "main": 3,
+      "repro_m4": 2,
+      "repro_m4_main": 2,
+      "repro_m3": 2,
+      "repro_m3_main": 2,
+      "repro_m3_anti_main": 0,
+      "failed_m4": 0,
+      "untested_m4": 1,
+      "failed_m3": 0,
+      "untested_m3": 1
+    },
+    "REPORTER": {
+      "total": 3,
+      "main": 2,
+      "repro_m4": 0,
+      "repro_m4_main": 0,
+      "repro_m3": 3,
+      "repro_m3_main": 2,
+      "repro_m3_anti_main": 2,
+      "failed_m4": 3,
+      "untested_m4": 0,
+      "failed_m3": 0,
+      "untested_m3": 0
+    }
+  },
+  "part_a_pr": {
+    "M4": 2.7824584626858977,
+    "M3": 2.696347898255693
+  },
+  "part_b_tracks": 7,
+  "part_b_windows_500kb": 16,
+  "ledger_lines": 23,
+  "elapsed_s": 79.62
+}
