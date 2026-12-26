@@ -90,6 +90,8 @@ A lead is confirmed by freezing it and running a detector on fresh data.
 
 ### 4.1 Signature map (first job after the version 1.0 freeze)
 
+> **Method settled on 26 December 2026 in [`HANDOFF_NEON_MAP.md`](audit/HANDOFF_NEON_MAP.md), which wins where they differ.** The 100 kb starting size below proved too small: halves of the same window barely agreed. Tracks use 3-letter words in 500 kb windows.
+
 Approved by O.J.R., 24 December 2026. Shows where along a chromosome each frozen signature is strong, weak or reversed. It is an exploratory view, ships after version 1.0, and does not reopen the freeze or delay the transfer study.
 
 - **Compute once, project many.** Estimate the whole control-subtracted top-order vector in each window (starting size 100 kb, no overlap, repeats masked), and store it with its uncertainty. Each signature is then a projection of that stored vector, so adding one costs almost nothing.

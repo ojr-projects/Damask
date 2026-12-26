@@ -165,8 +165,8 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 |---|---|---|
 | 1 | Version 1.0 exam, external check, control gate, freeze | Narrow the scope or stop |
 | 2 | **Known-answer transfer test**, 22 proteins (§11.2) | Stop. O.J.R. decides whether transfer can still be the headline. No held-out chromosome is opened |
-| 3 | **One contest** between the reporter and mutation signatures (§11.3) | "Unresolved" is a valid result |
-| 4 | Signature map (`SIGNATURE_V1_SPEC.md` §4.1) | Exploratory only |
+| 3 | **On hold** (O.J.R., 26 December 2026): one contest between the reporter and mutation signatures (§11.3) | "Unresolved" is a valid result |
+| 4 | **Now running:** signature map ([`HANDOFF_NEON_MAP.md`](audit/HANDOFF_NEON_MAP.md)) | Exploratory only |
 
 **Cut:** the backup and companion pairs (`D5.1`, `M6`), the functional cleavage study, and optional `M7`. §10 condition 5 is withdrawn. The control gate must also wait for `DMK-S39`.
 
@@ -212,6 +212,8 @@ The decoy comparison runs before any functional validation. `v0.1.0-rc5` scan/co
 - **After the fact, descriptive only:** in four subsets with some or all ETS and nuclear-receptor proteins removed, Damask's mean rank stayed between 1.5 and 1.8.
 
 ### 11.3 The contest
+
+> **On hold (O.J.R., 26 December 2026).** There is no unseen reporter data (§11.4, last paragraph), and the likeliest result was "unresolved". The rules below stay fixed. The held-out chromosomes stay closed: no other work may open them, so the contest can still be run later. Only O.J.R. restarts it.
 
 1. **Decoys are a hurdle, not a p-value.** The earlier demand for 0.01 on every panel could not be met: about 77 unrelated assays exist, and 1/78 = 0.013. This came from the coordinator's condition 1 in §10. Now: the count and list are fixed in advance; the reporter must rank in the top 5% of **each** of two panels (99 permuted, and at least 19 vetted unrelated assays), ties counting against it. The mutation signature has only one credible panel (99 refits with orientation randomised), so it is held to that one, and the paper says so. The 0.01 level applies only to the target tests.
 2. **One endpoint:** contiguous 3-letter words, strand signature of deep introns, built-in control.
